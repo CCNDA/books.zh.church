@@ -29,6 +29,10 @@ jobs:
         run: php tools/test_lib_person.php
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
+      - name: 基道列表首頁重試
+        run: |
+          pip install --quiet -r crawler/requirements.txt
+          python3 tools/test_logos_first_page.py
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
