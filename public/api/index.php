@@ -46,9 +46,12 @@ const SOURCE_REGION_ORDER = ['台灣' => 1, '香港' => 2, '馬來西亞' => 3, 
 // 排序鍵同時涵蓋代碼與中文名(歷史資料 links.platform/buy_links 存的是中文名)
 // BUY_PLATFORM_ORDER 已搬到 app/lib/book_detail.php（書目頁伺服器輸出也要用）
 
+// CORS：對外公告的是唯讀 API，別的網站只開 GET（v1.27.1；小布 11/13 審查附註）。
+// 原本列了 POST／PATCH／DELETE 與 X-Api-Key、Authorization，但這支入口沒有任何要金鑰的寫入端點。
+// 唯一的 POST（/books/{id}/click 點擊回報）是本站頁面自己打的，同網域不需要 CORS。
 header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Headers: Content-Type, X-Api-Key, Authorization');
-header('Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type');
+header('Access-Control-Allow-Methods: GET, OPTIONS');
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
     http_response_code(204);
     exit;

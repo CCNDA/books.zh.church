@@ -20,6 +20,13 @@
 
 - 頁首、頁尾連結、書籍頁麵包屑與分類標籤的可點高度加到 24px（WCAG 2.2 2.5.8）；首頁、書籍頁、關於、API、更新紀錄五頁同一段樣式
 - 搜尋鈕加 white-space:nowrap，窄螢幕不再斷成兩行
+
+### API
+
+- CORS 只開唯讀：`Access-Control-Allow-Methods` 從 `GET, POST, PATCH, DELETE, OPTIONS` 改成 `GET, OPTIONS`；`Allow-Headers` 拿掉 `X-Api-Key`、`Authorization`。這支入口沒有要金鑰的寫入端點；點擊回報是本站同網域呼叫，不受影響
+- 新增 tools/test_api_cors.sh（不需資料庫），並加進 CI
+
+### 手機（續）
 - 檢查方式：無頭瀏覽器 375／390 寬走六個畫面，量橫向捲動、超出畫面的元素、小於 24px 的可點元素
 
 
