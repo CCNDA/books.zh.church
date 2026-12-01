@@ -73,6 +73,10 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
 .skip{position:absolute;left:-9999px;top:8px;z-index:100;background:#14303c;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none}
 .skip:focus{left:12px}
 :focus-visible{outline:3px solid #f0c04a;outline-offset:2px}
+/* 手機好點（v1.27.1）：連結與標籤可點高度至少 24px（WCAG 2.2 2.5.8）；搜尋鈕的字不斷成兩行 */
+header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:24px}
+.tag{display:inline-flex;align-items:center;min-height:24px;box-sizing:border-box}
+.search-box button{white-space:nowrap}
 </style>
 </head>
 <body>
