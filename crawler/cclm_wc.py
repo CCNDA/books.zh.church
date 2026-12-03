@@ -127,11 +127,28 @@ _TABLE_KEYS = {"ISBN": "isbn", "EAN": "ean", "新品日期": "listed_date", "材
                "語言": "language", "系列": "series", "作者": "authors_raw", "譯者": "translators_raw", "出版社": "publisher"}
 
 
+def _digits(s: str | None) -> str:
+    return "".join(ch for ch in (s or "") if ch.isdigit() or ch in "Xx").upper()
+
+
 def norm_isbn(s: str | None) -> str | None:
-    if not s:
-        return None
-    d = re.sub(r"[^0-9Xx]", "", s)
-    return d.upper() if len(d) in (10, 13) else None
+    """只收檢查碼正確的 ISBN：13 碼要 978／979 開頭，10 碼要過 ISBN-10 檢查碼。
+    站方 ISBN 欄也會填別的東西（12/4 實看：471 開頭的商品條碼 265 筆、內部編號 20 筆、少幾碼的 2 筆），那些不算 ISBN。"""
+    d = _digits(s)
+    if len(d) == 13 and d.isdigit() and d[:3] in ("978", "979"):
+        return d if sum(int(c) * (1 if k % 2 == 0 else 3) for k, c in enumerate(d)) % 10 == 0 else None
+    if len(d) == 10 and d[:9].isdigit():
+        total = sum(int(c) * (10 - k) for k, c in enumerate(d[:9])) + (10 if d[9] == "X" else int(d[9]))
+        return d if total % 11 == 0 else None
+    return None
+
+
+def norm_ean(s: str | None) -> str | None:
+    """13 碼、檢查碼正確、但不是 978／979 的商品條碼（聖經、禮品常見）。"""
+    d = _digits(s)
+    if len(d) == 13 and d.isdigit() and d[:3] not in ("978", "979") and sum(int(c) * (1 if k % 2 == 0 else 3) for k, c in enumerate(d)) % 10 == 0:
+        return d
+    return None
 
 
 def clean_person(s: str | None) -> str | None:
@@ -272,6 +289,13 @@ def parse_product(item: dict, cats: dict[int, dict], html: str | None = None, re
     isbn = norm_isbn(table.get("isbn")) or norm_isbn(table.get("ean")) or (norm_isbn(sku) if re.fullmatch(r"97[89]\d{10}", sku) else None)
     if isbn:
         rec["isbn"] = isbn
+    else:
+        raw_code = (table.get("isbn") or table.get("ean") or "").strip()
+        ean = norm_ean(raw_code)
+        if ean:
+            rec["ean"] = ean
+        elif raw_code:
+            rec["isbn_raw"] = raw_code[:40]      # 站方 ISBN 欄填了東西但不是合法 ISBN／條碼：原樣留著給人看，不拿去比對
     authors = clean_person(head.get("作者") or table.get("authors_raw"))
     if authors:
         rec["authors_raw"] = authors

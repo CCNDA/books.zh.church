@@ -94,5 +94,20 @@ print("== API 名稱裡的 HTML 跳脫")
 r = wc.parse_product(dict(ITEM, name="A &amp; B 的 &#8211; 故事"), CATS, html=PAGE.replace("{material}", "平裝").replace(">福音書中歷史的耶穌</h1>", ">A &amp; B 的 – 故事</h1>"))
 check("書名還原成字", r["title"], "A & B 的 – 故事")
 
+print("== ISBN 欄填的不一定是 ISBN")
+base = PAGE.replace("{material}", "平裝")
+for code, want, why in (
+    ("978-626-93177-5-2", ("9786269317752", None, None), "有連字號的 ISBN-13"),
+    ("0-306-40615-2", ("0306406152", None, None), "合法的 ISBN-10"),
+    ("080442957x", ("080442957X", None, None), "ISBN-10 最後一碼是 X（小寫也收）"),
+    ("957556660X", (None, None, "957556660X"), "ISBN-10 檢查碼不對"),
+    ("9786269317753", (None, None, "9786269317753"), "ISBN-13 檢查碼不對"),
+    ("9789575566", (None, None, "9789575566"), "少幾碼（站上真的有）"),
+    ("1040604001", (None, None, "1040604001"), "站方內部編號（10 碼、檢查碼不過）"),
+    ("4711630562566", (None, "4711630562566", None), "471 開頭的商品條碼 → ean，不當 ISBN"),
+):
+    r = wc.parse_product(dict(ITEM), CATS, html=base.replace("<dd>9786269317752</dd>", f"<dd>{code}</dd>"))
+    check(why, (r.get("isbn"), r.get("ean"), r.get("isbn_raw")), want)
+
 print(f"\n結果：PASS {ok} / FAIL {bad}")
 sys.exit(0 if bad == 0 else 1)
