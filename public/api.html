@@ -86,6 +86,10 @@ th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-ali
 th{background:#eef4f8;font-weight:600}
 .ep{font-family:Consolas,"Courier New",monospace;font-weight:700;color:var(--ink)}
 .note{color:var(--ink-soft);font-size:.9rem}
+/* 手機好點（v1.27.1）：連結與標籤可點高度至少 24px（WCAG 2.2 2.5.8）；搜尋鈕的字不斷成兩行 */
+header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:24px}
+.tag{display:inline-flex;align-items:center;min-height:24px;box-sizing:border-box}
+.search-box button{white-space:nowrap}
 </style>
 </head>
 <body>

@@ -29,6 +29,8 @@ jobs:
         run: php tools/test_lib_person.php
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
+      - name: API CORS 只開唯讀
+        run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
         # 不用 gitleaks-action：組織 repo 要授權碼；直接跑官方映像，掃目前的檔案。誤報寫在 .gitleaksignore
         run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.21.2 dir /repo --redact --no-banner
