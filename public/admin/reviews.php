@@ -15,6 +15,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/app/lib/db.php';
 require dirname(__DIR__, 2) . '/app/lib/cf_access.php';
 require dirname(__DIR__, 2) . '/app/lib/release.php';
+require dirname(__DIR__, 2) . '/app/lib/admin_nav.php';
 require dirname(__DIR__, 2) . '/app/lib/review_reports.php';
 
 header('Cache-Control: no-store');
@@ -283,7 +284,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
 <header>
   <div class="hd-inner">
     <h1 class="hd-title serif"><a href="/admin/"><img class="brand-logo" src="/assets/logo-books.svg" alt="" aria-hidden="true">屬靈共同書目 <small>後台</small></a></h1>
-    <nav class="hd-nav" aria-label="後台頁面"><a href="/admin/">書目審核</a> ・ <a href="/admin/dup.php">重複書</a> ・ <a href="/admin/editions.php">簡繁對照確認</a> ・ <a href="/admin/reviews.php" aria-current="page">短評（<?= (int) $counts['pending'] ?>）</a> ・ <a href="/" target="_blank" rel="noopener">回前台 ↗</a> ・ <?= e($me) ?></nav>
+    <?= admin_nav('reviews', $me, $pdo) ?>
   </div>
 </header>
 <main id="main">
