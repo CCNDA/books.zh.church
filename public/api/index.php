@@ -491,8 +491,28 @@ function get_books(): never
     // ★ 2026-09-28:兩種形狀都要接上 $yearJoin。
     //   STRAIGHT_JOIN 依書寫順序決定 join 順序 → bs(瘦表)→ books → 年份衍生表,
     //   瘦表仍是驅動表,第五輪的結論不受影響。
+    // ★★ 2026-12-05 第六輪：正式庫的最佳化器沒有選 10/12 建的窄索引（Asana 1219452076659635）
+    //   idx_id_pub_created (book_id, is_published, created_at) 就是為這一句建的（回 books 只讀索引、不讀整列），
+    //   開發庫 EXPLAIN 是 key=idx_id_pub_created／Using index；但正式庫 12/5 EXPLAIN 是 key=PRIMARY／Using where
+    //   —— 每一本命中的書都回 501MB 的 books 讀一整列，而正式庫 innodb_buffer_pool 只有 128MB。
+    //   所以時間跟「命中幾本」成正比（正式庫唯讀實測，同一句、前 20 本相同）：
+    //     神 5,967 本  2.0～2.2 s → 0.13～0.27 s      的 18,753 本  3.9～4.5 s → 0.25～0.30 s
+    //     a 15,981 本  2.6～3.4 s → 0.12～0.18 s      % 53,857 本  4.8～5.0 s → 0.12～0.21 s
+    //     禱告 1,054 本  0.14～0.46 s → 0.14～0.19 s（命中少的本來就快）
+    //   「建了索引」不等於「會用它」：統計值不同，兩台選的計畫就不同。這裡用 FORCE INDEX 寫死，不靠統計值。
+    //   ★★ 只在「只有關鍵字、沒有其他篩選」時才加。我原本以為帶別的篩選「頂多跟原本一樣」，正式庫一量是錯的：
+    //     神＋分類（728 本）  原本 0.15 s → 加了 FORCE INDEX 1.2～1.3 s
+    //     的＋分類（3,799 本）原本 0.15 s → 加了 FORCE INDEX 2.8～2.9 s
+    //     WHERE 用到索引以外的欄位（category_id）時，被逼著走這支索引再回表，比最佳化器自己挑的計畫慢很多。
+    //     作者／出版社／語言／年份／來源這幾種我沒有在正式庫量，所以一律不加、維持原本的計畫。
+    //     判斷方式：$where 只剩「已上架」「關鍵字」兩條、而且沒有年份的 JOIN。之後這個函式再加新的篩選條件，
+    //     只要是往 $where 加一條，這裡自然就不會套用，不用記得回來改。
+    //   ★ 這個索引要是被拿掉，這一句會直接出錯（Key doesn't exist）而不是悄悄變慢：
+    //     migration 2026-10-12_idx_id_pub_created.sql 不可以還原。
     if ($joins !== '') {
-        $fromRows = 'book_search bs JOIN books b ON b.book_id = bs.book_id' . $yearJoin;
+        $kwOnly   = count($where) === 2 && $yearJoin === '';
+        $fromRows = 'book_search bs JOIN books b' . ($kwOnly ? ' FORCE INDEX (idx_id_pub_created)' : '')
+                  . ' ON b.book_id = bs.book_id' . $yearJoin;
         $hint     = 'STRAIGHT_JOIN ';
     } else {
         // 無關鍵字的瀏覽/篩選:單表,靠 idx_pub_created (is_published, created_at, book_id)

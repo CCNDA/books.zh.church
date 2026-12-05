@@ -56,3 +56,12 @@
 - **每日摘要信／抓取失效警報**：資料已備（summary TSV、last_run.json），寄信等 SES 寄件／收件位址與 Region（Asana 1217767344711740）
 - **憑證輪換**（資料庫、R2、Discord webhook）：沒有紀錄，需確認是否做過、多久輪一次
 - **上線公告與推廣**（台灣聖經網、文協、合作出版社）：沒有紀錄
+
+## 不能拿掉的索引：books.idx_id_pub_created（2026-12-05）
+
+`public/api/index.php` 只有關鍵字的搜尋寫死了 `FORCE INDEX (idx_id_pub_created)`（Asana 1219452076659635）。
+這個索引要是被 DROP 或改名，搜尋不會變慢而是**直接出錯**（Key 'idx_id_pub_created' doesn't exist in table 'b'）。
+
+- 不可以還原 migration `2026-10-12_idx_id_pub_created.sql`；重建資料庫（rebuild-runbook）之後要確認它在：
+  `SHOW INDEX FROM books WHERE Key_name = 'idx_id_pub_created';` 應該有 3 列（book_id、is_published、created_at）
+- 效能要在正式庫唯讀量才準：開發庫與正式庫的執行計畫不一樣（正式庫 buffer pool 小，最佳化器曾經不選這個索引）
