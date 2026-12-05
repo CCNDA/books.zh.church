@@ -19,6 +19,10 @@ require_once __DIR__ . '/db.php';
 const REVIEW_REPORT_REASONS = ['ad' => '廣告', 'abuse' => '人身攻擊', 'off_topic' => '與本書無關', 'other' => '其他'];
 const REVIEW_AUTO_BY = 'auto';
 
+/** 待處理＝有未處理檢舉，或還在自動隱藏（檢舉人刪帳號、檢舉跟著被刪，也不能讓它從後台消失）。r＝member_reviews。 */
+const REVIEW_PENDING_SQL = "(EXISTS (SELECT 1 FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NULL)
+                              OR (r.status = 'hidden' AND r.hidden_by = 'auto'))";
+
 /**
  * 時間一律用台北時間寫入（同 public/admin/*.php 的 SET time_zone）。檢舉 API 與命令列工具沒有先設，
  * 不在這裡設的話，hidden_at／handled_at 會混著 UTC 與台北時間（12/6 實測統計印出 UTC 才發現）。
@@ -73,12 +77,15 @@ function review_report(PDO $pdo, int $reviewId, int $memberId, string $reason, ?
             $pdo->rollBack();
             return ['error' => 'hidden'] + $res;
         }
-        $ins = $pdo->prepare('INSERT IGNORE INTO review_reports (review_id, member_id, reason, note) VALUES (?, ?, ?, ?)');
+        // 不用 INSERT IGNORE：IGNORE 也會吞掉外鍵錯誤（會員不存在），變成「成功但沒存」。重複只靠 UNIQUE 擋，影響 0 列＝這人已經檢舉過
+        $ins = $pdo->prepare('INSERT INTO review_reports (review_id, member_id, reason, note) VALUES (?, ?, ?, ?)
+                                ON DUPLICATE KEY UPDATE review_id = review_id');
         $ins->execute([$reviewId, $memberId, $reason, $note]);
         $res['counted'] = $ins->rowCount() === 1;
 
         if ($res['counted']) {
-            $cnt = $pdo->prepare('SELECT COUNT(DISTINCT member_id) FROM review_reports WHERE review_id = ? AND handled_at IS NULL');
+            // 鎖定讀取：一定讀到最新已提交的檢舉，不受 REPEATABLE READ 快照建立時間影響
+            $cnt = $pdo->prepare('SELECT COUNT(DISTINCT member_id) FROM review_reports WHERE review_id = ? AND handled_at IS NULL LOCK IN SHARE MODE');
             $cnt->execute([$reviewId]);
             $n = (int) $cnt->fetchColumn();
             if ($n >= $threshold) {
@@ -90,7 +97,9 @@ function review_report(PDO $pdo, int $reviewId, int $memberId, string $reason, ?
         }
         $pdo->commit();
     } catch (Throwable $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) {   // commit 失敗或伺服器已回滾（死結）時，別讓 rollBack 的例外蓋掉真正的錯
+            $pdo->rollBack();
+        }
         throw $e;
     }
     $res['ok'] = true;
@@ -106,9 +115,10 @@ function review_reports_close(PDO $pdo, int $reviewId, string $by, string $resul
 
 /**
  * 後台動作。$action：hide（下架，必填原因；自動隱藏的按「確認下架」也走這裡）／keep（維持公開）／restore（恢復）。
+ * $seen：後台頁面當時看到的「狀態:未處理檢舉數」（例 published:3）；給了就比對，不同代表頁面過期（新檢舉或同事已處理），不動。
  * 回傳 null＝成功，否則錯誤訊息（中文，給後台顯示）。
  */
-function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by, string $reason = ''): ?string
+function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by, string $reason = '', ?string $seen = null): ?string
 {
     $reason = trim($reason);
     review_tz($pdo);
@@ -120,6 +130,14 @@ function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by
         if (!$rv) {
             $pdo->rollBack();
             return "找不到第 {$reviewId} 則短評";
+        }
+        if ($seen !== null) {
+            $oc = $pdo->prepare('SELECT COUNT(*) FROM review_reports WHERE review_id = ? AND handled_at IS NULL');
+            $oc->execute([$reviewId]);
+            if ($seen !== $rv['status'] . ':' . (int) $oc->fetchColumn()) {
+                $pdo->rollBack();
+                return "第 {$reviewId} 則在你看的時候有變動（新的檢舉，或別人已經處理），沒有動它；請看一下最新狀態再按";
+            }
         }
         switch ($action) {
             case 'hide':
@@ -160,7 +178,9 @@ function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by
         }
         $pdo->commit();
     } catch (Throwable $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) {   // commit 失敗或伺服器已回滾（死結）時，別讓 rollBack 的例外蓋掉真正的錯
+            $pdo->rollBack();
+        }
         throw $e;
     }
     return null;
@@ -173,7 +193,7 @@ function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by
 function review_reports_summary(PDO $pdo): array
 {
     review_tz($pdo);
-    $pending = (int) $pdo->query('SELECT COUNT(DISTINCT review_id) FROM review_reports WHERE handled_at IS NULL')->fetchColumn();
+    $pending = (int) $pdo->query('SELECT COUNT(*) FROM member_reviews r WHERE ' . REVIEW_PENDING_SQL)->fetchColumn();
     $rows = $pdo->query(
         "SELECT r.review_id, r.book_id, b.title, r.hidden_at,
                 (SELECT COUNT(DISTINCT x.member_id) FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NULL) AS reporters

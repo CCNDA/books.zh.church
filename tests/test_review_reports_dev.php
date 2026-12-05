@@ -95,6 +95,23 @@ $pdo->exec("DELETE FROM members WHERE member_id = {$m[2]}");
 t('刪短評作者：短評和它的檢舉一起刪', (int) $pdo->query("SELECT COUNT(*) FROM review_reports WHERE review_id = {$rid2}")->fetchColumn() === 0
     && (int) $pdo->query("SELECT COUNT(*) FROM member_reviews WHERE review_id = {$rid2}")->fetchColumn() === 0);
 
+// 審查後補（12/6）：過期表單、會員不存在、檢舉人全刪後的自動隱藏
+$r5 = $mk($m[3], $book2);
+review_report($pdo, $r5, $m[4], 'ad', null, 3);
+t('過期表單（看到 published:0，其實已有 1 筆檢舉）→ 不動', str_contains((string) review_admin_action($pdo, $r5, 'keep', 'admin@test', '', 'published:0'), '有變動') && $pending($r5) === 1);
+t('表單狀態一致（published:1）→ 維持公開', review_admin_action($pdo, $r5, 'keep', 'admin@test', '', 'published:1') === null && $pending($r5) === 0);
+$threw = false;
+try { review_report($pdo, $r5, 2147483000, 'ad', null, 3); } catch (PDOException $e) { $threw = true; }
+t('會員不存在 → 丟錯（不再默默當成功）', $threw && !$pdo->inTransaction());
+t('丟錯後還能正常檢舉（交易有收乾淨）', review_report($pdo, $r5, $m[5], 'ad', null, 3)['counted'] === true);
+$r6 = $mk($m[4], $book);
+foreach ([5, 6, 7] as $k) { review_report($pdo, $r6, $m[$k], 'abuse', null, 3); }
+$pdo->exec("DELETE FROM members WHERE member_id IN ({$m[5]}, {$m[6]}, {$m[7]})");
+$inPending = (int) $pdo->query("SELECT COUNT(*) FROM member_reviews r WHERE r.review_id = {$r6} AND " . REVIEW_PENDING_SQL)->fetchColumn();
+t('自動隱藏後檢舉人全刪帳號：仍在待處理', $status($r6)['status'] === 'hidden' && $pending($r6) === 0 && $inPending === 1);
+t('每日通知也還算它', in_array($r6, array_column(review_reports_summary($pdo)['auto_hidden'], 'review_id'), true));
+t('沒有檢舉也能恢復', review_admin_action($pdo, $r6, 'restore', 'admin@test') === null && $status($r6)['status'] === 'published');
+
 $cleanup();
 t('清乾淨', (int) $pdo->query('SELECT COUNT(*) FROM members WHERE sso_id BETWEEN 900000101 AND 900000110')->fetchColumn() === 0);
 echo "\n{$ok} 過、{$bad} 失敗\n";

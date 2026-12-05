@@ -78,7 +78,8 @@ if (!$hasTable) {
     deny_page(503, '找不到 review_reports，請先執行 migration 2026-12-06_member_reviews.sql');
 }
 
-$tab = isset(TABS[$_GET['tab'] ?? '']) ? $_GET['tab'] : 'pending';
+$qs = fn (array $src, string $k): string => is_string($src[$k] ?? null) ? $src[$k] : '';   // ?tab[]=x 這種陣列參數一律當空字串
+$tab = isset(TABS[$qs($_GET, 'tab')]) ? $qs($_GET, 'tab') : 'pending';
 $error = null;
 $preview = null;
 
@@ -90,26 +91,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         || ($origin !== '' && !in_array($origin, ["https://{$host}", "http://{$host}"], true))) {
         deny_page(400, '表單已過期，請回上一頁重新整理後再按一次');
     }
-    $back = isset(TABS[$_POST['back'] ?? '']) ? $_POST['back'] : 'pending';
-    $action = (string) ($_POST['action'] ?? '');
+    $back = isset(TABS[$qs($_POST, 'back')]) ? $qs($_POST, 'back') : 'pending';
+    $action = $qs($_POST, 'action');
     $rid = (int) ($_POST['review_id'] ?? 0);
 
     if ($action === 'preview') {             // 依編號下架：先預覽，不寫入
-        $rid = parse_review_ref((string) ($_POST['ref'] ?? ''));
+        $rid = parse_review_ref($qs($_POST, 'ref'));
         $tab = 'byid';
         if ($rid <= 0) {
             $error = '看不懂這個編號或網址';
         } else {
-            $st = $pdo->prepare('SELECT r.*, b.title, m.name AS author_name FROM member_reviews r
+            $st = $pdo->prepare('SELECT r.*, b.title, m.name AS author_name,
+                                   (SELECT COUNT(*) FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NULL) AS open_cnt
+                                   FROM member_reviews r
                                    JOIN books b ON b.book_id = r.book_id JOIN members m ON m.member_id = r.member_id WHERE r.review_id = ?');
             $st->execute([$rid]);
             $preview = $st->fetch(PDO::FETCH_ASSOC) ?: null;
             $error = $preview ? null : "找不到第 {$rid} 則短評";
         }
     } elseif (isset(ACTION_LABEL[$action]) && $rid > 0) {
-        $error = review_admin_action($pdo, $rid, $action, $me, (string) ($_POST['reason'] ?? ''));
+        $error = review_admin_action($pdo, $rid, $action, $me, $qs($_POST, 'reason'), $qs($_POST, 'seen') ?: null);   // 舊頁面沒帶 seen 就不比對
         if ($error === null) {
-            header('Location: ?tab=' . $back . '&p=' . max(1, (int) ($_POST['p'] ?? 1)) . '&ok=' . $rid . '&a=' . $action, true, 303);
+            header('Location: ?tab=' . $back . '&p=' . max(1, (int) $qs($_POST, 'p')) . '&ok=' . $rid . '&a=' . $action, true, 303);
             exit;
         }
         $tab = $back;
@@ -119,15 +122,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ── 列表 ─────────────────────────────────
+// 分頁條件只寫一次，數字與列表共用（數字才會跟點進去看到的一樣）
+$WHERE = [
+    'pending' => REVIEW_PENDING_SQL,
+    'hidden'  => "r.status = 'hidden' AND NOT (r.hidden_by <=> 'auto')",
+    'done'    => 'EXISTS (SELECT 1 FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NOT NULL)
+                  AND NOT ' . REVIEW_PENDING_SQL,
+];
 $counts = $pdo->query(
     "SELECT
-       (SELECT COUNT(DISTINCT review_id) FROM review_reports WHERE handled_at IS NULL) AS pending,
+       (SELECT COUNT(*) FROM member_reviews r WHERE {$WHERE['pending']}) AS pending,
        (SELECT COUNT(*) FROM member_reviews WHERE status = 'hidden' AND hidden_by = 'auto') AS auto,
-       (SELECT COUNT(*) FROM member_reviews WHERE status = 'hidden' AND hidden_by <> 'auto') AS hidden,
-       (SELECT COUNT(DISTINCT review_id) FROM review_reports WHERE handled_at IS NOT NULL) AS done"
+       (SELECT COUNT(*) FROM member_reviews r WHERE {$WHERE['hidden']}) AS hidden,
+       (SELECT COUNT(*) FROM member_reviews r WHERE {$WHERE['done']}) AS done"
 )->fetch(PDO::FETCH_ASSOC);
+$pdo->exec('SET SESSION group_concat_max_len = 65535');   // 預設 1024 bytes，幾則長中文補充就會被截斷
 
-$page = max(1, (int) ($_GET['p'] ?? 1));
+$page = max(1, (int) $qs($_GET, 'p'));
 $rows = [];
 $total = 0;
 $sel = "SELECT r.review_id, r.book_id, r.rating, r.body, r.status, r.hidden_by, r.hidden_at, r.hidden_reason, r.created_at,
@@ -140,12 +151,7 @@ $sel = "SELECT r.review_id, r.book_id, r.rating, r.body, r.status, r.hidden_by, 
                (SELECT x.handled_by FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NOT NULL ORDER BY x.handled_at DESC LIMIT 1) AS handled_by,
                (SELECT x.result FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NOT NULL ORDER BY x.handled_at DESC LIMIT 1) AS result
           FROM member_reviews r JOIN books b ON b.book_id = r.book_id JOIN members m ON m.member_id = r.member_id";
-$where = [
-    'pending' => 'EXISTS (SELECT 1 FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NULL)',
-    'hidden'  => "r.status = 'hidden' AND r.hidden_by <> 'auto'",
-    'done'    => 'EXISTS (SELECT 1 FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NOT NULL)
-                  AND NOT EXISTS (SELECT 1 FROM review_reports x WHERE x.review_id = r.review_id AND x.handled_at IS NULL)',
-][$tab] ?? null;
+$where = $WHERE[$tab] ?? null;
 $order = [
     'pending' => "(r.hidden_by = 'auto') DESC, open_cnt DESC, r.review_id",
     'hidden'  => 'r.hidden_at DESC',
@@ -163,8 +169,8 @@ if ($where !== null) {
 }
 
 $flash = null;
-if (isset($_GET['ok'])) {
-    $flash = '第 ' . (int) $_GET['ok'] . ' 則' . (ACTION_LABEL[$_GET['a'] ?? ''] ?? '已處理');
+if ($qs($_GET, 'ok') !== '') {
+    $flash = '第 ' . (int) $qs($_GET, 'ok') . ' 則' . (ACTION_LABEL[$qs($_GET, 'a')] ?? '已處理');
 }
 
 /** 一則短評的卡片＋按鈕。 */
@@ -193,13 +199,13 @@ function review_card(array $r, string $tab, int $page, bool $isPreview = false):
   <?php endif; ?>
   <div class="act">
   <?php if ($r['status'] === 'hidden'): ?>
-    <form method="post"><?php hidden_fields($rid, $tab, $page); ?><button name="action" value="restore" class="ok">恢復公開</button></form>
+    <form method="post"><?php hidden_fields($rid, $tab, $page, $r['status'] . ':' . (int) $r['open_cnt']); ?><button name="action" value="restore" class="ok">恢復公開</button></form>
   <?php endif; ?>
   <?php if ($r['status'] === 'published' && !$isPreview && (int) $r['open_cnt'] > 0): ?>
-    <form method="post"><?php hidden_fields($rid, $tab, $page); ?><button name="action" value="keep">維持公開</button></form>
+    <form method="post"><?php hidden_fields($rid, $tab, $page, $r['status'] . ':' . (int) $r['open_cnt']); ?><button name="action" value="keep">維持公開</button></form>
   <?php endif; ?>
   <?php if ($r['status'] === 'published' || $auto): ?>
-    <form method="post" class="hide"><?php hidden_fields($rid, $tab, $page); ?>
+    <form method="post" class="hide"><?php hidden_fields($rid, $tab, $page, $r['status'] . ':' . (int) $r['open_cnt']); ?>
       <label for="why<?= $rid ?>">下架原因（必填）</label>
       <input id="why<?= $rid ?>" name="reason" required maxlength="255" autocomplete="off">
       <button name="action" value="hide" class="danger"><?= $auto ? '確認下架' : '下架' ?></button>
@@ -210,12 +216,13 @@ function review_card(array $r, string $tab, int $page, bool $isPreview = false):
 <?php
 }
 
-function hidden_fields(int $rid, string $tab, int $page): void
+function hidden_fields(int $rid, string $tab, int $page, string $seen): void
 {
     echo '<input type="hidden" name="csrf" value="' . e($_SESSION['csrf']) . '">'
         . '<input type="hidden" name="review_id" value="' . $rid . '">'
         . '<input type="hidden" name="back" value="' . e($tab) . '">'
-        . '<input type="hidden" name="p" value="' . $page . '">';
+        . '<input type="hidden" name="p" value="' . $page . '">'
+        . '<input type="hidden" name="seen" value="' . e($seen) . '">';
 }
 ?>
 <!DOCTYPE html>
