@@ -40,7 +40,26 @@ CREATE TABLE review_helpful (
   CONSTRAINT fk_rh_review FOREIGN KEY (review_id) REFERENCES member_reviews(review_id) ON DELETE CASCADE,
   CONSTRAINT fk_rh_member FOREIGN KEY (member_id) REFERENCES members(member_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 檢舉短評（M2-4 A1／A2b；2026-12-06 補——原草稿只寫「被檢舉的進後台」，漏了檢舉表）
+-- 一人對一則只算一次；作者被刪或短評被刪時，檢舉一起刪
+CREATE TABLE review_reports (
+  report_id   INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  review_id   INT UNSIGNED NOT NULL,
+  member_id   INT UNSIGNED NOT NULL,                 -- 檢舉人（一定是登入會員，熊叔叔 12/6 ①甲）
+  reason      ENUM('ad','abuse','off_topic','other') NOT NULL,  -- 廣告／人身攻擊／與本書無關／其他
+  note        VARCHAR(200) NULL,                     -- 補充，200 字內（mb_strlen）
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  handled_at  DATETIME NULL, handled_by VARCHAR(190) NULL,
+  result      ENUM('kept','hidden') NULL,       -- 管理員處理結果；NULL＝待處理
+  UNIQUE KEY uq_review_member (review_id, member_id),
+  KEY idx_pending (handled_at, review_id),
+  CONSTRAINT fk_rr_review FOREIGN KEY (review_id) REFERENCES member_reviews(review_id) ON DELETE CASCADE,
+  CONSTRAINT fk_rr_member FOREIGN KEY (member_id) REFERENCES members(member_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ```
+
+**自動隱藏（熊叔叔 12/6 ②乙）**：寫入一筆檢舉後，在**同一個交易**裡數這則短評「未處理（handled_at IS NULL）的不同檢舉人」；≥ `REVIEW_AUTOHIDE_THRESHOLD`（設定值，`config.php`／`.env`，預設 3）而且這則還是 published → `status='hidden', hidden_by='auto', hidden_at=NOW(), hidden_reason='自動隱藏：N 位會員檢舉'`。只隱藏、不刪。管理員「恢復」會把這些檢舉寫成 `result='kept'`（已處理），所以之後要再有門檻數的**新**檢舉人才會再藏。數人數用 `SELECT … FOR UPDATE` 鎖住這則短評那一列，避免兩個人同時檢舉時都沒觸發或重複觸發。
 
 書的平均分不另存表：查詢時 `AVG(rating), COUNT(*) WHERE status='published'`；書多了再加快取欄位（`books.rating_avg／rating_cnt`，寫短評時一併更新）。
 
@@ -54,7 +73,8 @@ CREATE TABLE review_helpful (
 | 不能按自己的實用 | API 檢查 member_id ≠ 作者 |
 | 平均分顯示門檻 | 公開短評 ≥ 3 則才顯示平均（避免 1 則就定調）——見決定 ③ |
 | 輸入安全 | 全部預備語句；輸出 htmlspecialchars；不收 HTML |
-| 限流 | 同一會員每小時最多新增／編輯 10 次、按實用 60 次 |
+| 限流 | 同一會員每小時最多新增／編輯 10 次、按實用 60 次、檢舉 10 次 |
+| 檢舉 | 只有登入會員；不能檢舉自己的；同一人同一則第二次回 200 但不多算（UNIQUE，INSERT IGNORE）；hidden 的不能再檢舉 |
 
 ## 3. API
 
@@ -66,6 +86,7 @@ CREATE TABLE review_helpful (
 | PUT | `/api/reviews/{rid}` | 作者本人 | 改評分／本文；hidden 的不能改 |
 | DELETE | `/api/reviews/{rid}` | 作者本人 | 真刪（含按讚） |
 | POST | `/api/reviews/{rid}/helpful` | 會員 | 切換（按／取消）；回最新 helpful_cnt |
+| POST | `/api/reviews/{rid}/report` | 會員 | `{reason, note}`；回 `{ok:true}`（不告訴檢舉人有沒有觸發自動隱藏）；沒登入 401、自己的 403 |
 
 寫入類全部要登入（M2-1 的 session）＋ CSRF token；錯誤回 `{error:{code,message}}`，訊息用中文。
 
@@ -79,4 +100,4 @@ CREATE TABLE review_helpful (
 
 ## 5. 測試要涵蓋
 
-評分 0／6／小數被擋；69 字擋、70 字過（中英混合、全形空白）；同書第二則 409；按自己的實用被擋；別人的短評不能改刪；hidden 不出現在公開列表；平均分只算 published；限流第 11 次被擋；平均分 2 則時不顯示、3 則時顯示；全形空白與換行不計入 70 字。
+評分 0／6／小數被擋；69 字擋、70 字過（中英混合、全形空白）；同書第二則 409；按自己的實用被擋；別人的短評不能改刪；hidden 不出現在公開列表；平均分只算 published；限流第 11 次被擋；平均分 2 則時不顯示、3 則時顯示；全形空白與換行不計入 70 字。檢舉：沒登入 401、檢舉自己的 403、同一人兩次只算一筆；門檻 3 時第 2 位不藏、第 3 位藏（門檻改 2／5 跟著變）；兩人同時檢舉（第 2、3 位）只觸發一次；自動隱藏後公開列表與平均分不含、`/api/me/reviews` 看得到；恢復後同一批人不會再觸發；刪短評或刪會員時檢舉一起刪。
