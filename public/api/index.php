@@ -492,7 +492,11 @@ function get_books(): never
     //   STRAIGHT_JOIN 依書寫順序決定 join 順序 → bs(瘦表)→ books → 年份衍生表,
     //   瘦表仍是驅動表,第五輪的結論不受影響。
     if ($joins !== '') {
-        $fromRows = 'book_search bs JOIN books b ON b.book_id = bs.book_id' . $yearJoin;
+        // ★ 2026-12-06:FORCE INDEX (idx_id_pub_created)。10/12 加這個窄索引時在 books_dev(MariaDB 12.3)
+        //   最佳化器自己會選它,但正式機 MariaDB 10.11 選的是 PRIMARY(叢集索引＝整列)→ 每本書隨機讀整列。
+        //   正式庫唯讀實測「神」(5,967 本):PRIMARY 2.02–2.07 秒 → 強制窄索引 0.31 秒,前 20 筆與總數相同。
+        //   索引由 migration 2026-10-12_idx_id_pub_created.sql 建立,正式庫已有。
+        $fromRows = 'book_search bs JOIN books b FORCE INDEX (idx_id_pub_created) ON b.book_id = bs.book_id' . $yearJoin;
         $hint     = 'STRAIGHT_JOIN ';
     } else {
         // 無關鍵字的瀏覽/篩選:單表,靠 idx_pub_created (is_published, created_at, book_id)
