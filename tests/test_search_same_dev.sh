@@ -6,6 +6,9 @@
 # 用法：bash tests/test_search_same_dev.sh <新版 repo 根目錄> <對照 repo 根目錄> [port，預設 8851；對照用 port+1]
 set -u
 NEW=$(cd "${1:?新版 repo}" && pwd); OLD=$(cd "${2:?對照 repo}" && pwd); P1=${3:-8851}; P2=$((P1 + 1))
+# 這支會 SET GLOBAL general_log（整台生效）：只准在開發機跑。「有 books_dev 這個庫」不等於「這台是開發機」（小布 2026-12-05）
+DEV_HOSTS="${BOOKS_DEV_HOSTS:-cora-lab}"
+case " $DEV_HOSTS " in *" $(hostname) "*) ;; *) echo "這台是 $(hostname)，不在開發機名單（$DEV_HOSTS）裡，停"; exit 2 ;; esac
 [ "$(sudo mariadb -N books_dev -e 'select database()' 2>/dev/null)" = books_dev ] || { echo "不是 books_dev，停"; exit 2; }
 COPIED=()
 for W in "$NEW" "$OLD"; do
