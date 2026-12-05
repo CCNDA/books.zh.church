@@ -8,7 +8,8 @@
 + 道聲 全分類走訪增量(2026-08-19 新增,Cyberbiz 全站)
 + 橄欖華宣 全分類增量(2026-08-19 新增,清單 id 遞減、整頁已見即停)
 + 宇宙光 大類彙整清單增量(2026-08-21 新增,五大類聯集=全站;有新品才補走 Tag)
-+ 真哪噠 新品上架/注目優惠清單增量(2026-08-22 新增,有新品才補走 119 個分類取歸屬)。
++ 真哪噠 新品上架/注目優惠清單增量(2026-08-22 新增,有新品才補走 119 個分類取歸屬)
++ 浸信會出版社 全分類第 1 頁增量(2026-12-05 新增,先比 master、只抓新貨號的商品頁;分類清單 7 天重探一次)。
 
 設計:重用既有 campus_crawler / logos_crawler 的解析邏輯,只新增
  (1)「新品列表」入口(校園全館新書、基道年份檢索日期倒序);
@@ -33,6 +34,7 @@
   python3 new_arrivals.py --source cclm
   python3 new_arrivals.py --source cosmiccare
   python3 new_arrivals.py --source mezu
+  python3 new_arrivals.py --source bappress                  # 平常約 80 次請求;分類清單過期那天多約 10 分鐘
   python3 new_arrivals.py --source campus --dry-run          # 只列出新品、不寫任何檔
   python3 new_arrivals.py --source logos --out data/new/x.jsonl
   python3 new_arrivals.py --source campus --max-pages 3       # 保險上限(0=自動)
@@ -65,6 +67,7 @@ import methodist_crawler as methodist
 import tiendao_crawler as tiendao
 import btproduct_crawler as btproduct
 import akow_crawler as akow
+import bappress_crawler as bap
 import ustiendao_crawler as ust
 import osb_crawler as osb
 import taosheng_crawler as taosheng
@@ -702,6 +705,168 @@ def collect_btproduct(writer, max_pages: int, dry_run: bool,
     return fresh
 
 
+# ── 浸信會出版社(bappress;Asana 1219037200315460)──────────────────
+BAP_CATS_CACHE = DATA / "bappress_cats.json"
+BAP_CATS_DAYS = 7      # 分類清單幾天重探一次(探一次要試 250 個編號、約 10 分鐘)
+BAP_NEW_CAP = 150      # 一輪最多幾個新貨號;超過＝不正常(master 不對或站方改版),整輪當失敗
+
+
+def _bappress_cats(cache: Path, dry_run: bool, days: int = BAP_CATS_DAYS) -> dict[int, str]:
+    """分類清單(id → 名稱):快取沒過期就用快取,過期才重探。
+
+    重探的結果比舊的少兩成以上(或探不到)＝這次探測不可信,沿用舊快取、不更新快取時間
+    (隔天會再探一次)。舊的也沒有就回空的,由呼叫的人當失敗處理,不當成「0 個分類」。"""
+    old: dict[int, str] = {}
+    age = None
+    if cache.exists():
+        try:
+            j = json.loads(cache.read_text(encoding="utf-8"))
+            old = {int(k): str(v) for k, v in j["cats"].items()}
+            age = (datetime.now() - datetime.fromisoformat(j["at"])).days
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            print(f"[bappress] 分類快取讀不懂,當成沒有:{e}", flush=True)
+            old, age = {}, None
+    if old and age is not None and 0 <= age < days:
+        print(f"[bappress] 分類清單用快取({len(old)} 個,{age} 天前探的)", flush=True)
+        return old
+    print("[bappress] 重探分類清單(試 250 個編號,約 10 分鐘)…", flush=True)
+    try:
+        found = bap.discover_categories()
+    except (RuntimeError, OSError) as e:
+        print(f"[bappress] [警告] 分類探測失敗:{e}", flush=True)
+        found = {}
+    if old and len(found) < len(old) * 0.8:
+        print(f"[bappress] [警告] 這次只探到 {len(found)} 個分類(上次 {len(old)} 個),"
+              "不可信 → 沿用舊快取,明天再探", flush=True)
+        return old
+    if found and not dry_run:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"at": datetime.now().isoformat(timespec="seconds"),
+                                     "cats": {str(k): v for k, v in found.items()}},
+                                    ensure_ascii=False, indent=1), encoding="utf-8")
+    return found
+
+
+def _bappress_pool(master: Path) -> list[dict]:
+    """master 裡每一筆只留判斷「重複建檔／同 ISBN 版本」要用的欄位。"""
+    pool: list[dict] = []
+    if not master.exists():
+        return pool
+    with master.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if r.get("pid"):
+                pool.append({k: r[k] for k in ("pid", "isbn", "title", "is_dup_listing", "dup_of", "variant_tag")
+                             if k in r})
+    return pool
+
+
+def _bappress_mark(rec: dict, pool: list[dict]) -> None:
+    """替新商品補 is_dup_listing／dup_of／variant_tag(規則用 bappress_crawler.mark_dup_and_variants,同一套)。
+
+    全量重抓時這些標記是對整個 master 一次算的;每日只多幾筆,所以拿「master ＋ 新的這筆」算,
+    只把結果寫在新的這筆上。★ 做不到的:新商品讓**既有**商品的標記該改時(例如新上了紅色版,
+    既有的藍色版現在該標「藍色」),既有那筆已經匯入過,這裡改不到 → 印 [需人工看]。"""
+    def snap():
+        return {r["pid"]: (bool(r.get("is_dup_listing")), r.get("variant_tag")) for r in pool}
+    before = snap()
+    pool.append(rec)
+    bap.mark_dup_and_variants(pool)
+    for pid, now in snap().items():
+        if pid != rec["pid"] and before.get(pid) != now:
+            print(f"  [需人工看] 既有商品 {pid} 的標記因為新商品 {rec['pid']} 該變成 "
+                  f"重複建檔={now[0]}、版本標註={now[1] or '無'},但它已經匯入過,不會自動補", flush=True)
+
+
+def collect_bappress(writer, max_pages: int, dry_run: bool,
+                     cache: Path | None = None, master: Path | None = None) -> list[dict] | None:
+    """浸信會出版社:掃所有分類的第 1 頁收貨號 → 跟 master 比 → 只抓新貨號的商品頁。
+
+    ═══ 為什麼不用 bappress_crawler.collect_new() ═══
+    它會把第 1 頁上的每個貨號都抓一次商品頁(12/5 實測 1,153 個、約 1 小時),每天跑不划算;
+    這裡先問 writer 見過沒有,只抓沒見過的。平常一輪＝分類數＋1 次清單請求(約 80 次、4 分鐘)。
+    ═══ 為什麼掃「所有分類第 1 頁」而不是「最新產品」(分類 62)═══
+    62 是站方手動維護的推薦位(12/5 實測 7 筆,最舊的是 2023 年出版),不是新品清單。
+    離線檢定:master 裡 2026-07 以後出版的 9 本,全部出現在某個分類的第 1 頁。
+    ★ 這不能證明沒漏(新上架的舊書若排在分類深處就看不到);12/5 的第 1 頁快照留在
+      cora-lab ~/keep/books-bappress-daily/snap/,併入後隔一週再比一次。
+    ═══ 什麼算失敗(回 None → 結束碼 2,不當成「沒新書」)═══
+    master 是空的(每個貨號都會被當新書)／分類清單拿不到／一個貨號都沒讀到／
+    過半分類第 1 頁抓不到／新貨號多到超過上限(max_pages 可以臨時調高;預設 BAP_NEW_CAP)。
+    ═══ 分類歸屬 ═══
+    cat_ids 用數字 id(對映表 bappress_category_map 認數字,填中文名會靜默對不到):
+    「出現在哪些分類的第 1 頁」聯集「商品頁『分類』欄的中文名對回 id」——後者是因為新書在
+    某些分類裡不一定排在第 1 頁(9/22 抽 60 本:商品頁分類欄與清單歸屬零差異)。"""
+    cache = cache or BAP_CATS_CACHE
+    master = master or (DATA / "bappress_books.jsonl")
+    if not writer.seen:
+        print("[bappress] master(bappress_books.jsonl)是空的或不在 —— 每個貨號都會被當成新書,"
+              "視為失敗。先把全量的 master 放好再跑", flush=True)
+        return None
+    cats = _bappress_cats(cache, dry_run)
+    if not cats:
+        print("[bappress] 拿不到分類清單(探測失敗、也沒有快取),視為失敗,不要當成無新書", flush=True)
+        return None
+
+    owner: dict[str, list[int]] = {}       # 貨號 → 出現在哪些分類的第 1 頁
+    failed: list[int] = []
+    for cid in sorted(set(cats) | {bap.NEW_CAT_ID}):
+        try:
+            codes, _, _ = bap.list_page(cid, 1, force=True)   # 列表頁一律 force,不讀快取
+        except RuntimeError as e:
+            failed.append(cid)
+            print(f"  [警告] 分類 {cid} 第 1 頁抓取失敗(不當成 0 筆):{e}", flush=True)
+            continue
+        for c in codes:
+            owner.setdefault(c, []).append(cid)
+    if failed:
+        print(f"[bappress] [警告] {len(failed)} 個分類第 1 頁抓不到:{failed[:20]}", flush=True)
+    if not owner:
+        print("[bappress] 清單抓到 0 個貨號 —— 站方可能改版或擋爬,視為失敗,不要當成無新書", flush=True)
+        return None
+    if len(failed) * 2 > len(cats):
+        print("[bappress] 過半分類抓不到,這輪不可信,視為失敗", flush=True)
+        return None
+
+    new = [c for c in owner if not writer.has(c)]
+    if not new:
+        print(f"[bappress] 第 1 頁共 {len(owner)} 個貨號,都見過", flush=True)
+        return []
+    cap = max_pages or BAP_NEW_CAP
+    if len(new) > cap:
+        print(f"[bappress] 新貨號 {len(new)} 個,超過上限 {cap} —— 不像一天會上的量"
+              "(master 是不是舊的?站方是不是改版?),視為失敗、一筆都不抓。"
+              "確認過是真的,用 --max-pages 調高上限手動跑", flush=True)
+        return None
+    print(f"[bappress] 第 1 頁共 {len(owner)} 個貨號,新的 {len(new)} 個", flush=True)
+
+    by_name: dict[str, list[int]] = {}
+    for cid, name in cats.items():
+        by_name.setdefault(name, []).append(cid)
+    pool = _bappress_pool(master)
+
+    def parse(code: str):
+        rec = bap.fetch_product(code)      # 抓不到或沒書名回 None:不寫 master,明天還會再試
+        if not rec:
+            return None
+        ids = set(owner.get(code, []))
+        for c in rec.get("categories") or []:
+            hit = by_name.get(str(c.get("code")), [])
+            if len(hit) == 1:              # 同名分類有兩個以上就不猜
+                ids.add(hit[0])
+        bap.apply_cat_ids(rec, sorted(ids), cats)
+        _bappress_mark(rec, pool)
+        return rec
+
+    return _parse_new(new, parse, writer, dry_run)
+
+
 class ParseSkip:
     """包住 parse_fn：解析不到（回 None）的商品碼記進 TSV，RECHECK_DAYS 天內不再重抓。
 
@@ -782,7 +947,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True, choices=["campus", "logos", "elim", "grace", "wdbook", "methodist", "osb",
                              "taosheng", "cclm", "cosmiccare", "mezu", "twgbr", "pctpress",
-                             "tiendao", "btproduct", "akow", "ustiendao"])
+                             "tiendao", "btproduct", "akow", "ustiendao", "bappress"])
     ap.add_argument("--year", type=int, default=2021,
                     help="基道年份錨(檢索該年以後,日期倒序);校園忽略。預設 2021")
     ap.add_argument("--max-pages", type=int, default=0, help="列表頁處理上限(0=自動,依站方宣稱頁數)")
@@ -884,6 +1049,13 @@ def main():
         # 天道北美(北美購書管道,2026-11):sitemap 差集,一輪最多 300 頁;匯入照一般流程(新書也收)
         writer = _writer("ustiendao_books.jsonl", "product_id")
         fresh = ust.collect_new(writer, cap=args.max_pages or 300, dry_run=args.dry_run)
+        if fresh is None:
+            writer.close()
+            sys.exit(2)
+    elif args.source == "bappress":
+        # 浸信會出版社(2026-12 併入每日):--max-pages 在這裡是「一輪最多幾個新貨號」的上限
+        writer = _writer("bappress_books.jsonl", "pid")
+        fresh = collect_bappress(writer, args.max_pages, args.dry_run)
         if fresh is None:
             writer.close()
             sys.exit(2)
