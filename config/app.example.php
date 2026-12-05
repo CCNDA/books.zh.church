@@ -25,6 +25,11 @@ return [
         'email_domain' => 'ccnda.org',
         'emails'       => [], // 空陣列＝整個網域都可以；要限定特定人就列 email
     ],
+    'reviews' => [
+        // 短評檢舉（app/lib/review_reports.php；熊叔叔 2026-12-06 ②乙）：同一則被幾位不同會員檢舉就先自動隱藏。
+        // 熊叔叔之後可能會調；沒設或小於 1 就用 3。
+        'autohide_threshold' => 3,
+    ],
     'r2' => [
         // Cloudflare R2(S3 相容)— 書籍封面儲存,公開網址 + 上傳憑證
         'access_key_id'     => 'R2_ACCESS_KEY_ID',
