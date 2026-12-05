@@ -158,6 +158,32 @@ def clean_person(s: str | None) -> str | None:
     return s or None
 
 
+_CJK = "\u3400-\u9fff"
+_ALIAS_PAREN_NEXT = re.compile(rf"\s*[（(][^（()）{_CJK}]*[)）]\s*(?=[{_CJK}])")   # （英文原名）後面緊接下一位中文名
+_ALIAS_PAREN = re.compile(rf"\s*[（(][^（()）{_CJK}]*(?:[)）]|$)")                 # （英文原名），含站方截斷、沒有右括號的
+_ALIAS_TAIL = re.compile(rf"^(.*[{_CJK}])\s+[A-Za-z][A-Za-z0-9 &.,'’\-]*$")       # 中文名後面空一格接英文原名
+_PERSON_SEP = re.compile(r"([、，;；/／])")
+
+
+def strip_latin_alias(s: str | None) -> str | None:
+    """新站的作者常寫成「史百克 T.Austin-Sparks」「迪亞哥．戈佐（Diego Goso）」——中文名後面掛英文原名。
+    書目網跨書房比對用「書名＋第一作者」，別家只寫中文名，帶著英文原名就對不上、會長出重複書
+    （2026-12-05 開發庫預演：150 本「新書」有 44 本站上其實已經有）。
+    所以有中文名時只留中文名；整串只有英文（沒有中文名）的原樣不動。原字串另外存在 authors_orig。
+    半形逗號不當分隔（英文原名裡會有 "Jr., "）。"""
+    if not s or not re.search(rf"[{_CJK}]", s) or not re.search(r"[A-Za-z]{2,}", s):
+        return s
+    t = _ALIAS_PAREN_NEXT.sub("、", s)
+    t = _ALIAS_PAREN.sub("", t)
+    parts = _PERSON_SEP.split(t)
+    for i in range(0, len(parts), 2):
+        seg = parts[i].strip()
+        m = _ALIAS_TAIL.match(seg)
+        parts[i] = m.group(1).strip() if m else seg
+    out = "".join(parts).strip(" ,，、/／;；")
+    return out if re.search(rf"[{_CJK}]", out) else s
+
+
 def _amount(text: str | None) -> str | None:
     if not text:
         return None
@@ -298,10 +324,14 @@ def parse_product(item: dict, cats: dict[int, dict], html: str | None = None, re
             rec["isbn_raw"] = raw_code[:40]      # 站方 ISBN 欄填了東西但不是合法 ISBN／條碼：原樣留著給人看，不拿去比對
     authors = clean_person(head.get("作者") or table.get("authors_raw"))
     if authors:
-        rec["authors_raw"] = authors
+        rec["authors_raw"] = strip_latin_alias(authors)
+        if rec["authors_raw"] != authors:
+            rec["authors_orig"] = authors          # 站方原字串（含英文原名）留著，不拿去比對
     tr = clean_person(head.get("譯者") or table.get("translators_raw"))
     if tr:
-        rec["translators_raw"] = tr
+        rec["translators_raw"] = strip_latin_alias(tr)
+        if rec["translators_raw"] != tr:
+            rec["translators_orig"] = tr
     il = clean_person(head.get("繪者"))
     if il:
         rec["illustrators_raw"] = il

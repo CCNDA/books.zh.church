@@ -109,5 +109,32 @@ for code, want, why in (
     r = wc.parse_product(dict(ITEM), CATS, html=base.replace("<dd>9786269317752</dd>", f"<dd>{code}</dd>"))
     check(why, (r.get("isbn"), r.get("ean"), r.get("isbn_raw")), want)
 
+print("作者中英並列只留中文名（strip_latin_alias）")
+for raw, want in [
+    ("史百克 T.Austin-Sparks", "史百克"),
+    ("琳達．戴維斯 Linda Davis", "琳達．戴維斯"),
+    ("迪亞哥．戈佐（Diego Goso）", "迪亞哥．戈佐"),
+    ("大衛．里秋(David Richo)", "大衛．里秋"),
+    ("考門夫人 Mrs. Charles E. Cowman", "考門夫人"),
+    ("史蒂芬．葛潤蘭 Stephen A. Grunlan、密爾頓．雷馬 Milton Reimer", "史蒂芬．葛潤蘭、密爾頓．雷馬"),
+    ("安妮塔･希格曼（Anita Higman） 瑪麗安･萊斯利（Marian Leslie）", "安妮塔･希格曼、瑪麗安･萊斯利"),
+    ("貝納特夫婦（Art and Laraine Be", "貝納特夫婦"),                 # 站方截斷、沒有右括號
+    ("羅特利基 D. Mason Rutledge", "羅特利基"),
+    ("吉普森夫婦 Noel & Phyl Gibson", "吉普森夫婦"),
+    ("查爾斯．狄更斯Charles Dickens", "查爾斯．狄更斯Charles Dickens"),   # 中間沒有空格：不猜、不動
+    ("克雷格‧季納", "克雷格‧季納"),                                   # 只有中文：不動
+    ("Raymond Bakke", "Raymond Bakke"),                              # 只有英文：不動（沒有中文名可留）
+    ("David J. Bosch", "David J. Bosch"),
+    ("陳俊偉（主編）", "陳俊偉（主編）"),                             # 括號裡是中文（角色）：不動
+    ("C.S.路易斯", "C.S.路易斯"),                                    # 英文縮寫在前面、是名字的一部分：不動
+    ("約翰．派博 John Piper／唐．卡森 D. A. Carson", "約翰．派博／唐．卡森"),
+]:
+    check(f"{raw} → {want}", wc.strip_latin_alias(raw), want)
+check("空值不出錯", (wc.strip_latin_alias(None), wc.strip_latin_alias("")), (None, ""))
+r = wc.parse_product(dict(ITEM), CATS, html=PAGE.replace('<a href="/a">克雷格‧季納</a>', '<a href="/a">史百克 T.Austin-Sparks</a>'))
+check("商品頁：authors_raw 只留中文名、原字串放 authors_orig", (r.get("authors_raw"), r.get("authors_orig")), ("史百克", "史百克 T.Austin-Sparks"))
+r = wc.parse_product(dict(ITEM), CATS, html=PAGE)
+check("商品頁：本來就只有中文名的不多一個 authors_orig", (r.get("authors_raw"), "authors_orig" in r), ("克雷格‧季納", False))
+
 print(f"\n結果：PASS {ok} / FAIL {bad}")
 sys.exit(0 if bad == 0 else 1)
