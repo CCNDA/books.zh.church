@@ -122,5 +122,55 @@ check "logos 真的跑到 6 秒以上才停" "$(awk -F'\t' '$2=="crawl:logos" &&
 check "cclm 還是「逾時 3 秒」" "$(awk -F'\t' '$2=="crawl:cclm" && $3=="fail" && $6 ~ /逾時 3 秒/' $S | wc -l)" 1
 check "cclm 不會拖到 6 秒" "$(awk -F'\t' '$2=="crawl:cclm" && $5<6' $S | wc -l)" 1
 
+echo "== 10. 浸信會:匯入前守門(Asana 1219037200315460)。假守門:id 尾巴是 -2 的擱置"
+cat > $T/tools/check_new_books.php <<'PHP'
+<?php
+$o = getopt('', ['file:', 'source:', 'split::', 'out::']);
+file_put_contents(getenv('FAKE_DB') . '.guard', $o['source'] . "\n", FILE_APPEND);
+if (getenv('GUARD_BREAK')) exit(1);
+$ok = fopen($o['split'] . '_ok.jsonl', 'w'); $hold = fopen($o['split'] . '_hold.jsonl', 'w');
+foreach (file($o['file'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l)
+    fwrite(str_ends_with(json_decode($l, true)['id'], '-2') ? $hold : $ok, $l . "\n");
+file_put_contents($o['out'], "對照表\n");
+PHP
+reset; rm -f $T/db.txt.guard
+run env MODE_bappress=write2_ok MODE_osb=write2_ok
+check "bappress 只匯入沒被擱置的 1 本" "$(grep -c 'https://x/bappress/' $T/db.txt)" 1
+check "被擱置的那本(-2)沒進資料庫" "$(grep -c 'https://x/bappress/2' $T/db.txt)" 0
+check "summary:crawl:bappress ok、備註寫擱置 1 本" "$(awk -F'\t' '$2=="crawl:bappress" && $3=="ok" && $6 ~ /擱置 1 本/' $S | wc -l)" 1
+check "summary:guard:dup:bappress 記 fail 1(會進警報)" "$(awk -F'\t' '$2=="guard:dup:bappress" && $3=="fail" && $4==1' $S | wc -l)" 1
+check "擱置清單有留檔" "$(ls $T/crawler/data/new/bappress_*_guard_hold.jsonl 2>/dev/null | wc -l)" 1
+check "守門只對 bappress 跑,osb 沒有被守門" "$(sort -u $T/db.txt.guard | tr '\n' ' ')" "bappress "
+check "osb 照舊 2 本都匯入" "$(grep -c 'https://x/osb/' $T/db.txt)" 2
+echo "   守門工具壞掉 → 一本都不匯入、delta 留著"
+reset; rm -f $T/db.txt.guard
+run env MODE_bappress=write2_ok GUARD_BREAK=1
+check "守門失敗:資料庫沒有 bappress" "$(grep -c 'https://x/bappress/' $T/db.txt)" 0
+check "守門失敗:crawl:bappress 記 fail" "$(awk -F'\t' '$2=="crawl:bappress" && $3=="fail" && $6 ~ /守門失敗/' $S | wc -l)" 1
+check "守門失敗:delta 還在" "$(cat $T/crawler/data/new/bappress_*[0-9].jsonl 2>/dev/null | wc -l)" 2
+echo "   守門工具不在 → 一樣不匯入"
+reset; mv $T/tools/check_new_books.php $T/tools/check_new_books.php.off
+run env MODE_bappress=write2_ok
+check "工具不在:資料庫沒有 bappress" "$(grep -c 'https://x/bappress/' $T/db.txt)" 0
+check "工具不在:guard:dup:bappress 記 fail" "$(awk -F'\t' '$2=="guard:dup:bappress" && $3=="fail" && $6 ~ /找不到守門工具/' $S | wc -l)" 1
+mv $T/tools/check_new_books.php.off $T/tools/check_new_books.php
+echo "   逾時那條路也要過守門"
+reset
+run env SOURCE_TIMEOUT=3 MODE_bappress=write2_hang
+check "逾時:只匯入沒被擱置的 1 本" "$(grep -c 'https://x/bappress/' $T/db.txt)" 1
+check "逾時:被擱置的沒進資料庫" "$(grep -c 'https://x/bappress/2' $T/db.txt)" 0
+echo "   全部都被擱置 → 不呼叫匯入、不算匯入失敗"
+reset
+cat > $T/tools/check_new_books.php.all <<'PHP'
+<?php
+$o = getopt('', ['file:', 'source:', 'split::', 'out::']);
+file_put_contents($o['split'] . '_ok.jsonl', ''); copy($o['file'], $o['split'] . '_hold.jsonl');
+PHP
+mv $T/tools/check_new_books.php $T/tools/check_new_books.php.one; cp $T/tools/check_new_books.php.all $T/tools/check_new_books.php
+run env MODE_bappress=write2_ok
+check "全擱置:資料庫沒有 bappress" "$(grep -c 'https://x/bappress/' $T/db.txt)" 0
+check "全擱置:crawl:bappress 記 ok(不是匯入失敗)" "$(awk -F'\t' '$2=="crawl:bappress" && $3=="ok" && $6 ~ /擱置 2 本/' $S | wc -l)" 1
+check "全擱置:guard:dup:bappress fail 2" "$(awk -F'\t' '$2=="guard:dup:bappress" && $3=="fail" && $4==2' $S | wc -l)" 1
+
 pkill -f '^sleep 300$' 2>/dev/null; pkill -f "$T/crawler" 2>/dev/null; rm -rf $T
 echo; echo "OK $ok / FAIL $bad"; [ "$bad" -eq 0 ]
