@@ -44,7 +44,7 @@ SET @k = @k + ROW_COUNT();
 UPDATE books SET publish_date = NULL WHERE LEFT(publish_date, 7) IN ('1901-01', '1900-01', '1899-12', '0000-00');
 SET @b = @b + ROW_COUNT();
 
--- F 書：書上只有 1905-06 這種年月，換算不回來 → 用這本書「已經修好的版本」裡最早的年份；沒有就清空
+-- F 書：書上只有 1905-06 這種年月，換算不回來 → 用這本書【所有】版本裡最早的 1950～2099 年份（不只被修的那幾個版本；書的年份本來就該是最早那版；這句跑在上面版本修正之後，所以讀到的是修好的值）；沒有就清空
 --   只動「這本書有版本在 F／G 被修過」的書（備份表裡這本書的版本舊值是 1905-0x），不會碰到別的 1905 年的書
 INSERT IGNORE INTO pubdate_fix_bak_20261127 (tbl, id, old_publish_date)
 SELECT 'books', b.book_id, b.publish_date FROM books b
