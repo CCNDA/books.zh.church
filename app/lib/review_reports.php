@@ -19,6 +19,15 @@ require_once __DIR__ . '/db.php';
 const REVIEW_REPORT_REASONS = ['ad' => '廣告', 'abuse' => '人身攻擊', 'off_topic' => '與本書無關', 'other' => '其他'];
 const REVIEW_AUTO_BY = 'auto';
 
+/**
+ * 時間一律用台北時間寫入（同 public/admin/*.php 的 SET time_zone）。檢舉 API 與命令列工具沒有先設，
+ * 不在這裡設的話，hidden_at／handled_at 會混著 UTC 與台北時間（12/6 實測統計印出 UTC 才發現）。
+ */
+function review_tz(PDO $pdo): void
+{
+    $pdo->exec("SET time_zone = '+08:00'");
+}
+
 function review_autohide_threshold(): int
 {
     $n = (int) (app_config()['reviews']['autohide_threshold'] ?? 3);
@@ -45,6 +54,7 @@ function review_report(PDO $pdo, int $reviewId, int $memberId, string $reason, ?
         $note = null;
     }
 
+    review_tz($pdo);
     $pdo->beginTransaction();
     try {
         // 鎖住這則短評：兩人同時檢舉時，數人數與自動隱藏只會有一個人做到
@@ -101,6 +111,7 @@ function review_reports_close(PDO $pdo, int $reviewId, string $by, string $resul
 function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by, string $reason = ''): ?string
 {
     $reason = trim($reason);
+    review_tz($pdo);
     $pdo->beginTransaction();
     try {
         $st = $pdo->prepare('SELECT status, hidden_by FROM member_reviews WHERE review_id = ? FOR UPDATE');
@@ -161,6 +172,7 @@ function review_admin_action(PDO $pdo, int $reviewId, string $action, string $by
  */
 function review_reports_summary(PDO $pdo): array
 {
+    review_tz($pdo);
     $pending = (int) $pdo->query('SELECT COUNT(DISTINCT review_id) FROM review_reports WHERE handled_at IS NULL')->fetchColumn();
     $rows = $pdo->query(
         "SELECT r.review_id, r.book_id, b.title, r.hidden_at,
