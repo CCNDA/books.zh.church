@@ -175,7 +175,8 @@ function review_card(array $r, string $tab, int $page, bool $isPreview = false):
     $reasons = [];
     foreach (array_filter(explode("\x1e", (string) ($r['reasons'] ?? ''))) as $x) {
         [$code, $note] = array_pad(explode(':', $x, 2), 2, '');
-        $reasons[] = (REVIEW_REPORT_REASONS[$code] ?? $code) . ($note !== '' ? '：' . $note : '');
+        $k = (REVIEW_REPORT_REASONS[$code] ?? $code) . ($note !== '' ? '：' . $note : '');
+        $reasons[$k] = ($reasons[$k] ?? 0) + 1;   // 同樣的原因＋補充合併，後面標 ×N
     }
     $hid = "rv{$rid}";
     ?>
@@ -187,7 +188,7 @@ function review_card(array $r, string $tab, int $page, bool $isPreview = false):
   <?php endif; ?>
   <blockquote><?= nl2br(e($r['body'])) ?></blockquote>
   <?php if (!$isPreview): ?>
-  <p class="meta">檢舉 <?= $tab === 'done' ? (int) $r['all_cnt'] : (int) $r['open_cnt'] ?> 人<?= $reasons ? '：' . e(implode('；', $reasons)) : '' ?></p>
+  <p class="meta">檢舉 <?= $tab === 'done' ? (int) $r['all_cnt'] : (int) $r['open_cnt'] ?> 人<?= $reasons ? '：' . e(implode('；', array_map(fn ($k, $n) => $n > 1 ? "{$k} ×{$n}" : $k, array_keys($reasons), $reasons))) : '' ?></p>
   <?php if ($tab === 'done' && $r['handled_at']): ?><p class="meta">處理：<?= e($r['result'] === 'hidden' ? '下架' : '維持公開／恢復') ?>・<?= e($r['handled_by']) ?>・<?= e($r['handled_at']) ?></p><?php endif; ?>
   <?php endif; ?>
   <div class="act">
