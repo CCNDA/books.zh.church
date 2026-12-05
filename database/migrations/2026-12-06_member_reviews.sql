@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS member_reviews (
   UNIQUE KEY uq_mr_book_member (book_id, member_id),
   KEY idx_mr_book_status (book_id, status, helpful_cnt),
   KEY idx_mr_member (member_id),
-  CONSTRAINT fk_mr_book   FOREIGN KEY (book_id)   REFERENCES books(book_id),
+  CONSTRAINT fk_mr_book   FOREIGN KEY (book_id)   REFERENCES books(book_id),   -- 故意不寫 ON DELETE：書不實刪（下架＝is_published），有短評的書被誤刪會被擋下
   CONSTRAINT fk_mr_member FOREIGN KEY (member_id) REFERENCES members(member_id) ON DELETE CASCADE,
   CONSTRAINT ck_mr_rating CHECK (rating BETWEEN 1 AND 5)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='會員短評（每人每書一則）';
