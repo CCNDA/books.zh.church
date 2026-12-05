@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -141,6 +142,23 @@ LOGOS_SORT = "Code"
 LOGOS_ORDER = "ASC"
 
 
+
+# 基道列表「首頁」拿不到（站方偶發以 HTTP 200 回空殼頁）時，隔一陣子再試，全部試完才放棄整個來源。
+# 2026-12-01 14:30：首頁空殼、fetch_list 內建只重抓一次就失敗，基道整天沒檢查、觸發「28 小時沒有全部成功」警報；
+# 當晚同一頁是正常的。等待合計 200 秒，遠小於 daily_new.sh 給基道的時間上限。
+LOGOS_FIRST_PAGE_WAITS = (20, 60, 120)
+
+
+def fetch_first_list_page(url: str, sleep=time.sleep) -> str | None:
+    html = logos.fetch_list(url, force=True)
+    for wait in LOGOS_FIRST_PAGE_WAITS:
+        if html:
+            break
+        print(f"  [空殼頁] 基道列表首頁沒有結果,{wait} 秒後再試", flush=True)
+        sleep(wait)
+        html = logos.fetch_list(url, force=True)
+    return html
+
 def collect_logos(writer, year: int, max_pages: int, dry_run: bool,
                   min_pages: int = 0, sort: str = LOGOS_SORT,
                   order: str = LOGOS_ORDER) -> list[dict] | None:
@@ -160,7 +178,7 @@ def collect_logos(writer, year: int, max_pages: int, dry_run: bool,
         u = f"{logos.SEARCH}&field=year&text={year}&sort={sort}&order={order}"
         return u if page == 1 else f"{u}&{logos.PAGE_PARAM}={page}"
 
-    html = logos.fetch_list(list_url(1), force=True)
+    html = fetch_first_list_page(list_url(1))
     if not html:
         print("基道列表首頁抓取失敗", flush=True)
         return None  # 供 main 判別失敗
