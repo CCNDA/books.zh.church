@@ -71,5 +71,22 @@ $bad2 = $der; $bad2[0] = "\x31";
 $r = $v("$h.$p." . $b64($bad2)); t('DER 開頭不是 SEQUENCE → siglen', !$r['ok'] && $r['why'] === 'siglen', json_encode($r));
 $bad3 = $der; $bad3[2] = "\x04";
 $r = $v("$h.$p." . $b64($bad3)); t('DER 裡面不是 INTEGER → siglen', !$r['ok'] && $r['why'] === 'siglen', json_encode($r));
+// 小布 12/7：同一張 DER token 改成 JOSE 寫法再送 → 還是 replay
+[$tk, $der] = $mkDer(['d' => 'j'] + $base); [$h, $p] = explode('.', $tk);
+$r = $v($tk); t('DER 第一次通過', $r['ok'], json_encode($r));
+$r = $v("$h.$p." . $b64(der2jose($der))); t('同一張改成 JOSE 寫法再送 → replay', !$r['ok'] && $r['why'] === 'replay', json_encode($r));
+// 反過來：JOSE 先、DER 後
+[$tk, $der] = $mkDer(['d' => 'k'] + $base); [$h, $p] = explode('.', $tk);
+$r = $v("$h.$p." . $b64(der2jose($der))); t('JOSE 第一次通過', $r['ok'], json_encode($r));
+$r = $v($tk); t('同一張改成 DER 寫法再送 → replay', !$r['ok'] && $r['why'] === 'replay', json_encode($r));
+// (r, n-s) 變體：簽章一樣驗得過，但要算同一張
+// 32 位元組大端數相減（不靠 gmp／bcmath，主機不一定有）
+function sub32($a, $b) { $out = ''; $borrow = 0; for ($i = 31; $i >= 0; $i--) { $d = ord($a[$i]) - ord($b[$i]) - $borrow; $borrow = $d < 0 ? 1 : 0; $out = chr(($d + 256) % 256) . $out; } return $out; }
+[$tk, $der] = $mkDer(['d' => 'm'] + $base); [$h, $p] = explode('.', $tk);
+$j = der2jose($der); $j2 = substr($j, 0, 32) . sub32(hex2bin('FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551'), substr($j, 32));
+$r = twsso_verify("$h.$p." . $b64($j2), 6, $now, fn() => true, $pub); t('(r, n-s) 變體簽章本身驗得過（證明測試有效）', $r['ok'], json_encode($r));
+$r = $v($tk); t('(r,s) 第一次通過', $r['ok'], json_encode($r));
+$r = $v("$h.$p." . $b64($j2)); t('(r, n-s) 變體再送 → replay', !$r['ok'] && $r['why'] === 'replay', json_encode($r));
+
 echo "\n" . ($bad ? "失敗 {$bad} 項" : "全綠：{$ok} 項通過") . "\n";
 exit($bad ? 1 : 0);

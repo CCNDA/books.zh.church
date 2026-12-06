@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 // 台灣聖經網 SSO 回呼：驗 token → 登入 → 302 到乾淨網址（token 不留在網址列、不進 Referer）（M2-1）
+// 這支程式裡任何 PHP 警告／例外都改寫 syslog，不走 FPM stderr（nginx 會附上帶 token 的網址）（小布 12/7）
+ini_set('error_log', 'syslog');
 require dirname(__DIR__) . '/app/lib/member.php';
 
 header('Cache-Control: no-store');
