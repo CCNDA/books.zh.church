@@ -14,6 +14,25 @@
 ## [Unreleased]
 
 
+## [1.27.3] - 2026-12-06
+
+### 效能：常用字搜尋 2～5 秒 → 0.1～0.3 秒（Asana 1219452076659635）
+
+- 現象：搜尋「神」「的」「a」這種命中上萬本的字要 2～5 秒，命中越多越慢；命中少的字本來就快
+- 原因：10/12 建的窄索引 `idx_id_pub_created`，正式庫的最佳化器沒有選它（開發庫有選），每一本命中的書都回 501MB 的 books 讀整列，而正式庫 buffer pool 只有 128MB
+- 改法：public/api/index.php 關鍵字搜尋取 book_id 那一句，**只有關鍵字、沒有其他篩選時**加 `FORCE INDEX (idx_id_pub_created)`
+  - 正式庫唯讀實測（同一句、前 20 本相同）：神 2.0～2.2 s → 0.13～0.27 s；的 3.9～4.5 s → 0.25～0.30 s；a 2.6～3.4 s → 0.12～0.18 s；% 4.8～5.0 s → 0.12～0.21 s
+  - 帶分類時不加：正式庫實測加了反而從 0.15 s 變成 1.2～2.9 s。作者／出版社／語言／年份／來源沒有量，一律不加
+- 測試：tests/test_search_same_dev.sh（開發庫，18 個網址新舊版回應逐字相同＋看實際送出的 SQL：只有關鍵字才有 FORCE INDEX）
+- 注意：`idx_id_pub_created` 被拿掉的話這一句會直接出錯，migration `2026-10-12_idx_id_pub_created.sql` 不可以還原
+
+### 工具：天道北美寫回工具併進 main（Asana 1220374760596931）
+
+- tools/ustiendao_writeback.php、tools/lib_ustd_writeback.php、tools/test_ustd_writeback.php、tests/test_ustd_writeback_dev.sh：11/26 正式庫用過的版本，內容沒有改，之前一直留在分支上
+- docs/ustiendao-writeback-design.md 加第 8 節「每週對照怎麼判讀」：對照報告要先過寫回工具（對資料庫現值），產生 0 句 UPDATE、人審 0、對不到 0 才算這週沒變化
+- 前台沒有變化
+
+
 ## [1.27.2] - 2026-12-05
 
 ### 每日新品
