@@ -88,5 +88,16 @@ $r = twsso_verify("$h.$p." . $b64($j2), 6, $now, fn() => true, $pub); t('(r, n-s
 $r = $v($tk); t('(r,s) 第一次通過', $r['ok'], json_encode($r));
 $r = $v("$h.$p." . $b64($j2)); t('(r, n-s) 變體再送 → replay', !$r['ok'] && $r['why'] === 'replay', json_encode($r));
 
+// 小鹿 12/7：DER 格式固定邊界（直接測 twsso_sig_to_der）
+t('DER 多餘前導 00 → null', twsso_sig_to_der(hex2bin('3007020200010201' . '01')) === null);
+t('DER 負數（80 沒補 00）→ null', twsso_sig_to_der(hex2bin('300602018002' . '0101')) === null);
+t('DER 必要的 00＋80 → 收', twsso_sig_to_der(hex2bin('30070202008002' . '0101')) !== null);
+t('DER 最小合法 → 收', twsso_sig_to_der(hex2bin('3006020101020101')) !== null);
+t('DER r=0 → null', twsso_sig_to_der(hex2bin('3006020100020101')) === null);
+t('DER 33 bytes 但第一個不是 00 → null', twsso_sig_to_der(hex2bin('3026' . '0221' . '01' . str_repeat('11', 32) . '020101')) === null);
+t('DER 33 bytes 必要 00＋高位 1 → 收', twsso_sig_to_der(hex2bin('3026' . '0221' . '00' . str_repeat('ff', 32) . '020101')) !== null);
+t('DER 33 bytes 00 後面高位 0（多餘）→ null', twsso_sig_to_der(hex2bin('3026' . '0221' . '00' . '7f' . str_repeat('ff', 31) . '020101')) === null);
+t('DER 長度 0 的 INTEGER → null', twsso_sig_to_der(hex2bin('30050200020101')) === null);
+
 echo "\n" . ($bad ? "失敗 {$bad} 項" : "全綠：{$ok} 項通過") . "\n";
 exit($bad ? 1 : 0);

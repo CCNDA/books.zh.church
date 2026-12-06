@@ -11,7 +11,8 @@ header('Referrer-Policy: no-referrer');
 member_session();
 $host = strtolower(preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')));
 $cid = twsso_client_id($host);
-$token = (string) ($_GET['token'] ?? '');
+$token = $_GET['token'] ?? '';
+if (!is_string($token)) $token = '';   // ?token[]=… 是陣列，不強轉（小鹿 12/7）
 $why = null;
 $id = ($cid !== null && $token !== '' && strlen($token) < 4096) ? member_handle_callback($token, $cid, time(), $why) : null;
 if ($id !== null) {
