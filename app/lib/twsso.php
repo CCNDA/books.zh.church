@@ -55,8 +55,10 @@ function twsso_jose_to_der(string $sig): ?string
  * 台灣聖經網 sso/JWT.php（7/28 起）用 openssl_sign 直接輸出 DER（0x30 開頭、70～72 bytes），不是 JOSE 標準的 64 bytes r||s；
  * 12/7 熊叔叔第一次真人登入才發現（之前每次都先死在 1143 欄位授權）。兩種都收：
  * - 64 bytes → 當 JOSE 轉 DER
- * - 0x30 開頭 → 嚴格檢查是「SEQUENCE{INTEGER r, INTEGER s}」、長度剛好用完才收（不接受多餘位元組）
+ * - 0x30 開頭 → 拆出 r、s（各最多 32 bytes 的正整數），用 twsso_jose_to_der 重組，跟原字串一模一樣才收：
+ *   等於要求標準 DER（正數、最短編碼、只有必要的前導 00、長度剛好用完、沒有多餘位元組）（小鹿 12/7）
  * 其他一律 null（why=siglen）。
+ * 已知取捨：剛好 64 bytes 的 DER（r、s 都短好幾個位元組，機率極低）會被當 JOSE 而驗不過，只影響那一次登入（小布 12/7）。
  */
 function twsso_sig_to_der(string $sig): ?string
 {
@@ -64,13 +66,19 @@ function twsso_sig_to_der(string $sig): ?string
     $n = strlen($sig);
     if ($n < 8 || $n > 72 || ord($sig[0]) !== 0x30 || ord($sig[1]) !== $n - 2) return null;
     $pos = 2;
+    $jose = '';
     for ($i = 0; $i < 2; $i++) {
         if ($pos + 2 > $n || ord($sig[$pos]) !== 0x02) return null;
         $len = ord($sig[$pos + 1]);
         if ($len < 1 || $len > 33 || $pos + 2 + $len > $n) return null;
+        $v = ltrim(substr($sig, $pos + 2, $len), "\x00");
+        if ($v === '' || strlen($v) > 32) return null;   // 0 或超過 32 bytes 都不是合法的 r／s
+        $jose .= str_pad($v, 32, "\x00", STR_PAD_LEFT);
         $pos += 2 + $len;
     }
-    return $pos === $n ? $sig : null;
+    if ($pos !== $n) return null;
+    // 重組後要完全相同：負數（最高位 1 沒補 00）、多餘前導 00 都會不一樣而被擋
+    return hash_equals(twsso_jose_to_der($jose), $sig) ? $sig : null;
 }
 
 /**
