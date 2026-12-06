@@ -99,6 +99,7 @@ function twsso_verify(string $token, int $expect_aud, int $now, callable $seen, 
     if (filter_var($p['aud'] ?? null, FILTER_VALIDATE_INT) !== $expect_aud) return ['ok' => false, 'why' => 'aud'];
     // 書目網用 SSO 的 ID 當會員鍵（熊叔叔 11/27 甲：只存編號、暱稱、頭像）
     if (filter_var($p['ID'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) return ['ok' => false, 'why' => 'id'];
-    if (!$seen(hash('sha256', $token), $exp)) return ['ok' => false, 'why' => 'replay'];
+    // 防重放只對「被簽的範圍」算雜湊、不含簽章：同一張 token 換簽章寫法（DER／JOSE、(r, n-s)）也算同一張（小布 12/7）
+    if (!$seen(hash('sha256', "$h64.$p64"), $exp)) return ['ok' => false, 'why' => 'replay'];
     return ['ok' => true, 'claims' => $p];
 }
