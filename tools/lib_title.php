@@ -156,3 +156,84 @@ function strip_title_promo(?string $title): array
         'hold'     => $hold,
     ];
 }
+
+// ════════════════════════════════════════════════════════════════════════
+// 書名尾巴的庫存備註（Asana 1221191350167065；熊叔叔 2026-12-06 按 stock-note-A）
+// ════════════════════════════════════════════════════════════════════════
+// 以琳、真哪噠等書房把庫存狀態寫進商品名：「火魚(中英對照)--缺貨」「在愛裏建造(絕版)」「(已斷版)佳美腳蹤 3」。
+// 剝下來的詞不丟掉：缺貨／售完 → OutOfStock、絕版／斷版 → Discontinued，由 import 寫進該版本的
+// formats_prices.availability（前台：全部格式 Discontinued → 不給購買鈕；全部 OutOfStock → 標「缺貨」）。
+// 原則跟 strip_title_promo() 一樣：確定才剝，不確定回 hold、照原書名走，絕不半套。
+//
+// ★ 只剝四種位置：
+//   1. 整個括號就是這個詞（頭或尾）：「(絕版)」「【已斷版】」「（缺貨中）」
+//   2. 尾巴用連字號接：「--缺貨」「---缺貨中」「－絕版」
+//   3. 尾巴用空白接：「… 絕版」
+//   4. 尾巴直接黏：「…(旗艦版)絕版」「…目前已缺貨」—— 剝完少於 4 字或殘尾是標點就 hold
+// ★ 不剝：詞在書名中間、括號裡還有別的字（「(缺書)」「(絕版特價)」）→ hold 交人看。
+// ★ 「中」只接在「缺貨」後面（缺貨中）；「絕版中」不是常見寫法，遇到也 hold。
+
+/** 庫存詞：前面可有「已／目前已」，「缺貨」後面可有「中」。 */
+const TS_WORD = '(?:目前已|已)?(?:缺貨中?|售完|絕版|斷版)';
+/** 尾巴連字號（半形、全形、破折號，一到多個）。 */
+const TS_DASH = '[\-\x{FF0D}\x{2014}\x{2013}]+';
+
+/**
+ * @return array{clean:string, stripped:string[], stock:?string, hold:string[]}
+ *   stock  OutOfStock｜Discontinued｜null（沒剝或 hold 時一律 null）
+ *   ★ 呼叫端約定同 strip_title_promo()：hold 非空就照原書名走、不寫 availability。
+ */
+function strip_title_stock(?string $title): array
+{
+    $title = (string) $title;
+    $out   = ['clean' => $title, 'stripped' => [], 'stock' => null, 'hold' => []];
+    if ($title === '' || !preg_match('/缺貨|售完|絕版|斷版/u', $title)) {
+        return $out;
+    }
+    $O = '[' . TP_B_OPEN . ']';
+    $C = '[' . TP_B_CLOSE . ']';
+    $W = TS_WORD;
+    $clean = $title;
+    $got   = null;   // 剝下來的那一段
+    $word  = null;   // 裡面的庫存詞
+
+    if (preg_match('/^\s*(' . $O . '\s*(' . $W . ')\s*' . $C . ')/u', $clean, $m)) {            // 1 頭括號
+        [$got, $word] = [$m[1], $m[2]];
+        $clean = (string) preg_replace('/^\s*' . preg_quote($m[1], '/') . '/u', '', $clean, 1);
+    } elseif (preg_match('/(' . $O . '\s*(' . $W . ')\s*' . $C . ')\s*$/u', $clean, $m)) {      // 1 尾括號
+        [$got, $word] = [$m[1], $m[2]];
+        $clean = (string) preg_replace('/' . preg_quote($m[1], '/') . '\s*$/u', '', $clean, 1);
+    } elseif (preg_match('/(\s*' . TS_DASH . '\s*(' . $W . '))\s*$/u', $clean, $m)) {           // 2 連字號
+        [$got, $word] = [trim($m[1]), $m[2]];
+        $clean = (string) preg_replace('/\s*' . TS_DASH . '\s*' . preg_quote($m[2], '/') . '\s*$/u', '', $clean, 1);
+    } elseif (preg_match('/(\s+(' . $W . '))\s*$/u', $clean, $m)) {                             // 3 空白
+        [$got, $word] = [trim($m[1]), $m[2]];
+        $clean = (string) preg_replace('/\s+' . preg_quote($m[2], '/') . '\s*$/u', '', $clean, 1);
+    } elseif (preg_match('/(' . $W . ')\s*$/u', $clean, $m)) {                                    // 4 直接黏
+        [$got, $word] = [$m[1], $m[1]];
+        $cand = trim((string) preg_replace('/' . preg_quote($m[1], '/') . '\s*$/u', '', $clean, 1));
+        if (mb_strlen($cand, 'UTF-8') < 4 || (preg_match('/\p{P}$/u', $cand) && !preg_match('/' . $C . '$/u', $cand))) {
+            $out['hold'][] = $got . ' → 尾巴直接黏，剝完「' . $cand . '」太短或殘尾是標點，要人工看';
+            return $out;
+        }
+        $clean = $cand;
+    }
+
+    if ($got === null) {
+        $out['hold'][] = '有庫存詞但不在可剝的位置（詞在書名中間，或括號裡還有別的字），要人工看';
+        return $out;
+    }
+    $clean = trim((string) preg_replace('/\s+/u', ' ', $clean));
+    if (preg_match('/缺貨|售完|絕版|斷版/u', $clean)) {
+        $out['hold'][] = '剝完還有庫存詞（一個書名寫了兩次），要人工看';
+        return $out;
+    }
+    if (mb_strlen($clean, 'UTF-8') < 2) {
+        $out['hold'][] = '剝完剩不到 2 字，一定是規則出錯';
+        return $out;
+    }
+    $out['clean']    = $clean;
+    $out['stripped'] = [$got];
+    $out['stock']    = preg_match('/絕版|斷版/u', $word) ? 'Discontinued' : 'OutOfStock';
+    return $out;
+}
