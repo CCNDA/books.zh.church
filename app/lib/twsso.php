@@ -51,6 +51,29 @@ function twsso_jose_to_der(string $sig): ?string
 }
 
 /**
+ * 簽章轉成 openssl_verify 吃的 DER。
+ * 台灣聖經網 sso/JWT.php（7/28 起）用 openssl_sign 直接輸出 DER（0x30 開頭、70～72 bytes），不是 JOSE 標準的 64 bytes r||s；
+ * 12/7 熊叔叔第一次真人登入才發現（之前每次都先死在 1143 欄位授權）。兩種都收：
+ * - 64 bytes → 當 JOSE 轉 DER
+ * - 0x30 開頭 → 嚴格檢查是「SEQUENCE{INTEGER r, INTEGER s}」、長度剛好用完才收（不接受多餘位元組）
+ * 其他一律 null（why=siglen）。
+ */
+function twsso_sig_to_der(string $sig): ?string
+{
+    if (strlen($sig) === 64) return twsso_jose_to_der($sig);
+    $n = strlen($sig);
+    if ($n < 8 || $n > 72 || ord($sig[0]) !== 0x30 || ord($sig[1]) !== $n - 2) return null;
+    $pos = 2;
+    for ($i = 0; $i < 2; $i++) {
+        if ($pos + 2 > $n || ord($sig[$pos]) !== 0x02) return null;
+        $len = ord($sig[$pos + 1]);
+        if ($len < 1 || $len > 33 || $pos + 2 + $len > $n) return null;
+        $pos += 2 + $len;
+    }
+    return $pos === $n ? $sig : null;
+}
+
+/**
  * 驗 token：成功回 ['ok'=>true,'claims'=>[...]]；失敗回 ['ok'=>false,'why'=>'…']（why 只寫進 log，不給使用者看）
  * $seen：callable(string $hash, int $exp): bool —— 回 true 表示「這張第一次用、已記下」；false 表示用過
  */
@@ -64,7 +87,7 @@ function twsso_verify(string $token, int $expect_aud, int $now, callable $seen, 
     $sig = twsso_b64url_decode($s64);
     if (!is_array($h) || !is_array($p) || $sig === false) return ['ok' => false, 'why' => 'decode'];
     if (($h['alg'] ?? null) !== 'ES256') return ['ok' => false, 'why' => 'alg'];
-    $der = twsso_jose_to_der($sig);
+    $der = twsso_sig_to_der($sig);
     if ($der === null) return ['ok' => false, 'why' => 'siglen'];
     $key = openssl_pkey_get_public($pubkey);
     if ($key === false || openssl_verify("$h64.$p64", $der, $key, OPENSSL_ALGO_SHA256) !== 1) return ['ok' => false, 'why' => 'signature'];

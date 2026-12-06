@@ -22,6 +22,13 @@ $mk = function (array $claims, array $hdr = ['alg' => 'ES256', 'typ' => 'JWT'], 
 $base = ['ID' => 7, 'Username' => 'tester', 'Email' => 't@example.invalid', 'iss' => 'taiwanbible', 'iat' => $now - 10, 'exp' => $now + 86000, 'aud' => 6, 'ev' => 1];
 $used = [];
 $seen = function ($hash, $exp) use (&$used) { if (isset($used[$hash])) return false; $used[$hash] = $exp; return true; };
+
+// 12/7：台灣聖經網實際送的是 DER 簽章（openssl_sign 原樣），不是 JOSE 64 bytes → 要能驗
+$mkDer = function (array $claims) use ($k, $b64) {
+    $h = $b64(json_encode(['alg' => 'ES256', 'typ' => 'JWT'])); $p = $b64(json_encode($claims));
+    openssl_sign("$h.$p", $der, $k, OPENSSL_ALGO_SHA256);
+    return ["$h.$p." . $b64($der), $der];
+};
 $v = fn($tok, $aud = 6) => twsso_verify($tok, $aud, $now, $seen, $pub);
 
 $good = $mk($base);
@@ -50,5 +57,19 @@ $r = $v($mk(['ID' => 0] + $base)); t('ID=0 → id', !$r['ok'] && $r['why'] === '
 // 多跑幾次正常 token：DER 轉換要處理 r／s 最高位是 1、前導零（隨機簽章大約一半會碰到）
 $fail = 0; for ($i = 0; $i < 200; $i++) { $r = $v($mk(['i' => $i] + $base)); if (!$r['ok']) $fail++; }
 t('200 張隨機簽章全部驗得過（DER 轉換邊界）', $fail === 0, "失敗 $fail");
+// 12/7 DER 簽章（台灣聖經網實際格式）
+$fail = 0; for ($i = 0; $i < 200; $i++) { [$tk] = $mkDer(['d' => $i] + $base); $r = $v($tk); if (!$r['ok']) $fail++; }
+t('200 張 DER 簽章（台灣聖經網實際格式）全部驗得過', $fail === 0, "失敗 $fail");
+[$tk] = $mkDer(['d' => 'r'] + $base); $v($tk); $r = $v($tk); t('DER 同一張第二次 → replay', !$r['ok'] && $r['why'] === 'replay', json_encode($r));
+[$tk] = $mkDer(['d' => 't'] + $base); [$h, $p, $s] = explode('.', $tk); $p2 = $b64(json_encode(['Username' => 'admin', 'd' => 't'] + $base));
+$r = $v("$h.$p2.$s"); t('DER 竄改 payload → signature', !$r['ok'] && $r['why'] === 'signature', json_encode($r));
+[$tk, $der] = $mkDer(['d' => 'x'] + $base); [$h, $p] = explode('.', $tk);
+$r = $v("$h.$p." . $b64($der . "\x00")); t('DER 後面多一個位元組 → siglen', !$r['ok'] && $r['why'] === 'siglen', json_encode($r));
+$bad1 = $der; $bad1[1] = chr(ord($bad1[1]) + 1);
+$r = $v("$h.$p." . $b64($bad1)); t('DER 外層長度不對 → siglen', !$r['ok'] && $r['why'] === 'siglen', json_encode($r));
+$bad2 = $der; $bad2[0] = "\x31";
+$r = $v("$h.$p." . $b64($bad2)); t('DER 開頭不是 SEQUENCE → siglen', !$r['ok'] && $r['why'] === 'siglen', json_encode($r));
+$bad3 = $der; $bad3[2] = "\x04";
+$r = $v("$h.$p." . $b64($bad3)); t('DER 裡面不是 INTEGER → siglen', !$r['ok'] && $r['why'] === 'siglen', json_encode($r));
 echo "\n" . ($bad ? "失敗 {$bad} 項" : "全綠：{$ok} 項通過") . "\n";
 exit($bad ? 1 : 0);
