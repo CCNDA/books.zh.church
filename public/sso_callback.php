@@ -18,7 +18,10 @@ if ($id !== null) {
     header('Location: ' . $r, true, 302);
     exit;
 }
-error_log('[sso_callback] 登入失敗：' . ($why ?? ($cid === null ? 'host' : 'no-token')));
+// 不用 error_log()：FPM 會把它送進 stderr，nginx 記 error log 時會附上整個請求網址（含 token、Email）（12/7）
+openlog('books-sso', LOG_PID, LOG_USER);
+syslog(LOG_WARNING, '[sso_callback] 登入失敗：' . ($why ?? ($cid === null ? 'host' : 'no-token')));
+closelog();
 http_response_code(400);
 ?>
 <!DOCTYPE html>
