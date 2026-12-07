@@ -945,8 +945,13 @@ if ($gen === null) {
 foreach (['宣道&文藝', '高點&文藝', '華神&文藝', '證主&宣道', '宣道會&文藝社', '宣道出版社&文藝'] as $in) {
     ok(count(pn_split_names($in)) === 1, "「{$in}」是機構，不可切開", json_encode(array_column(pn_split_names($in), 'name'), JSON_UNESCAPED_UNICODE));
 }
-// 反例：兩個字的人名照切；有一段超過兩個字就不套這條
-foreach (['王明&李華' => ['王明', '李華'], '高明&文華' => ['高明', '文華'], '溫德&賀思德' => ['溫德', '賀思德']] as $in => $want) {
+// 小布 12/7 第二次審查：任一段整段是機構簡稱就不切，不論其他段長度
+foreach (['華神&李小華', '宣道&李小華', '李小華&天道'] as $in) {
+    ok(count(pn_split_names($in)) === 1, "「{$in}」有一段是機構簡稱，不可切開", json_encode(array_column(pn_split_names($in), 'name'), JSON_UNESCAPED_UNICODE));
+}
+// 反例：不是整段等於機構簡稱的人名照切
+foreach (['王明&李華' => ['王明', '李華'], '高明&文華' => ['高明', '文華'], '高明&文杰' => ['高明', '文杰'],
+          '溫德&賀思德' => ['溫德', '賀思德'], '宣道華&李小華' => ['宣道華', '李小華']] as $in => $want) {
     $got = array_column(pn_split_names($in), 'name');
     ok($got === $want, "「{$in}」是人名，照切", '[' . implode('｜', $got) . ']');
 }
@@ -965,8 +970,22 @@ ok(pn_fuzzy_paren_conflict("約翰 \u{FF08}John Piper\u{FF09}", '約翰 [John St
 ok(!pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰'), '只有一邊有英文名 → 不算衝突（戈登．費依那組要照合）');
 ok(!pn_fuzzy_paren_conflict('戈登．費依 (Gordon D.Fee)', '戈登．費依 (Gordon D. Fee)'), '英文名只差空白、標點 → 不算衝突');
 ok(!pn_fuzzy_paren_conflict('畢德生（Eugene H. Peterson）', '畢德生 (EugenePeterson)'), '只差中間名縮寫與空白 → 不算衝突（books_dev wdbook↔pctpress 實例）');
-ok(pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰 (John Pipers Smith)') === false && pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰 (Jon Stott)'),
-   '子序列才算同一人；姓不同照樣是衝突');
+// 小布 12/7 第二次審查：逐字比（姓完全一樣；名一樣或一方縮寫；中間名縮寫不看；只有連寫才整串比）
+foreach ([
+    ['John Smith', 'John Smithson'], ['Douglas Moo', 'Douglas Mooney'], ['Mary Smith', 'Mary Smith-Jones'],
+    ['Chen Ming', 'Chen Mingyang'], ['Jo', 'John Owen'], ['John Piper', 'John Pipers Smith'], ['John Piper', 'Jon Stott'],
+    ['John Piper', 'Jane Piper'],
+] as [$x, $y]) {
+    ok(pn_fuzzy_paren_conflict("約翰 ({$x})", "約翰 ({$y})"), "「{$x}」vs「{$y}」不是同一人 → 衝突");
+}
+foreach ([
+    ['Eugene H. Peterson', 'EugenePeterson'], ['Peterson, Eugene', 'Eugene Peterson'], ['Peterson, Eugene H.', 'Eugene Peterson'],
+    ['Gordon D.Fee', 'Gordon D. Fee'], ['J. Smith', 'John Smith'], ['John A. Smith', 'John Smith'],
+    ['Martin G. Abegg, Jr.', 'Martin Abegg'], ['John Smith & Mary Jones', 'J. Smith, Mary Jones'],
+] as [$x, $y]) {
+    ok(!pn_fuzzy_paren_conflict("約翰 ({$x})", "約翰 ({$y})"), "「{$x}」vs「{$y}」是同一人 → 不衝突");
+}
+ok(pn_fuzzy_paren_conflict('約翰 (John Smith & Mary Jones)', '約翰 (John Smith)'), '括號裡人數不一樣 → 衝突');
 ok(!pn_fuzzy_paren_conflict('(美)約翰', '(英)約翰') && !pn_fuzzy_paren_conflict(null, '約翰 (John Stott)'), '中文括號、null 不算衝突');
 ok((bool) preg_match('/isset\(\$fuzzyMap\[\$fk\]\)\s*&&\s*!pn_fuzzy_paren_conflict\(/', $imp),
    'import.php 模糊合併前先擋 pn_fuzzy_paren_conflict()');

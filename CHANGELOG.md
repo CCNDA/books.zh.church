@@ -21,11 +21,11 @@
   - 角色給每一個人：開頭角色標籤（「主編:甲&乙」）、結尾角色字（「甲&乙 主編」「甲、乙 譯」「甲&乙等著」，前面都沒有角色時）、整串的「(Editors)」「(trans.)」「(譯)」
   - 沒有間隔點的中文段要以常見姓氏開頭才切（PN_SURNAMES_*）：「桑蒂&傑夫」「天恩&橄欖」「華神&校友會」「榮鳳,保羅合編著」不切；不以姓氏開頭的音譯名（加爾文、約翰派博…）與韓日名改為不切，跟 main 一樣
   - 姓氏表只寫繁體，簡體寫法用 PHP intl Transliterator（Traditional-Simplified）轉出來貼成常數（pn_gen_simp_surnames()，測試會重算比對；CI 加裝 intl），補上原本手寫漏掉的许韩万庄纪华时齐；「闫」轉換表轉不到，另列一個字的異體小表
-  - 機構簡稱：每段都不超過兩個字、有一段是常見機構簡稱（PN_ORG_SHORT：宣道、高點、華神、文藝…）→ 不切；機構詞補「宣道會」「浸信會」「福音會」「聖經會」「文藝社」
+  - 機構簡稱：任一段整段就是常見機構簡稱（PN_ORG_SHORT：宣道、高點、華神、文藝…）→ 整串不切，不論其他段多長（「華神&李小華」不切、「高明&文杰」照切）；機構詞補「宣道會」「浸信會」「福音會」「聖經會」「文藝社」
   - 開頭的國籍／朝代標籤「(美)」「[英]」「〔韓〕」「【宋】」先拿掉再做括號人數檢查與原文名配對、配完接回去；括號後面接「合著」這類字尾註記也照樣檢查人數（原本這兩種都會跳過檢查，「(美)王大年&李小華 (John Smith & Mary Jones)」被切成「(美)王大年｜李小華 (John Smith & Mary Jones)」）
   - 順手修：「合譯」原本只剝「譯」（「黃淑惠合譯」→「黃淑惠合」）
 - books_dev 唯讀重跑：1,024 列切法改變（1,104 個書目關聯）；資料庫還沒動，要另跑 fix_person_names.php
-- 跨站比對：import.php 的 fuzzy_key() 先用 pn_fuzzy_author() 去掉第一作者的括號內容（( ) （ ） [ ] ［ ］ 【 】）再比，「戈登．費依 (Gordon D.Fee)」對得上「戈登．費依」；整個名字都在括號裡、或去掉後剩不到兩個字／只剩角色字（「編者 (John Smith)」）時照原值；兩邊括號裡都有英文名而且不是同一人（「約翰 (John Piper)」vs「約翰 (John Stott)」，只差中間名縮寫、空白的「Eugene H. Peterson」vs「EugenePeterson」算同一人）時不自動合併（pn_fuzzy_paren_conflict()）。books_dev（main 對本版、同一個 key 算法）：794 本第一作者改變、新增合併機會 265 組（233 組是括號原文名／國籍去掉後對上，如 wdbook「萊特（Christopher J. H. Wright）」↔ campus「萊特」）、拆開既有配對 1 組（傅堂恩.傅凱蒂）；去括號太短／角色字、英文名衝突兩條在 books_dev 都是 0 組，數字不變；只影響之後的匯入，既有書不會自動合併
+- 跨站比對：import.php 的 fuzzy_key() 先用 pn_fuzzy_author() 去掉第一作者的括號內容（( ) （ ） [ ] ［ ］ 【 】）再比，「戈登．費依 (Gordon D.Fee)」對得上「戈登．費依」；整個名字都在括號裡、或去掉後剩不到兩個字／只剩角色字（「編者 (John Smith)」）時照原值；兩邊括號裡都有英文名而且不是同一人（「約翰 (John Piper)」vs「約翰 (John Stott)」）時不自動合併。同一人逐字比（pn_latin_same_person()）：「姓, 名」先轉成「名 姓」，姓（最後一字）要完全一樣、名一樣或一方是縮寫、中間名縮寫不看，只有「EugenePeterson」這種連寫才整串字母比 —— John Smith≠John Smithson、Chen Ming≠Chen Mingyang、(Jo)≠(John Owen)，「Peterson, Eugene」=「Eugene Peterson」、「Eugene H. Peterson」=「EugenePeterson」（pn_fuzzy_paren_conflict()）。books_dev（main 對本版、同一個 key 算法）：794 本第一作者改變、新增合併機會 265 組（233 組是括號原文名／國籍去掉後對上，如 wdbook「萊特（Christopher J. H. Wright）」↔ campus「萊特」）、拆開既有配對 1 組（傅堂恩.傅凱蒂）；去括號太短／角色字、英文名衝突兩條在 books_dev 都是 0 組，數字不變；只影響之後的匯入，既有書不會自動合併
 - tools/check_fuzzy_impact.php：新 key 照新版 fuzzy_key 去括號、英文名衝突的組不算合併機會（rev 2026-12-07.2）
 - 測試：tools/test_lib_person.php 第 28～32 節；舊測試 4 條改成新行為（& 現在會切）
 - 括號裡的原文名依序配回每個人：「斯托得 & 康納利 （John Stott & Douglas Connelly）」→「斯托得 （John Stott）」「康納利 （Douglas Connelly）」；括號外 N 人、括號裡剛好 N 個英文全名才配（認 ( （ [ ［ 【）；「、」切法配不上維持現狀，& 與逗號配不上**整串不切**交人工（「古倫神父&吳信如合著 (Anselm Grün)」）；括號裡 N 個不同姓的英文名時，中文看起來像夫妻同姓也照切（測試第 29、30 節）
