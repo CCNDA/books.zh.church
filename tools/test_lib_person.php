@@ -703,7 +703,9 @@ $cases = [
     // ── D. 中文多人用半形逗號 ──
     '傅子萱, 林少軒'                          => ['傅子萱', '林少軒'],
     '(美)杜布森,許惠珺'                       => ['(美)杜布森', '許惠珺'],
-    '傅士德主編,蘿樂'                         => ['傅士德', '蘿樂'],
+    '傅士德主編,周學信'                       => ['傅士德', '周學信'],
+    //    12/7 審查 b：「蘿樂」不是以常見姓氏開頭 → 整串不切（原本這條期望切開）
+    '傅士德主編,蘿樂'                         => ['傅士德主編,蘿樂'],
     //    ★ 夫妻同姓、中英對照、一段文字 → 不切
     '貝瑞, 蘿莉‧伯恩'                         => ['貝瑞, 蘿莉‧伯恩'],
     '巴杜法尼,Martin H. Padovani'             => ['巴杜法尼,Martin H. Padovani'],
@@ -738,7 +740,8 @@ $cases = [
     'Simon &amp; Schuster'                    => ['Simon & Schuster'],
     // ── H. 原本整串剝字尾的，現在先切再剝 ──
     '漆立平&漆哈拿合著'                       => ['漆立平', '漆哈拿'],
-    '榮鳳,保羅合編著'                         => ['榮鳳', '保羅'],
+    //    12/7 審查 b：「保羅」不是以常見姓氏開頭 → 改回不切（整串剝字尾，跟 main 一樣）
+    '榮鳳,保羅合編著'                         => ['榮鳳,保羅'],
 ];
 foreach ($cases as $in => $want) {
     $got = array_column(pn_split_names($in), 'name');
@@ -750,8 +753,9 @@ ok(array_column($r, 'name') === ['邱林川', '阮耀啟'] && array_column($r, '
    '「主編:甲&乙」兩個人都是 editor',
    json_encode(array_map(fn($x) => [$x['name'], $x['role']], $r), JSON_UNESCAPED_UNICODE));
 // ★ 後面那段自己有標籤（就算是不認得的「繪者/」）→ 不可以再套前面的標籤（books_dev #21535 曾變成「編譯:繪者/孟特洛」）
-$r = pn_split_names('編譯/林牧野,何美玲&繪者/孟特洛');
-ok(!in_array('編譯:繪者/孟特洛', array_column($r, 'name'), true) && array_slice(array_column($r, 'name'), 0, 2) === ['林牧野', '何美玲'],
+//   （12/7 審查 b 之後「繪者/…」不以姓氏開頭、整串不切了，改用同型的「文字/」標籤測）
+$r = pn_split_names('編譯/林牧野,何美玲&文字/孟特洛');
+ok(!in_array('編譯:文字/孟特洛', array_column($r, 'name'), true) && array_slice(array_column($r, 'name'), 0, 2) === ['林牧野', '何美玲'],
    '已有標籤的段不再套前面的標籤', json_encode(array_column($r, 'name'), JSON_UNESCAPED_UNICODE));
 ok(array_column(pn_split_names('Daniel W. Bloesch, James H. Burtness (trans.)'), 'name') === ['Daniel W. Bloesch', 'James H. Burtness'],
    '結尾的 (trans.) 不黏在人名上');
@@ -787,8 +791,8 @@ $cases = [
     '柯維、某某 (Stephen R. Covey, Dale C. Allison, Jr.)'                          // 學位黏回前一個名字
         => ['柯維 (Stephen R. Covey)', '某某 (Dale C. Allison, Jr.)'],
     // ── 配不上：數量不同、括號裡是中文、「姓, 名」、不是名字 → 維持現狀 ──
-    '古倫神父&吳信如合著 (Anselm Grün)'          => ['古倫神父', '吳信如合著 (Anselm Grün)'],
-    '甲大年、乙小華、丙中天 (John Smith, Mary Jones)' => ['甲大年', '乙小華', '丙中天 (John Smith, Mary Jones)'],
+    //    12/7 審查擋項 2：配不上 → 整串不切交人工（原本這條把整個括號鎖在最後一人身上，是錯的期望）
+    '古倫神父&吳信如合著 (Anselm Grün)'          => ['古倫神父&吳信如合著 (Anselm Grün)'],
     '彭正雄、陳碧凌、Breakazine 創作小組 (彼、桀、onki、gi)'
         => ['彭正雄', '陳碧凌', 'Breakazine 創作小組 (彼、桀、onki、gi)'],
     '甲大年、乙小華 (Lin, Chi-Ping)'             => ['甲大年', '乙小華 (Lin, Chi-Ping)'],
@@ -802,9 +806,65 @@ foreach ($cases as $in => $want) {
 }
 // 字尾註記移到括號後面之後，角色照樣剝得到、不會被判成兩人黏一列
 $r = pn_split_names('甲大年 & 乙小華合著 (John Smith & Mary Jones)');
-ok(array_column($r, 'name') === ['甲大年 (John Smith)', '乙小華 (Mary Jones)'] && $r[1]['role'] === 'author' && !$r[1]['hold'],
+ok(array_column($r, 'name') === ['甲大年 (John Smith)', '乙小華 (Mary Jones)'] && $r[1]['role'] === 'author' && !$r[1]['hold']
+   && $r[0]['role'] === 'author',   // 12/7 擋項 1：結尾「合著」也給第一個人
    '「乙小華合著 (…)」→「乙小華 (Mary Jones)」、角色 author、沒有 hold',
    json_encode(array_map(fn($x) => [$x['name'], $x['role'], $x['hold']], $r), JSON_UNESCAPED_UNICODE));
+
+echo "\n== 30. 小布 12/7 審查（PR #41）：兩個擋項＋建議 a～c ==\n";
+$roleOf = fn(string $in) => array_map(fn($x) => [$x['name'], $x['role']], pn_split_names($in));
+// ── 擋項 1：結尾角色字給每一個人（前面都沒有角色時）──
+$roleCases = [
+    '邱林川&阮耀啟 主編'   => [['邱林川', 'editor'], ['阮耀啟', 'editor']],
+    '王如君 & 郭梅瑛編譯'  => [['王如君', 'translator'], ['郭梅瑛', 'translator']],
+    '周偉豪&廖暉清等著'    => [['周偉豪', 'author'], ['廖暉清', 'author']],
+    '劉良淑、魏啟源 譯'    => [['劉良淑', 'translator'], ['魏啟源', 'translator']],   // 「、」切法同一條
+    'Barbara Friberg, Timothy Friberg  (Editors)' => [['Barbara Friberg', 'editor'], ['Timothy Friberg', 'editor']],
+    'Daniel W. Bloesch, James H. Burtness (trans.)' => [['Daniel W. Bloesch', 'translator'], ['James H. Burtness', 'translator']],
+    // 反例：前面已經有自己的角色 → 不動；結尾沒有角色 → 都是 null
+    '巴刻著 趙中輝譯'      => [['巴刻', 'author'], ['趙中輝', 'translator']],
+    '梁家麟&周學信'        => [['梁家麟', null], ['周學信', null]],
+    '陳大年&李小華 (譯)'   => [['陳大年', 'translator'], ['李小華', 'translator']],   // 括號只是角色 → 給每個人
+    //    長英文名＋(eds.)：角色用提示給，不接字串（接了會超過 25 字被判 long_text）
+    'Kenneth L. Barker, John R. Kohlenberger III (eds.)' => [['Kenneth L. Barker', 'editor'], ['John R. Kohlenberger III', 'editor']],
+];
+foreach ($roleCases as $in => $want) {
+    ok($roleOf($in) === $want, "「{$in}」角色", json_encode($roleOf($in), JSON_UNESCAPED_UNICODE));
+}
+$cases = [
+    // ── 擋項 2：括號配不上 → 整串不切；配得上照切（用常見姓氏開頭的名字，確定是括號規則擋的，不是姓氏規則）──
+    '陳大年&李小華 (Smith, John)'                 => ['陳大年&李小華 (Smith, John)'],
+    '陳大年&李小華 (John Smith)'                  => ['陳大年&李小華 (John Smith)'],
+    '陳大年&李小華 (John Smith, Mary Jones)'      => ['陳大年 (John Smith)', '李小華 (Mary Jones)'],
+    '陳大年&李小華 (譯)'                          => ['陳大年', '李小華'],                    // 括號只是角色，不算原文名
+    // ── 建議 a：括號裡 N 個不同姓的英文全名 → 中文看起來像夫妻同姓也照切 ──
+    '艾蓋瑞&羅勃．貝南合著 (Gary Ezzo, Robert Bucknam)' => ['艾蓋瑞 (Gary Ezzo)', '羅勃．貝南 (Robert Bucknam)'],
+    //    同姓 → 照舊擋（真的夫妻）
+    '史蒂文&亞里斯.肯瑞克 (Stephen Kendrick, Alex Kendrick)' => ['史蒂文&亞里斯.肯瑞克 (Stephen Kendrick, Alex Kendrick)'],
+    // ── 建議 b：沒有間隔點的中文段要以常見姓氏開頭 ──
+    '歐陽子&司馬中原'      => ['歐陽子', '司馬中原'],                                         // 複姓
+    '溫德&賀思德'          => ['溫德', '賀思德'],
+    '亨利˙克勞德 & 約翰˙湯森德' => ['亨利˙克勞德', '約翰˙湯森德'],                       // ˙ 也算間隔點
+    '三缺一劇團, 魏雋展, 唐芝妍' => ['三缺一劇團, 魏雋展, 唐芝妍'],                       // 劇團是機構
+    // ── 建議 c：括號也認 [ ] 與【 】──
+    "斯托得 & 康納利 \u{3010}John Stott & Douglas Connelly\u{3011}"
+        => ["斯托得 \u{3010}John Stott\u{3011}", "康納利 \u{3010}Douglas Connelly\u{3011}"],
+    '甲大年、乙小華 [John Smith, Mary Jones]'      => ['甲大年 [John Smith]', '乙小華 [Mary Jones]'],
+    "陳大年&李小華 \u{3010}Smith, John\u{3011}"    => ["陳大年&李小華 \u{3010}Smith, John\u{3011}"],
+];
+foreach ($cases as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "切「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+// 建議 b 反例：只有名字、機構簡稱 → 整串不切（只算人數，名字可能被剝字尾）
+foreach (['桑蒂&傑夫', '約翰&瑪莉', '天恩&橄欖', '天道&校園', '浸宣&證主', '華神&校友會',
+          '台灣聖經公會&香港聖經公會', '榮鳳,保羅合編著'] as $in) {
+    ok(count(pn_split_names($in)) === 1, "「{$in}」不可切開", json_encode(array_column(pn_split_names($in), 'name'), JSON_UNESCAPED_UNICODE));
+}
+ok(pn_starts_with_surname('歐陽子') && pn_starts_with_surname('陳志文') && pn_starts_with_surname('桑蒂'),
+   '姓氏清單：歐陽、陳、桑都在');
+ok(!pn_starts_with_surname('天恩') && !pn_starts_with_surname('保羅') && !pn_starts_with_surname('台灣聖經公會'),
+   '姓氏清單：天、保、台不在');
 
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
