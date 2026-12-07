@@ -866,6 +866,35 @@ ok(pn_starts_with_surname('歐陽子') && pn_starts_with_surname('陳志文') &&
 ok(!pn_starts_with_surname('天恩') && !pn_starts_with_surname('保羅') && !pn_starts_with_surname('台灣聖經公會'),
    '姓氏清單：天、保、台不在');
 
+echo "\n== 31. 跨站比對用的第一作者去掉括號內容（2026-12-07，check_fuzzy_impact 拆開的「戈登．費依」那組）==\n";
+// 與 import.php fuzzy_key() 同一條正規化
+$fk = fn(string $t, ?string $a) => ($t && $a) ? mb_strtolower((string) preg_replace('/[\s\p{P}\p{S}]+/u', '', $t), 'UTF-8')
+        . '|' . mb_strtolower((string) preg_replace('/[\s\p{P}\p{S}]+/u', '', (string) pn_fuzzy_author($a)), 'UTF-8') : null;
+ok($fk('如何閱讀聖經', '戈登．費依 (Gordon D.Fee)') === $fk('如何閱讀聖經', '戈登．費依'),
+   '「戈登．費依 (Gordon D.Fee)」要對得上「戈登．費依」');
+foreach ([
+    '戈登．費依 (Gordon D.Fee)'        => '戈登．費依',
+    "斯托得 \u{FF08}John Stott\u{FF09}" => '斯托得',
+    "斯托得 \u{3010}John Stott\u{3011}" => '斯托得',
+    '甲大年 [John Smith]'               => '甲大年',
+    "王小明 \u{FF3B}Ed.\u{FF3D}"        => '王小明',
+    '(美)杜布森'                         => '杜布森',
+    // 沒括號的照舊
+    '梁家麟'                             => '梁家麟',
+    'C. S. Lewis'                        => 'C. S. Lewis',
+    // 整個名字都在括號裡 → 照原值（去掉會變空字串）
+    '(Barbara R. Rossing & Louise Lawson Johnson)' => '(Barbara R. Rossing & Louise Lawson Johnson)',
+] as $in => $want) {
+    ok(pn_fuzzy_author($in) === $want, "比對用第一作者「{$in}」→「{$want}」", (string) pn_fuzzy_author($in));
+}
+ok(pn_fuzzy_author(null) === null, 'null 照舊是 null');
+// 不同人不可以因為去括號就對上
+ok($fk('書', '戈登．費依 (Gordon D.Fee)') !== $fk('書', '道格拉思．史督華德'), '去括號後不同人照樣對不上');
+// import.php 真的有用這一支（import.php 是腳本，不能 require，只能看原始碼）
+$imp = (string) file_get_contents(__DIR__ . '/import.php');
+ok((bool) preg_match('/function fuzzy_key\([^)]*\)[^{]*\{[^}]*pn_fuzzy_author\(\$firstAuthor\)/s', $imp),
+   'import.php 的 fuzzy_key() 先過 pn_fuzzy_author()');
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);

@@ -22,7 +22,8 @@
   - 沒有間隔點的中文段要以常見姓氏開頭才切（PN_SURNAMES_*）：「桑蒂&傑夫」「天恩&橄欖」「華神&校友會」「榮鳳,保羅合編著」不切
   - 順手修：「合譯」原本只剝「譯」（「黃淑惠合譯」→「黃淑惠合」）
 - books_dev 唯讀重跑：1,024 列切法改變（1,104 個書目關聯）；資料庫還沒動，要另跑 fix_person_names.php
-- 跨站比對的第一作者（check_fuzzy_impact 同算法、main 對本版）：794 本第一作者改變、新增合併機會 36 組、拆開既有配對 2 組（見審查報告）
+- 跨站比對：import.php 的 fuzzy_key() 先用 pn_fuzzy_author() 去掉第一作者的括號內容（( ) （ ） [ ] ［ ］ 【 】）再比，「戈登．費依 (Gordon D.Fee)」對得上「戈登．費依」；整個名字都在括號裡時照原值。books_dev（main 對本版、同一個 key 算法）：794 本第一作者改變、新增合併機會 265 組（233 組是括號原文名／國籍去掉後對上，如 wdbook「萊特（Christopher J. H. Wright）」↔ campus「萊特」）、拆開既有配對 1 組；只影響之後的匯入，既有書不會自動合併
+- tools/check_fuzzy_impact.php：新 key 照新版 fuzzy_key 去括號（rev 2026-12-07.1）
 - 測試：tools/test_lib_person.php 第 28～30 節；舊測試 4 條改成新行為（& 現在會切）
 - 括號裡的原文名依序配回每個人：「斯托得 & 康納利 （John Stott & Douglas Connelly）」→「斯托得 （John Stott）」「康納利 （Douglas Connelly）」；括號外 N 人、括號裡剛好 N 個英文全名才配（認 ( （ [ ［ 【）；「、」切法配不上維持現狀，& 與逗號配不上**整串不切**交人工（「古倫神父&吳信如合著 (Anselm Grün)」）；括號裡 N 個不同姓的英文名時，中文看起來像夫妻同姓也照切（測試第 29、30 節）
 

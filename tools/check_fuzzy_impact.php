@@ -39,7 +39,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only\n"); }
 require __DIR__ . '/../app/lib/db.php';
 require_once __DIR__ . '/lib_person.php';
 
-const CFI_REV = '2026-10-03.1';
+const CFI_REV = '2026-12-07.1';
 
 $opt   = getopt('', ['limit::', 'tsv::']);
 $limit = max(1, (int) ($opt['limit'] ?? 30));
@@ -86,7 +86,8 @@ foreach ($pdo->query("SELECT book_id, title, author, source FROM books") as $r) 
     if ($old === null) $nNoAuthorOld++;
     if ($new === null) $nNoAuthorNew++;
     $ko = cfi_key($r['title'], $old);
-    $kn = cfi_key($r['title'], $new);
+    // 2026-12-07:新版 import.php 的 fuzzy_key() 先去掉第一作者的括號內容(pn_fuzzy_author),新 key 照做;舊 key 維持舊行為
+    $kn = cfi_key($r['title'], function_exists('pn_fuzzy_author') ? pn_fuzzy_author($new) : $new);
     if ($ko !== null) $oldMap[$ko][] = $bid;
     if ($kn !== null) $newMap[$kn][] = $bid;
     $rows[$bid] = ['t' => $r['title'], 's' => $r['source'], 'o' => $old, 'n' => $new, 'ko' => $ko, 'kn' => $kn];

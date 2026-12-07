@@ -1108,6 +1108,22 @@ function pn_outside_parens(string $s): string
     return trim($s);
 }
 
+/**
+ * 跨站模糊比對用的第一作者:去掉括號內容(( ) （ ） [ ] ［ ］ 【 】)。
+ * import.php 的 fuzzy_key() 與 tools/check_fuzzy_impact.php 都吃這一支,不各寫一份。
+ * ★ 2026-12-07(Asana 1221230407641116):括號原文名配對讓 pctpress 的第一作者變成
+ *   「戈登．費依 (Gordon D.Fee)」,跟 campus 的「戈登．費依」比不中(books_dev 實測拆開 1 組)。
+ *   原文名、國籍「(美)」這類括號註記不是比對的重點,去掉再比。
+ * ★ 整個名字都在括號裡(「(Barbara R. Rossing & …)」)→ 去掉會變空字串,照原值比。
+ * ★ 只用在比對鍵,不改寫進 persons.name 的值。
+ */
+function pn_fuzzy_author(?string $name): ?string
+{
+    if ($name === null) return null;
+    $t = pn_outside_parens($name);
+    return $t === '' ? $name : $t;
+}
+
 /** & 兩邊緊貼英文字、而且有一邊不超過兩個字母 → 縮寫(T&T、B&H、AT&T、Y&F),不是分隔符 */
 function pn_is_abbrev_amp(array $chars, int $i): bool
 {

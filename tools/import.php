@@ -279,6 +279,8 @@ function split_names(?string $raw): array
 function fuzzy_key(?string $title, ?string $firstAuthor): ?string
 {
     if (!$title || !$firstAuthor) return null;
+    // 2026-12-07:第一作者先去掉括號內容(原文名「(Gordon D.Fee)」、國籍「(美)」)再比,見 lib_person.php pn_fuzzy_author()
+    $firstAuthor = pn_fuzzy_author($firstAuthor);
     $n = fn($s) => mb_strtolower(preg_replace('/[\s\p{P}\p{S}]+/u', '', $s), 'UTF-8');
     return $n($title) . '|' . $n($firstAuthor);
 }
