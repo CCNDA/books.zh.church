@@ -35,10 +35,11 @@ function dm_title_edition_last(?string $s): string
     return preg_replace(DM_EDITION_RE, '', $s) . implode('', $eds);
 }
 
-/** 書名比對鍵:版次詞移到最後,再去空白標點、轉小寫 */
+/** 書名比對鍵:先去空白標點、轉小寫,再把版次詞移到最後
+ *  (順序不能反:「修 訂版」中間有空白時,先移會比不到,原本相同的兩個鍵反而變不同——小布 12/7 審查) */
 function dm_title_key(?string $s): string
 {
-    return dm_norm(dm_title_edition_last($s));
+    return dm_title_edition_last(dm_norm($s));
 }
 
 /** 第一作者(分隔符與 merge_duplicate_books.php first_author() 相同) */
