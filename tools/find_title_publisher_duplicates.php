@@ -60,7 +60,7 @@ $sql = "SELECT b.book_id, b.title, b.author, b.publisher, b.isbn13,
 $books = [];
 $byKey = [];
 foreach ($pdo->query($sql) as $r) {
-    $t = dm_norm($r['title']);
+    $t = dm_title_key($r['title']);
     if ($t === '') continue;
     $keys = array_map(fn($id) => "$t|p$id", array_filter(explode(',', (string) $r['pubs'])));
     if (!$keys && dm_norm($r['publisher']) !== '') $keys = ["$t|s" . dm_norm($r['publisher'])];
