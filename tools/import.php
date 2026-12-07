@@ -280,7 +280,7 @@ function fuzzy_key(?string $title, ?string $firstAuthor): ?string
 {
     if (!$title || !$firstAuthor) return null;
     $n = fn($s) => mb_strtolower(preg_replace('/[\s\p{P}\p{S}]+/u', '', $s), 'UTF-8');
-    return $n($title) . '|' . $n($firstAuthor);
+    return dm_title_key($title) . '|' . $n($firstAuthor);   // 2026-12-07:書名的版次詞移到最後(lib_dupmatch)
 }
 
 /** 去掉書名尾端的簡繁標記,讓「基督徒的信仰／简」與「基督徒的信仰」可比字數 */
@@ -501,7 +501,7 @@ foreach ($pdo->query(
        LEFT JOIN publishers p ON p.publisher_id = e.publisher_id
       WHERE b.is_published = 1
       GROUP BY b.book_id") as $r) {
-    $t = dm_norm($r['title']);
+    $t = dm_title_key($r['title']);
     if ($t === '') continue;
     foreach (array_filter(explode(',', (string) $r['pubs'])) as $g) {
         $tpMap["$t|$g"][] = [(int) $r['book_id'], $r['author'], $r['isbn13'] ?: null, explode(',', (string) $r['srcs'])];
@@ -514,7 +514,7 @@ foreach ($pdo->query(
  */
 function title_publisher_match(array $tpMap, array $pubGroup, array $m, string $source, bool $isEbook): ?int
 {
-    $t = dm_norm($m['title'] ?? '');
+    $t = dm_title_key($m['title'] ?? '');
     $g = $pubGroup[$m['publisher'] ?? ''] ?? null;
     if ($t === '' || $g === null) return null;
     $hits = [];
@@ -734,8 +734,8 @@ while (($line = fgets($fh)) !== false) {
         $fk = fuzzy_key($m['title'], $m['authors'][0]['name'] ?? null);
         if ($fk) $fuzzyMap[$fk] = $bookId;
         $tpg = $pubGroup[$m['publisher'] ?? ''] ?? null;
-        if ($tpg !== null && dm_norm($m['title']) !== '') {
-            $tpMap[dm_norm($m['title']) . "|$tpg"][] = [$bookId, $m['authors_raw'], $m['isbn13'] ?: null, [$source]];
+        if ($tpg !== null && dm_title_key($m['title']) !== '') {
+            $tpMap[dm_title_key($m['title']) . "|$tpg"][] = [$bookId, $m['authors_raw'], $m['isbn13'] ?: null, [$source]];
         }
     } else {
         // 合併:只補空欄,不覆蓋;extra 增鍵;buy_links 追加

@@ -29,6 +29,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../app/lib/db.php';
+require_once __DIR__ . '/lib_dupmatch.php';   // dm_title_edition_last()
 
 $opt    = getopt('', ['file:', 'source:', 'out::', 'min::', 'limit::', 'split::']);
 $file   = $opt['file'] ?? null;
@@ -53,6 +54,7 @@ function norm_title(?string $s): string
     if ($s === null || $s === '') {
         return '';
     }
+    $s = dm_title_edition_last($s);   // 2026-12-07:「…10(修訂版)」與「…修訂版10」(Asana 1221227925748198)
     preg_match_all('/[0-9A-Za-z\x{4e00}-\x{9fff}\x{3400}-\x{4dbf}\x{f900}-\x{faff}]+/u', $s, $m);
     // ★ 一律轉小寫:第一版沒轉,於是
     //   「氧OXYGEN-靈修系列12(修訂版)」與站上「《氧Oxygen》靈修系列修訂版12」

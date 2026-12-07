@@ -29,6 +29,8 @@ jobs:
         run: php tools/test_lib_person.php
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
+      - name: 找重複／書名鍵規則（lib_dupmatch）
+        run: php tools/test_lib_dupmatch.php
       - name: 基道列表首頁重試
         run: |
           pip install --quiet -r crawler/requirements.txt
