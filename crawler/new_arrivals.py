@@ -830,7 +830,8 @@ def collect_bappress(writer, max_pages: int, dry_run: bool,
     if not owner:
         print("[bappress] 清單抓到 0 個貨號 —— 站方可能改版或擋爬,視為失敗,不要當成無新書", flush=True)
         return None
-    if len(failed) * 2 > len(cats):
+    # 分子只算 cats 裡的分類:多掃的「最新產品」(NEW_CAT_ID)失敗不算,失敗數才不會比分母多(小布 12/7)
+    if sum(1 for c in failed if c in cats) * 2 > len(cats):
         print("[bappress] 過半分類抓不到,這輪不可信,視為失敗", flush=True)
         return None
 

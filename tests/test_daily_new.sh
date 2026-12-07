@@ -147,6 +147,7 @@ reset; rm -f $T/db.txt.guard
 run env MODE_bappress=write2_ok GUARD_BREAK=1
 check "守門失敗:資料庫沒有 bappress" "$(grep -c 'https://x/bappress/' $T/db.txt)" 0
 check "守門失敗:crawl:bappress 記 fail" "$(awk -F'\t' '$2=="crawl:bappress" && $3=="fail" && $6 ~ /守門失敗/' $S | wc -l)" 1
+check "守門失敗:備註寫未匯入、不寫匯入失敗" "$(awk -F'\t' '$2=="crawl:bappress" && $6 ~ /^未匯入/ && $6 !~ /匯入失敗/' $S | wc -l)" 1
 check "守門失敗:delta 還在" "$(cat $T/crawler/data/new/bappress_*[0-9].jsonl 2>/dev/null | wc -l)" 2
 echo "   守門工具不在 → 一樣不匯入"
 reset; mv $T/tools/check_new_books.php $T/tools/check_new_books.php.off

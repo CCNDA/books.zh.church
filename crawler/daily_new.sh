@@ -109,7 +109,8 @@ guard_delta() {
 import_delta() {
   local src="$1" out="$2"
   IMPORT_NOTE=""
-  guard_delta "$src" "$out" || { IMPORT_NOTE="守門失敗"; return 3; }
+  IMPORT_FAIL_WORD="匯入失敗"
+  guard_delta "$src" "$out" || { IMPORT_NOTE="守門失敗"; IMPORT_FAIL_WORD="未匯入"; return 3; }   # 守門沒過就沒去匯入(小布 12/7)
   [ "$GUARD_HOLD" -gt 0 ] && IMPORT_NOTE="守門擱置 $GUARD_HOLD 本"
   [ -s "$GUARD_FILE" ] || return 0          # 全部擱置:沒有東西要匯入
   php "$IMPORT" --file="$GUARD_FILE" --source="$src" >>"$LOG" 2>&1
@@ -142,8 +143,8 @@ run_source() {
         log "$src:停掉前已找到 $n 本,已匯入${IMPORT_NOTE:+($IMPORT_NOTE)}"
         rec "crawl:$src" fail "$n" "$sec" "$why,已匯入 $n 本${IMPORT_NOTE:+($IMPORT_NOTE)}"
       else
-        log "$src:[錯誤] 停掉前找到的 $n 本匯入失敗${IMPORT_NOTE:+($IMPORT_NOTE)},delta 保留於 $out"
-        rec "crawl:$src" fail "$n" "$sec" "$why,匯入失敗${IMPORT_NOTE:+($IMPORT_NOTE)}"
+        log "$src:[錯誤] 停掉前找到的 $n 本${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)},delta 保留於 $out"
+        rec "crawl:$src" fail "$n" "$sec" "$why,${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)}"
       fi
     else
       rec "crawl:$src" fail 0 "$sec" "$why"
@@ -158,8 +159,8 @@ run_source() {
         log "$src:匯入完成($n 本${IMPORT_NOTE:+,其中$IMPORT_NOTE})"
         rec "crawl:$src" ok "$n" $((SECONDS - t0)) "$IMPORT_NOTE"
       else
-        log "$src:[錯誤] 匯入失敗${IMPORT_NOTE:+($IMPORT_NOTE)},delta 保留於 $out"
-        rec "crawl:$src" fail "$n" $((SECONDS - t0)) "匯入失敗${IMPORT_NOTE:+($IMPORT_NOTE)}"
+        log "$src:[錯誤] ${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)},delta 保留於 $out"
+        rec "crawl:$src" fail "$n" $((SECONDS - t0)) "${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)}"
       fi
     else
       log "$src:無新書"
