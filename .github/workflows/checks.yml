@@ -35,6 +35,8 @@ jobs:
         run: |
           pip install --quiet -r crawler/requirements.txt
           python3 tools/test_logos_first_page.py
+      - name: 浸信會每日新品(不連網路)
+        run: python3 tools/test_bappress_daily.py
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）

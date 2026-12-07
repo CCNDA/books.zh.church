@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 每日新品增量檢查 + 匯入(伺服器 cron 專用)。設定與部署見 deploy/cron-new-arrivals.md
 #
-# 流程:new_arrivals.py 抓十七站新品(校園/基道/以琳/天恩/微讀/衛理/格子外面/道聲/橄欖華宣/宇宙光/真哪噠/福音書房/教會公報社/天道書樓/突破機構/麥種傳道會/天道北美)→ 產生當日 delta jsonl
-#      → tools/import.php 匯入(以 source_url 去重)→ 十五站套對映分類 → 其餘分類回填。
+# 流程:new_arrivals.py 抓十八站新品(校園/基道/以琳/天恩/微讀/衛理/格子外面/道聲/橄欖華宣/宇宙光/真哪噠/福音書房/教會公報社/天道書樓/突破機構/麥種傳道會/天道北美/浸信會出版社)→ 產生當日 delta jsonl
+#      →(浸信會:匯入前守門 tools/check_new_books.php,書名在站上找得到的先擱置)
+#      → tools/import.php 匯入(以 source_url 去重)→ 十六站套對映分類 → 其餘分類回填。
 # 全程寫入當日 log;任一步驟失敗會記錄但不中斷另一來源。
 set -uo pipefail
 
@@ -66,6 +67,55 @@ if [ -f "$VENV/bin/activate" ]; then source "$VENV/bin/activate"; fi
 
 log "=== 每日新品檢查開始 ==="
 
+# ── 匯入前守門(tools/check_new_books.php;Asana 1219037200315460)──
+# import.php 說的「新書」只代表「沒比對到」:來源書名少副標、作者帶英文原名時,站上明明有這本也會被當新書,
+# 長出兩本一樣的書(9/22 浸信會:報新書 316,抽 30 本有 27 本站上搜得到)。
+# 列在 GUARD_SOURCES 的來源,delta 先過守門:書名在站上找得到的切到 _hold(不匯入、列清單給人看),
+# 其餘(ISBN 已在站上的＋書名也找不到的)才匯入。守門不改 import 的合併規則、不自動合併。
+# ★ 擱置的書已經寫進 master,明天不會再被當新書 → 那份 _hold 清單是唯一的紀錄,所以有擱置就記 fail(會進警報信)。
+# ★ 守門自己壞掉(工具不在、執行失敗、切檔對不上)＝不匯入:寧可晚一天,不要把該擱置的放進去。delta 留著可以重跑。
+GUARD_SOURCES="${GUARD_SOURCES:-bappress}"
+NEWGUARD="$ROOT/tools/check_new_books.php"
+# guard_delta <來源> <delta 相對路徑>:回 0＝可以匯入 GUARD_FILE(沒有東西可匯入時是空檔);回 1＝守門失敗,不要匯入
+guard_delta() {
+  local src="$1" out="$2"
+  GUARD_FILE="$CRAWLER_DIR/$out"; GUARD_HOLD=0
+  case " $GUARD_SOURCES " in *" $src "*) ;; *) return 0 ;; esac
+  local pre="$CRAWLER_DIR/${out%.jsonl}_guard" t0=$SECONDS
+  rm -f "${pre}_ok.jsonl" "${pre}_hold.jsonl" "${pre}_hold.tsv"
+  log "--- $src:匯入前守門 ---"
+  if [ ! -f "$NEWGUARD" ]; then
+    log "$src:[錯誤] 找不到 $NEWGUARD,沒有匯入(delta 保留於 $out)"
+    rec "guard:dup:$src" fail 0 0 "找不到守門工具,沒有匯入"
+    return 1
+  fi
+  if ! php "$NEWGUARD" --file="$CRAWLER_DIR/$out" --source="$src" --split="$pre" --out="${pre}_hold.tsv" >>"$LOG" 2>&1 \
+     || [ ! -f "${pre}_ok.jsonl" ] || [ ! -f "${pre}_hold.jsonl" ]; then
+    log "$src:[錯誤] 守門工具失敗,沒有匯入(delta 保留於 $out)"
+    rec "guard:dup:$src" fail 0 $((SECONDS - t0)) "守門工具失敗,沒有匯入"
+    return 1
+  fi
+  GUARD_HOLD="$(wc -l < "${pre}_hold.jsonl" | tr -d ' ')"
+  GUARD_FILE="${pre}_ok.jsonl"
+  if [ "$GUARD_HOLD" -gt 0 ]; then
+    log "$src:[注意] 守門擱置 $GUARD_HOLD 本(書名在站上找得到,沒有匯入),對照表 ${pre}_hold.tsv"
+    rec "guard:dup:$src" fail "$GUARD_HOLD" $((SECONDS - t0)) "擱置 $GUARD_HOLD 本待人工看:${out%.jsonl}_guard_hold.tsv"
+  else
+    rec "guard:dup:$src" ok 0 $((SECONDS - t0))
+  fi
+  return 0
+}
+# import_delta <來源> <delta 相對路徑>:守門(有設的來源)→ 匯入。回 0＝成功;其他＝沒有匯入成功。IMPORT_NOTE＝要寫進摘要的備註
+import_delta() {
+  local src="$1" out="$2"
+  IMPORT_NOTE=""
+  IMPORT_FAIL_WORD="匯入失敗"
+  guard_delta "$src" "$out" || { IMPORT_NOTE="守門失敗"; IMPORT_FAIL_WORD="未匯入"; return 3; }   # 守門沒過就沒去匯入(小布 12/7)
+  [ "$GUARD_HOLD" -gt 0 ] && IMPORT_NOTE="守門擱置 $GUARD_HOLD 本"
+  [ -s "$GUARD_FILE" ] || return 0          # 全部擱置:沒有東西要匯入
+  php "$IMPORT" --file="$GUARD_FILE" --source="$src" >>"$LOG" 2>&1
+}
+
 run_source() {
   local src="$1"; shift
   local out="data/new/${src}_${TS}.jsonl" t0=$SECONDS
@@ -89,12 +139,12 @@ run_source() {
     # 停掉前已寫進 master 的新書都在 delta 裡(writer 邊寫邊出):照樣匯入,不然它們會永久漏掉
     if [ -s "$out" ]; then
       local n; n="$(wc -l < "$out" | tr -d ' ')"
-      if php "$IMPORT" --file="$CRAWLER_DIR/$out" --source="$src" >>"$LOG" 2>&1; then
-        log "$src:停掉前已找到 $n 本,已匯入"
-        rec "crawl:$src" fail "$n" "$sec" "$why,已匯入 $n 本"
+      if import_delta "$src" "$out"; then
+        log "$src:停掉前已找到 $n 本,已匯入${IMPORT_NOTE:+($IMPORT_NOTE)}"
+        rec "crawl:$src" fail "$n" "$sec" "$why,已匯入 $n 本${IMPORT_NOTE:+($IMPORT_NOTE)}"
       else
-        log "$src:[錯誤] 停掉前找到的 $n 本匯入失敗,delta 保留於 $out"
-        rec "crawl:$src" fail "$n" "$sec" "$why,匯入失敗"
+        log "$src:[錯誤] 停掉前找到的 $n 本${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)},delta 保留於 $out"
+        rec "crawl:$src" fail "$n" "$sec" "$why,${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)}"
       fi
     else
       rec "crawl:$src" fail 0 "$sec" "$why"
@@ -105,12 +155,12 @@ run_source() {
     if [ -s "$out" ]; then
       local n; n="$(wc -l < "$out" | tr -d ' ')"
       log "$src:偵測到 $n 本新書,匯入中…"
-      if php "$IMPORT" --file="$CRAWLER_DIR/$out" --source="$src" >>"$LOG" 2>&1; then
-        log "$src:匯入完成($n 本)"
-        rec "crawl:$src" ok "$n" $((SECONDS - t0))
+      if import_delta "$src" "$out"; then
+        log "$src:匯入完成($n 本${IMPORT_NOTE:+,其中$IMPORT_NOTE})"
+        rec "crawl:$src" ok "$n" $((SECONDS - t0)) "$IMPORT_NOTE"
       else
-        log "$src:[錯誤] 匯入失敗,delta 保留於 $out"
-        rec "crawl:$src" fail "$n" $((SECONDS - t0)) "匯入失敗"
+        log "$src:[錯誤] ${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)},delta 保留於 $out"
+        rec "crawl:$src" fail "$n" $((SECONDS - t0)) "${IMPORT_FAIL_WORD}${IMPORT_NOTE:+($IMPORT_NOTE)}"
       fi
     else
       log "$src:無新書"
@@ -193,6 +243,12 @@ run_source akow
 # 站方沒有分類 → 不跑 apply_map,由後面的 classify 關鍵字回填。第一次全量要先在主機另外跑。
 run_source ustiendao
 
+# 浸信會出版社(2026-12 併入;Asana 1219037200315460):掃所有分類第 1 頁、先比 master、只抓新貨號。
+# 平常約 80 次清單請求(約 4 分鐘);分類清單 7 天重探一次,那天多約 10 分鐘。
+# ★ 這一站的 delta 匯入前要先過守門(見上面 guard_delta):9/23 第一次匯入時擋下的 129 本
+#   已經在 master 裡、不會再被當新書;守門擋的是之後新上架、但書名在站上已經有的書。
+run_source bappress
+
 # 註:基道官網分類對照的重爬不在本腳本內 —— 全站 64 類、9/3 實測 356 分鐘,會把 apply
 #     與 classify 推到中午。改由 crawler/logos_cat_refresh.sh 於**每週二 22:00** 獨立排程,
 #     06:30 這一輪的 apply_logos_categories.php 就一定吃到當週最新的 logos_code_categories.jsonl。
@@ -230,6 +286,7 @@ apply_map "教會公報社" "$ROOT/tools/apply_pctpress_categories.php"
 apply_map "天道書樓" "$ROOT/tools/apply_tiendao_categories.php"
 apply_map "突破機構" "$ROOT/tools/apply_btproduct_categories.php"
 apply_map "麥種傳道會" "$ROOT/tools/apply_akow_categories.php"
+apply_map "浸信會出版社" "$ROOT/tools/apply_bappress_categories.php"
 
 # ── 海天書樓:每週一全量重抓(不進每日新品)──
 # ★ 熊哥 2026-10-12「可以」:全站只有 338 件(書 168),沒有新品頁 → 每週一重讀全站清單、只抓新商品、匯入、套分類。
