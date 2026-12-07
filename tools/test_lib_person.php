@@ -251,8 +251,7 @@ $tails2 = [
     '伊爾文等著'          => '伊爾文',
     '威廉．克萊因 等合著' => '威廉．克萊因',
     '徐淑貞 等合著'       => '徐淑貞',
-    '榮鳳,保羅合編著'     => '榮鳳,保羅',
-    '漆立平&漆哈拿合著'   => '漆立平&漆哈拿',
+    // 12/7 起「榮鳳,保羅合編著」「漆立平&漆哈拿合著」會先切成兩個人（見第 28 節），不再整串剝字尾
     '王正中主編'          => '王正中',
     '唐佑之著'            => '唐佑之',
     '潘秋松審訂'          => '潘秋松',
@@ -267,7 +266,9 @@ foreach ($tails2 as $in => $want) {
 //   而 `/` `\\` `:` 是站方用來分隔「一筆」與「下一筆」的結構符號。這條線是這樣畫的。
 $r = normalize_person_name('賴倍偉/張蘭玉合著');
 ok($r['hold'] !== [] && $r['clean'] === '賴倍偉/張蘭玉合著', '剝完還帶斜線 → hold,不給改名', $r['clean']);
-ok(normalize_person_name('漆立平&漆哈拿合著')['clean'] === '漆立平&漆哈拿', '`&` 不在守門名單裡');
+// 12/7：原本用「漆立平&漆哈拿合著」，現在那串會先切開；改用不切的「David & Claudia Arp著」（夫妻同姓）
+ok(normalize_person_name('David & Claudia Arp著')['clean'] === 'David & Claudia Arp', '`&` 不在守門名單裡',
+   normalize_person_name('David & Claudia Arp著')['clean']);
 
 // ★★ 「黃伯和」的「和」是名字的字 —— 這就是為什麼「和著」「和編」不可以進字尾清單:
 //    它們比「編」長會先命中,「黃伯和編」會被剝成「黃伯」。(2026-10-03 自己踩過一次。)
@@ -292,7 +293,7 @@ $slash = [
     '文：江淑文\圖：陳嘉鈴'           => ['江淑文', '陳嘉鈴'],
     '文:南希．葛絲瑞/圖:珍妮．布雷克' => ['南希．葛絲瑞', '珍妮．布雷克'],
     '文／懶鬼KK；圖／懶鬼漫畫部同事s' => ['懶鬼KK', '懶鬼漫畫部同事s'],
-    '文:姜蜜&游紫玲\圖:禧平'          => ['姜蜜&游紫玲', '禧平'],
+    '文:姜蜜&游紫玲\圖:禧平'          => ['姜蜜', '游紫玲', '禧平'],   // 12/7 起 & 也切（第 28 節）
     '波特/主編'                        => ['波特'],
     '主編：陳廷忠'                     => ['陳廷忠'],
     '文\圖:陳嘉鈴'                     => ['陳嘉鈴', '陳嘉鈴'],   // 複合標籤 → 同一人兩個角色
@@ -347,7 +348,10 @@ foreach ($multi as $in) {
 }
 // ★ 單一個人不可以被誤判成要重切
 foreach (['文：江淑文', '文、圖:王小明', '梁家麟著', '黃伯和編', '陳志文', '文子梁',
-          '漆立平&漆哈拿合著', '邱林川&阮耀啟', '亨利.克勞德/約翰.湯森德'] as $in) {
+          '亨利.克勞德/約翰.湯森德',
+          // 12/7：「漆立平&漆哈拿合著」「邱林川&阮耀啟」移到第 28 節（是兩個人，要重切）；
+          // 換成 & ／逗號規則刻意不切的幾種
+          'David & Claudia Arp', 'Smith, John', 'Simon & Schuster', 'T&T Clark', '史蒂文&亞里斯.肯瑞克'] as $in) {
     ok(normalize_person_name($in)['kind'] !== 'needs_resplit',
        "「{$in}」不可被判成要重切", normalize_person_name($in)['kind']);
 }
@@ -668,6 +672,103 @@ foreach ($cases as $in => $want) {
     $got = array_column(pn_split_names($in), 'name');
     ok($got === $want, "切「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
 }
+
+echo "\n== 28. & ／＆ 與半形逗號（2026-12-07，Asana 1221230407641116；books_dev 實測 724＋978 列）==\n";
+// 每一類都有「要切」與「不可切」兩面。不可切的一律整串照舊（不切、不 hold）。
+$cases = [
+    // ── A. 中文多人用 & ──
+    '屈偉豪&屈黎懿堅'                         => ['屈偉豪', '屈黎懿堅'],
+    '黃元林 &龐自堅&魯瑞娟'                   => ['黃元林', '龐自堅', '魯瑞娟'],
+    "唐‧克萊默\u{FF06}雪倫‧克萊默"            => ['唐‧克萊默', '雪倫‧克萊默'],          // 全形 ＆
+    '路易‧記里歐\文&尼可拉‧安德森\圖'         => ['路易‧記里歐', '尼可拉‧安德森'],
+    //    ★ 夫妻同姓：前一段只有名、後一段才帶姓 → 切開會生出只有名字的人，不切
+    '史蒂文&亞里斯.肯瑞克'                    => ['史蒂文&亞里斯.肯瑞克'],
+    "茱迪\u{FF06}傑克．柏斯衛"                => ["茱迪\u{FF06}傑克．柏斯衛"],
+    // ── B. 英文多人用 & ──
+    'David P. Gushee & Glen H. Stassen'       => ['David P. Gushee', 'Glen H. Stassen'],
+    'DR.HENRY CLOUD & DR.JOHN TOWNS'          => ['DR.HENRY CLOUD', 'DR.JOHN TOWNS'],
+    'Corrine L. Carvalho&Paul V. Niskanen'    => ['Corrine L. Carvalho', 'Paul V. Niskanen'],
+    //    ★ 夫妻同姓（英文）、兩段都只有一個字 → 不切
+    'David & Claudia Arp'                     => ['David & Claudia Arp'],
+    'CLOUD&TOWNSEND'                          => ['CLOUD&TOWNSEND'],
+    // ── C. ★ 機構名、縮寫 → 不切 ──
+    'Simon & Schuster'                        => ['Simon & Schuster'],
+    'Milk & Honey Worship'                    => ['Milk & Honey Worship'],
+    'T&T Clark'                               => ['T&T Clark'],
+    'B&H Publishing Group'                    => ['B&H Publishing Group'],
+    'RTF Publishing Co., Ltd'                 => ['RTF Publishing Co., Ltd'],
+    //    姓 Church 不是教會（books_dev #28605）
+    'Jacqueline Crawford, Caroline Jayne Church' => ['Jacqueline Crawford', 'Caroline Jayne Church'],
+    '約書亞樂團&HILLSONG Y&F'                 => ['約書亞樂團&HILLSONG Y&F'],
+    // ── D. 中文多人用半形逗號 ──
+    '傅子萱, 林少軒'                          => ['傅子萱', '林少軒'],
+    '(美)杜布森,許惠珺'                       => ['(美)杜布森', '許惠珺'],
+    '傅士德主編,蘿樂'                         => ['傅士德', '蘿樂'],
+    //    ★ 夫妻同姓、中英對照、一段文字 → 不切
+    '貝瑞, 蘿莉‧伯恩'                         => ['貝瑞, 蘿莉‧伯恩'],
+    '巴杜法尼,Martin H. Padovani'             => ['巴杜法尼,Martin H. Padovani'],
+    '加拿大和美國生活的永絃喜愛用鮮明的色彩,並將她跨文化的生活經歷融入其動畫和插圖'
+        => ['加拿大和美國生活的永絃喜愛用鮮明的色彩,並將她跨文化的生活經歷融入其動畫和插圖'],
+    // ── E. 英文串列用半形逗號 ──
+    'G. K. Beale, Mitchell Kim'               => ['G. K. Beale', 'Mitchell Kim'],
+    'Bernie Curwen, Stephen Palmer & Peter Ruddell' => ['Bernie Curwen', 'Stephen Palmer', 'Peter Ruddell'],
+    'Martin G. Abegg, Jr., Peter Flint, Eugene Ulrich' => ['Martin G. Abegg, Jr.', 'Peter Flint', 'Eugene Ulrich'],
+    'W. D. Davies, and Dale C. Allison, Jr.'  => ['W. D. Davies', 'Dale C. Allison, Jr.'],
+    'Thomas J. Nettles, and others'           => ['Thomas J. Nettles'],
+    'I.Howard Marshall, A.R.Millard, J. I. Packer et al' => ['I.Howard Marshall', 'A.R.Millard', 'J. I. Packer'],
+    // ── F. ★ 英文「姓, 名」、學位、被逗號切斷的縮寫、括號裡的 → 不切 ──
+    'Smith, John'                             => ['Smith, John'],
+    'Lewis, C. S.'                            => ['Lewis, C. S.'],
+    'Michael Kennedy, S.J.'                   => ['Michael Kennedy, S.J.'],
+    'Gabrielle Kelly, O.P.'                   => ['Gabrielle Kelly, O.P.'],
+    'John R, W. Stott'                        => ['John R, W. Stott'],
+    'Ehud Ben Zvi, Maxine Hancock and Richard Beinert' => ['Ehud Ben Zvi, Maxine Hancock and Richard Beinert'],
+    '卜勒遜 (Larson, Bob)'                    => ['卜勒遜 (Larson, Bob)'],
+    '(Barbara R. Rossing & Louise Lawson Johnson)' => ['(Barbara R. Rossing & Louise Lawson Johnson)'],
+    '海波斯夫婦 (Bill & Lynne Hybels)'        => ['海波斯夫婦 (Bill & Lynne Hybels)'],
+    //    ★ 夫妻（寫了「夫婦」、或括號裡英文是「名 & 名 姓」）、一句說明 → 不切
+    "麥海士\u{FF06}邦妮夫婦\u{FF08}Mahesh & Bonnie Chavda\u{FF09}" => ["麥海士\u{FF06}邦妮夫婦\u{FF08}Mahesh & Bonnie Chavda\u{FF09}"],
+    "羅以斯 & 瑪莉迪亞士\u{FF08}Royce & Marie Dias\u{FF09}"         => ["羅以斯 & 瑪莉迪亞士\u{FF08}Royce & Marie Dias\u{FF09}"],
+    'Page H. Kelley, revised by Timothy G. Crawford'                => ['Page H. Kelley, revised by Timothy G. Crawford'],
+    //    結尾的「(Editors)」是整串的角色，不黏在最後一個人身上
+    'Barbara Friberg, Timothy Friberg  (Editors)'                   => ['Barbara Friberg', 'Timothy Friberg'],
+    // ── G. HTML 實體先解碼再切；&amp; 結尾的 ; 不可以當分隔符 ──
+    'A. B. Simpson &amp; C. D. Jones'         => ['A. B. Simpson', 'C. D. Jones'],
+    '屈偉豪&amp;屈黎懿堅'                     => ['屈偉豪', '屈黎懿堅'],
+    'Simon &amp; Schuster'                    => ['Simon & Schuster'],
+    // ── H. 原本整串剝字尾的，現在先切再剝 ──
+    '漆立平&漆哈拿合著'                       => ['漆立平', '漆哈拿'],
+    '榮鳳,保羅合編著'                         => ['榮鳳', '保羅'],
+];
+foreach ($cases as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "切「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+// 角色要跟著整串走：開頭的角色標籤、結尾的「合譯」類，每個人都要有
+$r = pn_split_names('主編:邱林川&阮耀啟');
+ok(array_column($r, 'name') === ['邱林川', '阮耀啟'] && array_column($r, 'role') === ['editor', 'editor'],
+   '「主編:甲&乙」兩個人都是 editor',
+   json_encode(array_map(fn($x) => [$x['name'], $x['role']], $r), JSON_UNESCAPED_UNICODE));
+// ★ 後面那段自己有標籤（就算是不認得的「繪者/」）→ 不可以再套前面的標籤（books_dev #21535 曾變成「編譯:繪者/孟特洛」）
+$r = pn_split_names('編譯/林牧野,何美玲&繪者/孟特洛');
+ok(!in_array('編譯:繪者/孟特洛', array_column($r, 'name'), true) && array_slice(array_column($r, 'name'), 0, 2) === ['林牧野', '何美玲'],
+   '已有標籤的段不再套前面的標籤', json_encode(array_column($r, 'name'), JSON_UNESCAPED_UNICODE));
+ok(array_column(pn_split_names('Daniel W. Bloesch, James H. Burtness (trans.)'), 'name') === ['Daniel W. Bloesch', 'James H. Burtness'],
+   '結尾的 (trans.) 不黏在人名上');
+$r = pn_split_names('屈貝琴&黃淑惠合譯');
+ok(array_column($r, 'name') === ['屈貝琴', '黃淑惠'] && array_column($r, 'role') === ['translator', 'translator'],
+   '「甲&乙合譯」兩個人都是 translator',
+   json_encode(array_map(fn($x) => [$x['name'], $x['role']], $r), JSON_UNESCAPED_UNICODE));
+// 「合譯」本身也要整個剝掉（原本只剝「譯」，剩「黃淑惠合」）
+ok(normalize_person_name('黃淑惠合譯')['clean'] === '黃淑惠', '「黃淑惠合譯」→「黃淑惠」', normalize_person_name('黃淑惠合譯')['clean']);
+// 會切開的列，check_person_names 要判成要重切（不可走改名）；不切的維持原分類
+foreach (['邱林川&阮耀啟', '傅子萱, 林少軒', 'G. K. Beale, Mitchell Kim'] as $in) {
+    ok(normalize_person_name($in)['kind'] === 'needs_resplit', "「{$in}」應判成 needs_resplit",
+       normalize_person_name($in)['kind']);
+}
+// 全形逗號的學位字尾黏回照舊；新加的 O.P. 也適用
+ok(array_column(pn_split_names("Gabrielle Kelly\u{FF0C}O.P."), 'name') === ["Gabrielle Kelly\u{FF0C}O.P."],
+   '全形逗號後的 O.P. 黏回前一段');
 
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
