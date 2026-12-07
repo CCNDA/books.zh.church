@@ -895,6 +895,84 @@ $imp = (string) file_get_contents(__DIR__ . '/import.php');
 ok((bool) preg_match('/function fuzzy_key\([^)]*\)[^{]*\{[^}]*pn_fuzzy_author\(\$firstAuthor\)/s', $imp),
    'import.php 的 fuzzy_key() 先過 pn_fuzzy_author()');
 
+echo "\n== 32. 小布 12/7 審查（PR #41 e398a0e）：國籍標籤、簡體姓氏、機構簡稱、比對鍵撞號 ==\n";
+// ── 1. 開頭的國籍／朝代標籤不可以讓括號人數檢查與原文名配對被跳過 ──
+$cases = [
+    '(美)王大年&李小華 (John Smith & Mary Jones)'  => ['(美)王大年 (John Smith)', '李小華 (Mary Jones)'],
+    '[美]王大年&李小華 (John Smith & Mary Jones)'  => ['[美]王大年 (John Smith)', '李小華 (Mary Jones)'],
+    "\u{3014}英\u{3015}王大年&李小華 (John Smith & Mary Jones)" => ["\u{3014}英\u{3015}王大年 (John Smith)", '李小華 (Mary Jones)'],
+    "\u{3010}韓\u{3011}王大年&李小華 (John Smith & Mary Jones)" => ["\u{3010}韓\u{3011}王大年 (John Smith)", '李小華 (Mary Jones)'],
+    '王大年&(美)李小華 (John Smith & Mary Jones)'  => ['王大年 (John Smith)', '(美)李小華 (Mary Jones)'],
+    // 合著接在括號後面：人數對得上 → 照配，每個人都是作者
+    '(美)王大年&李小華 (John Smith & Mary Jones)合著' => ['(美)王大年 (John Smith)', '李小華 (Mary Jones)'],
+    '王大年&李小華 (John Smith & Mary Jones)合著'     => ['王大年 (John Smith)', '李小華 (Mary Jones)'],
+    // 人數對不上 → 整串不切（不可以把括號整包黏在最後一個人、也不可以掉人）
+    '(美)王大年&李小華 (John Smith)'                => ['(美)王大年&李小華 (John Smith)'],
+    '(美)王大年&李小華 (John Smith)合著'            => ['(美)王大年&李小華 (John Smith)'],   // 一整列（只剝掉合著）
+    '王大年&李小華 (John Smith)合著'                => ['王大年&李小華 (John Smith)'],
+    // 括號後面不是字尾註記 → 不算結尾括號，照舊（不切）
+    '王大年&李小華 (John Smith & Mary Jones)等人編輯部' => ['王大年&李小華 (John Smith & Mary Jones)等人編輯部'],
+];
+foreach ($cases as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "切「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+$r = pn_split_names('(美)王大年&李小華 (John Smith & Mary Jones)合著');
+ok(count($r) === 2 && $r[0]['role'] === 'author' && $r[1]['role'] === 'author' && !$r[0]['hold'] && !$r[1]['hold'],
+   '「…(John Smith & Mary Jones)合著」兩個人都是作者、都不 hold', json_encode($r, JSON_UNESCAPED_UNICODE));
+ok(pn_lead_tag('(美)王大年') === ['(美)', '王大年'] && pn_lead_tag("\u{3014}英\u{3015} 王大年") === ["\u{3014}英\u{3015} ", '王大年'],
+   '國籍標籤認得 (美) 與〔英〕');
+ok(pn_lead_tag('(John Smith)王大年') === ['', '(John Smith)王大年'] && pn_lead_tag('(美國人)王大年') === ['', '(美國人)王大年'],
+   '英文括號、三個字的括號不算國籍標籤');
+
+// ── 2. 簡體姓氏由繁體表程式轉出（不手寫）──
+$got = array_column(pn_split_names('许志伟&韩大卫'), 'name');
+ok($got === ['许志伟', '韩大卫'], '「许志伟&韩大卫」要切開', '[' . implode('｜', $got) . ']');
+foreach (mb_str_split('许韩万温庄纪华时闫齐') as $c) {
+    ok(pn_starts_with_surname($c . '大年'), "簡體姓「{$c}」在姓氏清單");
+}
+ok(pn_starts_with_surname('欧阳子') && pn_starts_with_surname('诸葛亮') && pn_starts_with_surname('尉迟恭'), '簡體複姓欧阳、诸葛、尉迟');
+ok(count(pn_split_names('约翰&玛莉')) === 1 && !pn_starts_with_surname('约翰'), '簡體只有名字的「约翰&玛莉」照舊不切');
+$gen = pn_gen_simp_surnames();
+if ($gen === null) {
+    echo "  (這台沒有 PHP intl，略過簡體姓氏表重算比對；CI 有裝 intl 會跑)\n";
+} else {
+    ok($gen['single'] === PN_SURNAMES_SINGLE_SIMP, 'PN_SURNAMES_SINGLE_SIMP 跟 Transliterator 轉出來的一樣（不可手改）', $gen['single']);
+    ok($gen['double'] === PN_SURNAMES_DOUBLE_SIMP, 'PN_SURNAMES_DOUBLE_SIMP 跟 Transliterator 轉出來的一樣（不可手改）', implode(',', $gen['double']));
+}
+
+// ── 3. 以姓氏字開頭的機構簡稱 ──
+foreach (['宣道&文藝', '高點&文藝', '華神&文藝', '證主&宣道', '宣道會&文藝社', '宣道出版社&文藝'] as $in) {
+    ok(count(pn_split_names($in)) === 1, "「{$in}」是機構，不可切開", json_encode(array_column(pn_split_names($in), 'name'), JSON_UNESCAPED_UNICODE));
+}
+// 反例：兩個字的人名照切；有一段超過兩個字就不套這條
+foreach (['王明&李華' => ['王明', '李華'], '高明&文華' => ['高明', '文華'], '溫德&賀思德' => ['溫德', '賀思德']] as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "「{$in}」是人名，照切", '[' . implode('｜', $got) . ']');
+}
+
+// ── 4. 比對鍵去括號後撞號 ──
+foreach ([
+    '約翰 (John Piper)' => '約翰',
+    '約 (John Piper)'   => '約 (John Piper)',       // 去掉剩一個字 → 照原值
+    '編者 (John Smith)' => '編者 (John Smith)',     // 只剩角色字 → 照原值
+    '譯 (John Smith)'   => '譯 (John Smith)',
+] as $in => $want) {
+    ok(pn_fuzzy_author($in) === $want, "比對用第一作者「{$in}」→「{$want}」", (string) pn_fuzzy_author($in));
+}
+ok(pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰 (John Stott)'), '「約翰 (John Piper)」vs「約翰 (John Stott)」是衝突');
+ok(pn_fuzzy_paren_conflict("約翰 \u{FF08}John Piper\u{FF09}", '約翰 [John Stott]'), '全形括號、方括號也認');
+ok(!pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰'), '只有一邊有英文名 → 不算衝突（戈登．費依那組要照合）');
+ok(!pn_fuzzy_paren_conflict('戈登．費依 (Gordon D.Fee)', '戈登．費依 (Gordon D. Fee)'), '英文名只差空白、標點 → 不算衝突');
+ok(!pn_fuzzy_paren_conflict('畢德生（Eugene H. Peterson）', '畢德生 (EugenePeterson)'), '只差中間名縮寫與空白 → 不算衝突（books_dev wdbook↔pctpress 實例）');
+ok(pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰 (John Pipers Smith)') === false && pn_fuzzy_paren_conflict('約翰 (John Piper)', '約翰 (Jon Stott)'),
+   '子序列才算同一人；姓不同照樣是衝突');
+ok(!pn_fuzzy_paren_conflict('(美)約翰', '(英)約翰') && !pn_fuzzy_paren_conflict(null, '約翰 (John Stott)'), '中文括號、null 不算衝突');
+ok((bool) preg_match('/isset\(\$fuzzyMap\[\$fk\]\)\s*&&\s*!pn_fuzzy_paren_conflict\(/', $imp),
+   'import.php 模糊合併前先擋 pn_fuzzy_paren_conflict()');
+ok(str_contains($imp, '$fuzzyWho[$fk] = $m[') && str_contains($imp, '$fuzzyWho[$k] = $first'),
+   'import.php 每次寫 $fuzzyMap 都同步記第一作者（$fuzzyWho）');
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);

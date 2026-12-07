@@ -468,6 +468,7 @@ foreach ($pdo->query(
     $isbnMap[$r['id_value']] = (int) $r['book_id'];
 }
 $fuzzyMap = [];
+$fuzzyWho = [];   // fuzzy key → 該書第一作者原值(含括號原文名;pn_fuzzy_paren_conflict() 用)
 $bookIsbn = [];   // book_id → isbn13(模糊命中時判斷可否合併用)
 $bookWork = [];   // book_id → [title, 第一作者](ISBN 不唯一來源的同作品判定用)
 foreach ($pdo->query("SELECT book_id, title, author, isbn13 FROM books") as $r) {
@@ -475,7 +476,7 @@ foreach ($pdo->query("SELECT book_id, title, author, isbn13 FROM books") as $r) 
     $first = split_names($r['author'])[0]['name'] ?? null;
     $bookWork[(int) $r['book_id']] = ['title' => $r['title'], 'author' => $first];
     $k = fuzzy_key($r['title'], $first);
-    if ($k) $fuzzyMap[$k] = (int) $r['book_id'];
+    if ($k) { $fuzzyMap[$k] = (int) $r['book_id']; $fuzzyWho[$k] = $first; }
 }
 // 同一次匯入裡已出現過的 ISBN → 該筆的書名/作者(同檔內撞號時要比對的對象)
 $isbnSeen = [];
@@ -658,7 +659,10 @@ while (($line = fgets($fh)) !== false) {
         // 「A 站有 ISBN、B 站同書無 ISBN」曾因此拆成兩筆(525 組)。
         // 僅當既有書無 ISBN 或同 ISBN 才合併;異 ISBN 存疑不合併(交 merge 工具)。
         $fk = fuzzy_key($m['title'], $m['authors'][0]['name'] ?? null);
-        if ($fk && isset($fuzzyMap[$fk])) {
+        // 2026-12-07(小布):鍵去掉了括號,兩邊括號裡的英文名都有、又不一樣(「約翰 (John Piper)」vs
+        //   「約翰 (John Stott)」)→ 不是同一個人,不自動合併
+        if ($fk && isset($fuzzyMap[$fk])
+            && !pn_fuzzy_paren_conflict($m['authors'][0]['name'] ?? null, $fuzzyWho[$fk] ?? null)) {
             $cand = $fuzzyMap[$fk];
             $candIsbn = $bookIsbn[$cand] ?? null;
             // 電子書例外(8/6):eISBN 本來就與紙本不同,同名同作者即視為
@@ -734,7 +738,7 @@ while (($line = fgets($fh)) !== false) {
         $bookIsbn[$bookId] = $m['isbn13'];
         if ($m['isbn13']) $isbnMap[$m['isbn13']] = $bookId;
         $fk = fuzzy_key($m['title'], $m['authors'][0]['name'] ?? null);
-        if ($fk) $fuzzyMap[$fk] = $bookId;
+        if ($fk) { $fuzzyMap[$fk] = $bookId; $fuzzyWho[$fk] = $m['authors'][0]['name'] ?? null; }
         $tpg = $pubGroup[$m['publisher'] ?? ''] ?? null;
         if ($tpg !== null && dm_norm($m['title']) !== '') {
             $tpMap[dm_norm($m['title']) . "|$tpg"][] = [$bookId, $m['authors_raw'], $m['isbn13'] ?: null, [$source]];

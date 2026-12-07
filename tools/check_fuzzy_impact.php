@@ -39,7 +39,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only\n"); }
 require __DIR__ . '/../app/lib/db.php';
 require_once __DIR__ . '/lib_person.php';
 
-const CFI_REV = '2026-12-07.1';
+const CFI_REV = '2026-12-07.2';
 
 $opt   = getopt('', ['limit::', 'tsv::']);
 $limit = max(1, (int) ($opt['limit'] ?? 30));
@@ -105,11 +105,23 @@ if (!array_filter($rows, fn($x) => $x['o'] !== $x['n'])) {
 }
 
 // 新增的合併機會 = 新 key 底下有多本書,而它們的舊 key 不全相同
-$newly = [];
+// 2026-12-07(小布):兩本的第一作者括號裡都有英文名、又不一樣(「約翰 (John Piper)」vs「約翰 (John Stott)」)
+//   → import.php 不會自動合併(pn_fuzzy_paren_conflict),這種配對不算合併機會
+$newly = []; $nConflict = 0;
 foreach ($newMap as $k => $ids) {
     if (count($ids) < 2) continue;
     $oldKeys = array_unique(array_map(fn($b) => (string) $rows[$b]['ko'], $ids));
     if (count($oldKeys) < 2) continue;         // 本來就同 key → 不是這次改動造成的
+    $ok = false;
+    for ($a = 0; $a < count($ids) && !$ok; $a++) {
+        for ($b = $a + 1; $b < count($ids) && !$ok; $b++) {
+            if ($rows[$ids[$a]]['ko'] === $rows[$ids[$b]]['ko']) continue;
+            if (function_exists('pn_fuzzy_paren_conflict')
+                && pn_fuzzy_paren_conflict($rows[$ids[$a]]['n'], $rows[$ids[$b]]['n'])) continue;
+            $ok = true;
+        }
+    }
+    if (!$ok) { $nConflict++; continue; }
     $newly[$k] = $ids;
 }
 
@@ -124,6 +136,8 @@ foreach ($oldMap as $k => $ids) {
 
 printf("═══ 影響 ═══\n");
 printf("  新增的合併機會   %5d 組(舊 key 不同、新 key 相同)\n", count($newly));
+printf("  (括號英文名不同、不合併 %d 組,不算在上面)
+", $nConflict);
 printf("  被拆開的既有配對 %5d 組(舊 key 相同、新 key 不同)← ★ 這個應該是 0\n\n", count($lost));
 
 if ($lost) {
