@@ -830,6 +830,12 @@ function pn_split_delims(string $s, ?callable $warn = null): array
         }
         $merged[] = $seg;
     }
+    // 頓號串裡有一段整段是機構簡稱(「王大明、華神、李小華」)→ 跟 & 那條一樣整串不切(小布 12/7,見 PN_ORG_SHORT)
+    if (count($merged) > 1 && in_array("\u{3001}", $seps, true)) {
+        foreach ($merged as $seg) {
+            if (in_array((string) preg_replace('/[\s\x{3000}]+/u', '', $seg), PN_ORG_SHORT, true)) return [$s];
+        }
+    }
     return $merged;
 }
 
@@ -1040,8 +1046,8 @@ const PN_SURNAMES_SINGLE = PN_SURNAMES_TRAD . PN_SURNAMES_SINGLE_SIMP . PN_SURNA
 const PN_SURNAMES_DOUBLE = [...PN_SURNAMES_DOUBLE_TRAD, ...PN_SURNAMES_DOUBLE_SIMP];
 
 /**
- * 由繁體姓氏表轉出簡體(只回跟繁體不同的字)。需要 PHP intl;沒有 intl 回 null。
- * @return array{single:string, double:string[]}|null
+ * 由繁體姓氏表、機構簡稱表轉出簡體(只回跟繁體不同的)。需要 PHP intl;沒有 intl 回 null。
+ * @return array{single:string, double:string[], org:string[]}|null
  */
 function pn_gen_simp_surnames(): ?array
 {
@@ -1057,7 +1063,12 @@ function pn_gen_simp_surnames(): ?array
         $s = (string) $tr->transliterate($d);
         if (!in_array($s, PN_SURNAMES_DOUBLE_TRAD, true) && !in_array($s, $double, true)) $double[] = $s;
     }
-    return ['single' => $single, 'double' => $double];
+    $org = [];
+    foreach (PN_ORG_SHORT_TRAD as $d) {
+        $s = (string) $tr->transliterate($d);
+        if (!in_array($s, PN_ORG_SHORT_TRAD, true) && !in_array($s, $org, true)) $org[] = $s;
+    }
+    return ['single' => $single, 'double' => $double, 'org' => $org];
 }
 
 /** 這一段中文(沒有間隔點)是不是以常見姓氏開頭 */
@@ -1074,9 +1085,12 @@ function pn_starts_with_surname(string $b): bool
  * 任一段**整段就等於**表上的字就整串不切(小布 12/7 第二次審查:「華神&李小華」「宣道&李小華」也不切);
  * 只比整段,「高明&文杰」「宣道華&李小華」這種人名照切。
  */
-const PN_ORG_SHORT = ['宣道', '高點', '華神', '天道', '證主', '道聲', '基道', '突破', '中主', '校園', '浸宣', '天恩', '橄欖',
-                      '文藝', '福音', '真理', '聖經', '學園', '以琳', '台福', '光啟', '中華', '衛理', '浸信', '長老', '信義',
-                      '建道', '播道', '台神', '中神', '道風', '漢語', '協同'];
+const PN_ORG_SHORT_TRAD = ['宣道', '高點', '華神', '天道', '證主', '道聲', '基道', '突破', '中主', '校園', '浸宣', '天恩', '橄欖',
+                           '文藝', '福音', '真理', '聖經', '學園', '以琳', '台福', '光啟', '中華', '衛理', '浸信', '長老', '信義',
+                           '建道', '播道', '台神', '中神', '道風', '漢語', '協同'];
+/** 簡體寫法:pn_gen_simp_surnames()['org'] 轉出來貼上(同上,測試會重算比對,不可手改) */
+const PN_ORG_SHORT_SIMP = ['高点', '华神', '证主', '道声', '校园', '橄榄', '文艺', '圣经', '学园', '光启', '中华', '卫理', '长老', '信义', '道风', '汉语', '协同'];
+const PN_ORG_SHORT = [...PN_ORG_SHORT_TRAD, ...PN_ORG_SHORT_SIMP];
 
 /**
  * 開頭的國籍／朝代標籤「(美)」「[英]」「〔韓〕」「【宋】」(括號裡一到兩個漢字):回 [標籤(含後面空白), 其餘]。
@@ -1197,16 +1211,46 @@ function pn_fuzzy_paren_latin(?string $name): array
     return array_values(array_filter(array_map('trim', $mm[1]), 'pn_paren_is_latin'));
 }
 
+/** 英文名前後的頭銜(比對前拿掉) */
+const PN_LATIN_TITLES = '(?:Dr|Rev|Revd|Prof|Mr|Mrs|Ms|Miss|Fr|Sir|Dame|Bishop|Pastor|Rabbi|Sr|Br)';
+
 /**
- * 一個英文名 → 小寫字的陣列(名…姓)。「Peterson, Eugene」先轉成「Eugene Peterson」;
- * 「, Jr.」「, III」這類尾巴拿掉;點與空白都是字的分界,連字號留在字裡(「Smith-Jones」是一個姓)。
+ * 比對前把英文名洗乾淨(小布 12/7 第三次審查):
+ *   開頭的「edited by」「translated by」、頭銜(Dr. Rev. Prof. Mr. Mrs. Ms. Fr. Sir…);
+ *   結尾的「, editor」「ed.」「eds.」「trans.」「et al.」、不帶逗號的 Jr./Sr./II/III/IV。
+ * 洗完還有 and／with／&／et al. → 是好幾個人黏在一起,回 null(呼叫端當成「不是同一人」)。
+ */
+function pn_latin_name_clean(string $nm): ?string
+{
+    $t = trim((string) preg_replace('/[\s\x{3000}]+/u', ' ', $nm));
+    for ($k = 0; $k < 4; $k++) {
+        $prev = $t;
+        $t = (string) preg_replace('/^(?:(?:edited|translated|compiled|revised|introduced)\s+by|eds?\.?\s+by|trans\.?\s+by)\s+/iu', '', $t);
+        $t = (string) preg_replace('/^' . PN_LATIN_TITLES . '\.?\s+/iu', '', $t);
+        $t = (string) preg_replace('/[\s,]*\bet\.?\s*al\.?$/iu', '', $t);
+        $t = (string) preg_replace('/[\s,;]*\(?\b(?:editors?|eds?\.|edited|trans\.|translators?|translated|compilers?|comp\.)\)?\.?$/iu', '', $t);
+        $t = (string) preg_replace('/\s+(?:Jr|Sr)\.?$|\s+(?:II|III|IV)$/u', '', $t);
+        $t = trim($t, " \t,;");
+        if ($t === $prev) break;
+    }
+    if ($t === '' || preg_match('/\s(?:and|with)\s|[&\x{FF06}]|\bet\.?\s*al\b/iu', $t)) return null;
+    return $t;
+}
+
+/**
+ * 一個英文名 → 小寫字的陣列(名…姓);黏著好幾個人、洗不乾淨回 []。
+ * 「Peterson, Eugene」先轉成「Eugene Peterson」;「, Jr.」「, III」這類尾巴拿掉;
+ * 點與空白都是字的分界,連字號留在字裡(「Smith-Jones」是一個姓)。
  */
 function pn_latin_name_tokens(string $nm): array
 {
+    $nm = pn_latin_name_clean($nm);
+    if ($nm === null) return [];
     $parts = array_map('trim', explode(',', $nm));
     while (count($parts) > 1 && preg_match(PN_COMMA_SUFFIX, end($parts))) array_pop($parts);
     if (count($parts) === 2 && $parts[0] !== '' && $parts[1] !== '') $nm = $parts[1] . ' ' . $parts[0];   // 姓, 名
     else $nm = implode(' ', $parts);
+    $nm = (string) pn_latin_name_clean($nm);   // 轉完順序後頭銜可能跑到前面(「Smith, Dr. John」)
     $tok = [];
     foreach (preg_split('/[\s\x{3000}.\x{FF0E}]+/u', $nm, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $w) {
         $w = mb_strtolower((string) preg_replace('/[^\pL\-]+/u', '', $w), 'UTF-8');
@@ -1217,9 +1261,12 @@ function pn_latin_name_tokens(string $nm): array
 }
 
 /**
- * 兩個英文名是不是同一人(小布 12/7 第二次審查:逐字比,不用子序列)。
+ * 兩個英文名是不是同一人(小布 12/7 第二、三次審查:逐字比,不用子序列)。
+ *   - 先洗掉頭銜、角色字、et al.、Jr./III(pn_latin_name_clean);洗完還黏著 and／with／& → 不是同一人
  *   - 姓(最後一個字)要完全一樣:John Smith ≠ John Smithson、Mary Smith ≠ Mary Smith-Jones、Chen Ming ≠ Chen Mingyang
- *   - 名(第一個字)一樣,或一方是縮寫且首字母一樣;中間名縮寫不看
+ *   - 名(第一個字)一樣,或一方是縮寫且首字母一樣
+ *   - 中間名:同一個位置兩邊都是完整的字而且不一樣 → 不是同一人(John Henry Smith ≠ John Paul Smith);
+ *     有一方是縮寫、或一方沒有中間名 → 不看
  *   - 只有一方整串連寫沒有空白(「EugenePeterson」)才退回整串字母比:等於另一方「名+姓」或全部字連起來
  *     (「Jo」≠「John Owen」)
  */
@@ -1239,9 +1286,16 @@ function pn_latin_same_person(string $a, string $b): bool
     }
     if (end($ta) !== end($tb)) return false;
     $fa = $ta[0]; $fb = $tb[0];
-    if ($fa === $fb) return true;
-    $ia = mb_strlen($fa, 'UTF-8') === 1; $ib = mb_strlen($fb, 'UTF-8') === 1;
-    return ($ia || $ib) && mb_substr($fa, 0, 1, 'UTF-8') === mb_substr($fb, 0, 1, 'UTF-8');
+    if ($fa !== $fb) {
+        $ia = mb_strlen($fa, 'UTF-8') === 1; $ib = mb_strlen($fb, 'UTF-8') === 1;
+        if (!(($ia || $ib) && mb_substr($fa, 0, 1, 'UTF-8') === mb_substr($fb, 0, 1, 'UTF-8'))) return false;
+    }
+    $ma = array_slice($ta, 1, -1);
+    $mb = array_slice($tb, 1, -1);
+    for ($i = 0; $i < min(count($ma), count($mb)); $i++) {
+        if (mb_strlen($ma[$i], 'UTF-8') > 1 && mb_strlen($mb[$i], 'UTF-8') > 1 && $ma[$i] !== $mb[$i]) return false;
+    }
+    return true;
 }
 
 /**
@@ -1256,6 +1310,9 @@ function pn_fuzzy_paren_conflict(?string $a, ?string $b): bool
     $pa = pn_fuzzy_paren_latin($a);
     $pb = pn_fuzzy_paren_latin($b);
     if (!$pa || !$pb) return false;
+    // 兩邊括號內容只差大小寫、空白、標點 → 同一串,不算衝突(就算裡面黏著 and 也是同一串)
+    $flat = fn(array $p) => mb_strtolower((string) preg_replace('/[^\pL]+/u', '', implode('', $p)), 'UTF-8');
+    if ($flat($pa) === $flat($pb)) return false;
     $na = pn_paren_names(implode(' & ', $pa)) ?? $pa;
     $nb = pn_paren_names(implode(' & ', $pb)) ?? $pb;
     if (count($na) !== count($nb)) return true;

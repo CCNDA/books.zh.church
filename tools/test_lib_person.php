@@ -939,6 +939,7 @@ if ($gen === null) {
 } else {
     ok($gen['single'] === PN_SURNAMES_SINGLE_SIMP, 'PN_SURNAMES_SINGLE_SIMP 跟 Transliterator 轉出來的一樣（不可手改）', $gen['single']);
     ok($gen['double'] === PN_SURNAMES_DOUBLE_SIMP, 'PN_SURNAMES_DOUBLE_SIMP 跟 Transliterator 轉出來的一樣（不可手改）', implode(',', $gen['double']));
+    ok(($gen['org'] ?? null) === PN_ORG_SHORT_SIMP, 'PN_ORG_SHORT_SIMP 跟 Transliterator 轉出來的一樣（不可手改）', implode(',', (array) ($gen['org'] ?? [])));
 }
 
 // ── 3. 以姓氏字開頭的機構簡稱 ──
@@ -946,12 +947,13 @@ foreach (['宣道&文藝', '高點&文藝', '華神&文藝', '證主&宣道', '�
     ok(count(pn_split_names($in)) === 1, "「{$in}」是機構，不可切開", json_encode(array_column(pn_split_names($in), 'name'), JSON_UNESCAPED_UNICODE));
 }
 // 小布 12/7 第二次審查：任一段整段是機構簡稱就不切，不論其他段長度
-foreach (['華神&李小華', '宣道&李小華', '李小華&天道'] as $in) {
+foreach (['華神&李小華', '宣道&李小華', '李小華&天道', '华神&李小华', '宣道&李小华', '王大明、華神、李小華', '王大明、华神、李小華'] as $in) {
     ok(count(pn_split_names($in)) === 1, "「{$in}」有一段是機構簡稱，不可切開", json_encode(array_column(pn_split_names($in), 'name'), JSON_UNESCAPED_UNICODE));
 }
 // 反例：不是整段等於機構簡稱的人名照切
 foreach (['王明&李華' => ['王明', '李華'], '高明&文華' => ['高明', '文華'], '高明&文杰' => ['高明', '文杰'],
-          '溫德&賀思德' => ['溫德', '賀思德'], '宣道華&李小華' => ['宣道華', '李小華']] as $in => $want) {
+          '溫德&賀思德' => ['溫德', '賀思德'], '宣道華&李小華' => ['宣道華', '李小華'],
+          '王大明、李小華' => ['王大明', '李小華'], '王大明；華神' => ['王大明', '華神']] as $in => $want) {
     $got = array_column(pn_split_names($in), 'name');
     ok($got === $want, "「{$in}」是人名，照切", '[' . implode('｜', $got) . ']');
 }
@@ -986,6 +988,28 @@ foreach ([
     ok(!pn_fuzzy_paren_conflict("約翰 ({$x})", "約翰 ({$y})"), "「{$x}」vs「{$y}」是同一人 → 不衝突");
 }
 ok(pn_fuzzy_paren_conflict('約翰 (John Smith & Mary Jones)', '約翰 (John Smith)'), '括號裡人數不一樣 → 衝突');
+// 小布 12/7 第三次審查：頭銜、Jr./III、角色字、et al.、and 黏著別人、完整中間名不同 —— 這 10 組都是不同人
+foreach ([
+    ['John Smith Jr.', 'John Doe Jr.'], ['John Smith III', 'John Brown III'], ['Dr. Mary Smith', 'Dr. John Smith'],
+    ['Rev. John Stott', 'Rev. James Stott'], ['John Smith et al.', 'John Doe et al.'],
+    ['John Smith and Mary Jones', 'John Doe and Peter Jones'], ['John Smith, editor', 'Mary Smith, editor'],
+    ['John Smith, ed.', 'Mary Smith, ed.'], ['edited by John Smith', 'edited by Mary Smith'],
+    ['John Henry Smith', 'John Paul Smith'],
+] as [$x, $y]) {
+    ok(!pn_latin_same_person($x, $y), "「{$x}」vs「{$y}」不是同一人");
+    ok(pn_fuzzy_paren_conflict("約翰 ({$x})", "約翰 ({$y})"), "括號「{$x}」vs「{$y}」→ 衝突");
+}
+// 洗掉頭銜、角色字之後是同一人的照算同一人
+foreach ([
+    ['J. Smith', 'John Smith'], ['Smith, John, Jr.', 'John Smith'], ['Eugene H. Peterson', 'EugenePeterson'],
+    ['Dr. John Smith', 'John Smith'], ['John Smith, editor', 'John Smith'], ['edited by John Stott', 'Rev. John R. W. Stott'],
+    ['John Henry Smith', 'John H. Smith'], ['John Henry Smith', 'John Smith'], ['John Smith III', 'John Smith'],
+] as [$x, $y]) {
+    ok(pn_latin_same_person($x, $y), "「{$x}」vs「{$y}」是同一人");
+}
+ok(!pn_fuzzy_paren_conflict('約翰 (John Smith and Mary Jones)', '約翰 (john smith and mary jones)'), '括號內容一模一樣（只差大小寫）→ 不算衝突');
+ok(pn_latin_name_clean('John Smith and Mary Jones') === null && pn_latin_name_clean('John Smith et al. and X') === null,
+   '洗完還黏著 and → null');
 ok(!pn_fuzzy_paren_conflict('(美)約翰', '(英)約翰') && !pn_fuzzy_paren_conflict(null, '約翰 (John Stott)'), '中文括號、null 不算衝突');
 ok((bool) preg_match('/isset\(\$fuzzyMap\[\$fk\]\)\s*&&\s*!pn_fuzzy_paren_conflict\(/', $imp),
    'import.php 模糊合併前先擋 pn_fuzzy_paren_conflict()');
