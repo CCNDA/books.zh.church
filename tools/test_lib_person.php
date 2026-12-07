@@ -1016,6 +1016,46 @@ ok((bool) preg_match('/isset\(\$fuzzyMap\[\$fk\]\)\s*&&\s*!pn_fuzzy_paren_confli
 ok(str_contains($imp, '$fuzzyWho[$fk] = $m[') && str_contains($imp, '$fuzzyWho[$k] = $first'),
    'import.php 每次寫 $fuzzyMap 都同步記第一作者（$fuzzyWho）');
 
+// 小布 12/7 第四次審查（擋 21acf31）：輩分 Jr./Sr./II/III/IV、稱謂 Mr./Mrs./Ms./Miss 不可直接刪掉
+// ★ 這一段只呼叫 21acf31 就有的函式（pn_latin_same_person／pn_fuzzy_paren_conflict／pn_split_names），
+//   不引用新常數、新函式 —— 拿到舊版也能跑完，陰性對照才數得出確切失敗數
+foreach ([
+    ['Martin Luther King Jr.', 'Martin Luther King Sr.'], ['Martin Luther King, Jr.', 'Martin Luther King, Sr.'],
+    ['King, Martin Luther, Jr.', 'King, Martin Luther, Sr.'],
+    ['John Smith II', 'John Smith III'], ['Henry IV', 'Henry III'], ['Henry VIII', 'Henry VII'],
+    ['Mrs. Howard Taylor', 'Howard Taylor'], ['Mrs. C. H. Spurgeon', 'C. H. Spurgeon'],
+    ['Mr. Smith', 'Mrs. Smith'], ['Mr. John Smith', 'Mrs. John Smith'], ['Ms. Jane Smith', 'Mr. Jane Smith'],
+    ['Miss Jane Smith', 'Mrs. Jane Smith'], ['Miss J. Smith', 'Mr. J. Smith'],
+    ['JOHN SMITH JR', 'John Smith Sr.'], ['john smith jr', 'JOHN SMITH III'], ['MRS JOHN SMITH', 'John Smith'],
+    ['Smith, Mrs. John', 'John Smith'], ['mr john smith', 'MISS JOHN SMITH'],
+    ['Dr. Smith', 'Rev. Smith'], ['Smith', 'Prof. Smith'],
+    ['Ed Smith', 'Ed Smithson'], ['John Bishop', 'John Pastor'], ['John Witherspoon', 'John Spoon'],
+    ['Smith & Sons', 'Smith'],
+] as [$x, $y]) {
+    ok(!pn_latin_same_person($x, $y), "（第四次）「{$x}」vs「{$y}」不是同一人");
+    ok(pn_fuzzy_paren_conflict("約翰 ({$x})", "約翰 ({$y})"), "（第四次）括號「{$x}」vs「{$y}」→ 衝突");
+}
+foreach ([
+    ['J. Smith', 'John Smith'], ['Smith, John, Jr.', 'John Smith'], ['Eugene H. Peterson', 'EugenePeterson'],
+    ['Dr. John Smith', 'John Smith'], ['edited by John Stott', 'Rev. John R. W. Stott'],
+    ['Martin Luther King Jr.', 'Martin Luther King, Jr.'], ['JOHN SMITH JR', 'John Smith, Jr.'], ['John Smith JR.', 'John Smith'],
+    ['Mrs. Howard Taylor', 'Mrs. H. Taylor'], ['Ms. Jane Smith', 'Miss Jane Smith'], ['Mr. John Smith', 'John Smith'],
+    ['Ed Smith', 'Ed Smith'], ['Ed Smith', 'E. Smith'], ['John Bishop', 'J. Bishop'], ['Bishop, John', 'John Bishop'],
+    ['Prof. John Pastor', 'John Pastor'], ['John Witherspoon', 'J. Witherspoon'], ['Sir John Smith', 'John Smith'],
+    ['Henry VIII Tudor', 'Henry VIII Tudor'],
+] as [$x, $y]) {
+    ok(pn_latin_same_person($x, $y), "（第四次）「{$x}」vs「{$y}」是同一人");
+}
+// & 與頓號混用：其中一段是機構簡稱 → 整串不切
+foreach (['王大明&李小華、華神', '王大明、李小華&華神', '華神、王大明&李小華', '王大明＆李小華、宣道'] as $in) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === [$in], "（第四次）「{$in}」含機構簡稱 → 整串不切", '[' . implode('｜', $got) . ']');
+}
+foreach (['王大明&李小華、陳小明' => ['王大明', '李小華', '陳小明'], '王大明、李小華&陳小明' => ['王大明', '李小華', '陳小明']] as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "（第四次）「{$in}」都是人名 → 照切", '[' . implode('｜', $got) . ']');
+}
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);

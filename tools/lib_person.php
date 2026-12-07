@@ -831,9 +831,10 @@ function pn_split_delims(string $s, ?callable $warn = null): array
         $merged[] = $seg;
     }
     // 頓號串裡有一段整段是機構簡稱(「王大明、華神、李小華」)→ 跟 & 那條一樣整串不切(小布 12/7,見 PN_ORG_SHORT)
+    // 小布 12/7 第四次審查:& 與頓號混用(「王大明、李小華&華神」)→ 每一段再用 & 切開看
     if (count($merged) > 1 && in_array("\u{3001}", $seps, true)) {
         foreach ($merged as $seg) {
-            if (in_array((string) preg_replace('/[\s\x{3000}]+/u', '', $seg), PN_ORG_SHORT, true)) return [$s];
+            if (pn_has_org_short_piece($seg, '/[&\x{FF06}]/u')) return [$s];
         }
     }
     return $merged;
@@ -1211,25 +1212,47 @@ function pn_fuzzy_paren_latin(?string $name): array
     return array_values(array_filter(array_map('trim', $mm[1]), 'pn_paren_is_latin'));
 }
 
-/** 英文名前後的頭銜(比對前拿掉) */
-const PN_LATIN_TITLES = '(?:Dr|Rev|Revd|Prof|Mr|Mrs|Ms|Miss|Fr|Sir|Dame|Bishop|Pastor|Rabbi|Sr|Br)';
+/** 英文名前面的頭銜(比對前拿掉;不分辨是誰) */
+const PN_LATIN_TITLES = '(?:Dr|Rev|Revd|Prof|Fr|Sir|Dame|Bishop|Pastor|Rabbi|Sr|Br)';
+/**
+ * 稱謂(小布 12/7 第四次審查):Mr./Mrs./Ms./Miss **分得出是誰**(夫妻、父女),不可以直接刪掉 →
+ * 抽出來記成標記,pn_latin_same_person() 再比。不分大小寫、點可有可無。開頭的 Sr. 是 Sister,照舊算頭銜。
+ */
+const PN_LATIN_HONORIFIC = '(Mrs|Ms|Miss|Mr)';
+/**
+ * 輩分(同上):Jr./Sr./II/III/IV… 分得出父子 → 抽出來記成標記。不分大小寫、點可有可無,
+ * 前面可以是空白或逗號(「King, Jr.」)。單一字母 I／V／X 不算(會跟名字縮寫、Malcolm X 撞)。
+ */
+const PN_LATIN_GENERATION = '(Jr|Sr|II|III|IV|VI|VII|VIII|IX)';
 
 /**
- * 比對前把英文名洗乾淨(小布 12/7 第三次審查):
- *   開頭的「edited by」「translated by」、頭銜(Dr. Rev. Prof. Mr. Mrs. Ms. Fr. Sir…);
- *   結尾的「, editor」「ed.」「eds.」「trans.」「et al.」、不帶逗號的 Jr./Sr./II/III/IV。
+ * 比對前把英文名洗乾淨(小布 12/7 第三、四次審查):
+ *   開頭的「edited by」「translated by」、頭銜(Dr. Rev. Prof. Fr. Sir…)→ 刪掉;
+ *   開頭的稱謂(Mr. Mrs. Ms. Miss)→ 拿掉並記進 $marks['hon'](小寫、不帶點);
+ *   結尾的「, editor」「ed.」「eds.」「trans.」「et al.」→ 刪掉;
+ *   結尾的輩分(Jr./Sr./II/III/IV…,有沒有逗號都一樣)→ 拿掉並記進 $marks['gen']。
+ * $marks 只補空的欄位(同一個名字洗兩次,第一次記到的不會被蓋掉)。
  * 洗完還有 and／with／&／et al. → 是好幾個人黏在一起,回 null(呼叫端當成「不是同一人」)。
  */
-function pn_latin_name_clean(string $nm): ?string
+function pn_latin_name_clean(string $nm, ?array &$marks = null): ?string
 {
+    $marks ??= [];
+    $marks += ['gen' => null, 'hon' => null];
     $t = trim((string) preg_replace('/[\s\x{3000}]+/u', ' ', $nm));
-    for ($k = 0; $k < 4; $k++) {
+    for ($k = 0; $k < 6; $k++) {
         $prev = $t;
         $t = (string) preg_replace('/^(?:(?:edited|translated|compiled|revised|introduced)\s+by|eds?\.?\s+by|trans\.?\s+by)\s+/iu', '', $t);
+        if (preg_match('/^' . PN_LATIN_HONORIFIC . '\.?\s+/iu', $t, $mh)) {
+            $marks['hon'] ??= strtolower($mh[1]);
+            $t = substr($t, strlen($mh[0]));
+        }
         $t = (string) preg_replace('/^' . PN_LATIN_TITLES . '\.?\s+/iu', '', $t);
         $t = (string) preg_replace('/[\s,]*\bet\.?\s*al\.?$/iu', '', $t);
         $t = (string) preg_replace('/[\s,;]*\(?\b(?:editors?|eds?\.|edited|trans\.|translators?|translated|compilers?|comp\.)\)?\.?$/iu', '', $t);
-        $t = (string) preg_replace('/\s+(?:Jr|Sr)\.?$|\s+(?:II|III|IV)$/u', '', $t);
+        if (preg_match('/[\s,]+' . PN_LATIN_GENERATION . '\.?$/iu', $t, $mg)) {
+            $marks['gen'] ??= strtolower($mg[1]);
+            $t = substr($t, 0, -strlen($mg[0]));
+        }
         $t = trim($t, " \t,;");
         if ($t === $prev) break;
     }
@@ -1244,20 +1267,49 @@ function pn_latin_name_clean(string $nm): ?string
  */
 function pn_latin_name_tokens(string $nm): array
 {
-    $nm = pn_latin_name_clean($nm);
-    if ($nm === null) return [];
+    return pn_latin_name_parse($nm)['tok'];
+}
+
+/**
+ * 同 pn_latin_name_tokens(),另外帶回洗名字時抽出來的標記:
+ *   ['tok' => [...], 'gen' => 輩分(jr／sr／ii／iii…)或 null, 'hon' => 稱謂(mr／mrs／ms／miss)或 null]
+ */
+function pn_latin_name_parse(string $nm): array
+{
+    $marks = ['gen' => null, 'hon' => null];
+    $nm = pn_latin_name_clean($nm, $marks);
+    if ($nm === null) return ['tok' => []] + $marks;
     $parts = array_map('trim', explode(',', $nm));
-    while (count($parts) > 1 && preg_match(PN_COMMA_SUFFIX, end($parts))) array_pop($parts);
+    while (count($parts) > 1 && preg_match(PN_COMMA_SUFFIX, end($parts))) {
+        $p = array_pop($parts);
+        if (preg_match('/^' . PN_LATIN_GENERATION . '\.?$/iu', $p, $mg)) $marks['gen'] ??= strtolower($mg[1]);
+    }
     if (count($parts) === 2 && $parts[0] !== '' && $parts[1] !== '') $nm = $parts[1] . ' ' . $parts[0];   // 姓, 名
     else $nm = implode(' ', $parts);
-    $nm = (string) pn_latin_name_clean($nm);   // 轉完順序後頭銜可能跑到前面(「Smith, Dr. John」)
+    $nm = (string) pn_latin_name_clean($nm, $marks);   // 轉完順序後頭銜可能跑到前面(「Smith, Dr. John」「Smith, Mrs. John」)
     $tok = [];
     foreach (preg_split('/[\s\x{3000}.\x{FF0E}]+/u', $nm, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $w) {
         $w = mb_strtolower((string) preg_replace('/[^\pL\-]+/u', '', $w), 'UTF-8');
         $w = trim($w, '-');
         if ($w !== '') $tok[] = $w;
     }
-    return $tok;
+    return ['tok' => $tok] + $marks;
+}
+
+/**
+ * 輩分／稱謂標記衝突 → 一定不是同一人(小布 12/7 第四次審查):
+ *   - 兩邊都有輩分而且不一樣(King Jr. vs King Sr.、Smith II vs III、Henry IV vs III);一邊有一邊沒有 → 不看
+ *   - 只有一邊是 Mrs.(Mrs. Howard Taylor vs Howard Taylor:前者是太太)
+ *   - Mr. 對上 Mrs.／Ms.／Miss(Mr. Smith vs Ms. Smith)
+ */
+function pn_latin_marks_conflict(array $pa, array $pb): bool
+{
+    if ($pa['gen'] !== null && $pb['gen'] !== null && $pa['gen'] !== $pb['gen']) return true;
+    $ha = $pa['hon']; $hb = $pb['hon'];
+    if (($ha === 'mrs') !== ($hb === 'mrs')) return true;
+    $female = ['mrs' => 1, 'ms' => 1, 'miss' => 1];
+    if (($ha === 'mr' && isset($female[$hb ?? ''])) || ($hb === 'mr' && isset($female[$ha ?? '']))) return true;
+    return false;
 }
 
 /**
@@ -1269,15 +1321,20 @@ function pn_latin_name_tokens(string $nm): array
  *     有一方是縮寫、或一方沒有中間名 → 不看
  *   - 只有一方整串連寫沒有空白(「EugenePeterson」)才退回整串字母比:等於另一方「名+姓」或全部字連起來
  *     (「Jo」≠「John Owen」)
+ *   - 小布 12/7 第四次審查:輩分、稱謂不丟掉,抽成標記比(pn_latin_marks_conflict);
+ *     兩邊洗完都只剩一個字(只有姓:Dr. Smith vs Rev. Smith、Henry IV vs Henry III)→ 認不出是誰,一律不是同一人
  */
 function pn_latin_same_person(string $a, string $b): bool
 {
-    $ta = pn_latin_name_tokens($a);
-    $tb = pn_latin_name_tokens($b);
+    $pa = pn_latin_name_parse($a);
+    $pb = pn_latin_name_parse($b);
+    $ta = $pa['tok'];
+    $tb = $pb['tok'];
     if (!$ta || !$tb) return false;
+    if (pn_latin_marks_conflict($pa, $pb)) return false;
+    if (count($ta) === 1 && count($tb) === 1) return false;
     if ($ta === $tb) return true;
     if (count($ta) === 1 || count($tb) === 1) {
-        if (count($ta) === 1 && count($tb) === 1) return false;
         [$one, $many] = count($ta) === 1 ? [$ta[0], $tb] : [$tb[0], $ta];
         $one = str_replace('-', '', $one);
         $full = str_replace('-', '', implode('', $many));
@@ -1318,6 +1375,18 @@ function pn_fuzzy_paren_conflict(?string $a, ?string $b): bool
     if (count($na) !== count($nb)) return true;
     foreach ($na as $i => $x) {
         if (!pn_latin_same_person($x, $nb[$i])) return true;
+    }
+    return false;
+}
+
+/**
+ * 一段字用 $splitRe 再切開後,有沒有哪一小段**整段**就是常見機構簡稱(PN_ORG_SHORT,不看空白)。
+ * 頓號那條用 & 切、& 那條用頓號切 —— 兩種分隔符混用時,機構簡稱不會躲在另一種分隔符後面。
+ */
+function pn_has_org_short_piece(string $seg, string $splitRe): bool
+{
+    foreach (preg_split($splitRe, $seg) ?: [$seg] as $piece) {
+        if (in_array((string) preg_replace('/[\s\x{3000}]+/u', '', $piece), PN_ORG_SHORT, true)) return true;
     }
     return false;
 }
@@ -1440,8 +1509,9 @@ function pn_split_amp_comma(string $s, ?string &$groupRole = null): array
     // 中英混在同一串:常是同一人的中英對照(「巴杜法尼,Martin H. Padovani」)
     if ($han && $latin) return [$s];
     // 機構簡稱(小布 12/7「宣道&文藝」「華神&李小華」):任一段**整段**就是常見機構簡稱 → 不切,不論其他段多長
+    // 小布 12/7 第四次審查:& 與頓號混用(「王大明&李小華、華神」)→ 每一段再用頓號切開看
     foreach ($bare as $b) {
-        if (in_array((string) preg_replace('/[\s\x{3000}]+/u', '', $b), PN_ORG_SHORT, true)) return [$s];
+        if (pn_has_org_short_piece($b, '/\x{3001}/u')) return [$s];
     }
     // 夫妻同姓:前一段沒有間隔點、後一段有 →「史蒂文&亞里斯.肯瑞克」「貝瑞, 蘿莉‧伯恩」
     $dotted = '/[^\s.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}]' . PN_NAME_DOT . '[^\s.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}]/u';
