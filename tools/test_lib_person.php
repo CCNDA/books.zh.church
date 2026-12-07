@@ -770,6 +770,42 @@ foreach (['邱林川&阮耀啟', '傅子萱, 林少軒', 'G. K. Beale, Mitchell 
 ok(array_column(pn_split_names("Gabrielle Kelly\u{FF0C}O.P."), 'name') === ["Gabrielle Kelly\u{FF0C}O.P."],
    '全形逗號後的 O.P. 黏回前一段');
 
+echo "\n== 29. 括號裡的原文名依序配回每一個人（2026-12-07，Asana 1221230407641116 第二步）==\n";
+$cases = [
+    // ── 配得上：括號外 N 人、括號裡剛好 N 個英文全名 ──
+    "斯托得 & 康納利 \u{FF08}John Stott & Douglas Connelly\u{FF09}"
+        => ["斯托得 \u{FF08}John Stott\u{FF09}", "康納利 \u{FF08}Douglas Connelly\u{FF09}"],
+    '艾爾雷德、丹尼斯．比利 (Aelred Of Rievaulx，Dennis J. Billy)'                 // 「、」切法的同一型
+        => ['艾爾雷德 (Aelred Of Rievaulx)', '丹尼斯．比利 (Dennis J. Billy)'],
+    '亨利．克勞德, 約翰．湯森德 (Henry Cloud/John Townsend)'
+        => ['亨利．克勞德 (Henry Cloud)', '約翰．湯森德 (John Townsend)'],
+    '弗雷德．喀達克&戴爾．金史密斯&喬依．金史密斯合著 (Fred Craddock ,Dale Goldsmith, Joy Goldsmith)'
+        => ['弗雷德．喀達克 (Fred Craddock)', '戴爾．金史密斯 (Dale Goldsmith)', '喬依．金史密斯 (Joy Goldsmith)'],
+    //    配上了，但加上括號超過 25 字 → normalize 照舊判 long_text 交人工（字尾「合著」留著，跟改前一樣是 hold）
+    '戴爾．金史密斯&喬依．金史密斯合著 (Dale Goldsmith, Joy V. Goldsmith)'
+        => ['戴爾．金史密斯 (Dale Goldsmith)', '喬依．金史密斯 (Joy V. Goldsmith)合著'],
+    '柯維、某某 (Stephen R. Covey, Dale C. Allison, Jr.)'                          // 學位黏回前一個名字
+        => ['柯維 (Stephen R. Covey)', '某某 (Dale C. Allison, Jr.)'],
+    // ── 配不上：數量不同、括號裡是中文、「姓, 名」、不是名字 → 維持現狀 ──
+    '古倫神父&吳信如合著 (Anselm Grün)'          => ['古倫神父', '吳信如合著 (Anselm Grün)'],
+    '甲大年、乙小華、丙中天 (John Smith, Mary Jones)' => ['甲大年', '乙小華', '丙中天 (John Smith, Mary Jones)'],
+    '彭正雄、陳碧凌、Breakazine 創作小組 (彼、桀、onki、gi)'
+        => ['彭正雄', '陳碧凌', 'Breakazine 創作小組 (彼、桀、onki、gi)'],
+    '甲大年、乙小華 (Lin, Chi-Ping)'             => ['甲大年', '乙小華 (Lin, Chi-Ping)'],
+    "安迪‧史坦利\u{FF08}Andy Stanley\u{FF09}&藍恩‧瓊斯\u{FF08}Lane Jones\u{FF09}"   // 每個人已經各有括號
+        => ["安迪‧史坦利\u{FF08}Andy Stanley\u{FF09}", "藍恩‧瓊斯\u{FF08}Lane Jones\u{FF09}"],
+    '甲大年、乙小華 (Edited by John Smith, Mary Jones)' => ['甲大年', '乙小華 (Edited by John Smith, Mary Jones)'],
+];
+foreach ($cases as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "切「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+// 字尾註記移到括號後面之後，角色照樣剝得到、不會被判成兩人黏一列
+$r = pn_split_names('甲大年 & 乙小華合著 (John Smith & Mary Jones)');
+ok(array_column($r, 'name') === ['甲大年 (John Smith)', '乙小華 (Mary Jones)'] && $r[1]['role'] === 'author' && !$r[1]['hold'],
+   '「乙小華合著 (…)」→「乙小華 (Mary Jones)」、角色 author、沒有 hold',
+   json_encode(array_map(fn($x) => [$x['name'], $x['role'], $x['hold']], $r), JSON_UNESCAPED_UNICODE));
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);

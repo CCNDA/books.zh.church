@@ -22,6 +22,7 @@
   - 順手修：「合譯」原本只剝「譯」（「黃淑惠合譯」→「黃淑惠合」）
 - books_dev 唯讀重跑：1,095 列切法改變（1,177 個書目關聯）；資料庫還沒動，要另跑 fix_person_names.php
 - 測試：tools/test_lib_person.php 第 28 節；舊測試 4 條改成新行為（& 現在會切）
+- 括號裡的原文名依序配回每個人：「斯托得 & 康納利 （John Stott & Douglas Connelly）」→「斯托得 （John Stott）」「康納利 （Douglas Connelly）」；括號外 N 人、括號裡剛好 N 個英文全名才配，數量對不上維持現狀（「、」切法同樣適用；books_dev 45 列；測試第 29 節）
 
 
 ## [1.27.3] - 2026-12-06

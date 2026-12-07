@@ -1166,7 +1166,69 @@ function pn_segments(?string $raw, ?callable $warn = null): array
             }
         }
     }
-    return ['segs' => $segs, 'roles' => $roles];
+    return ['segs' => pn_pair_paren_names($segs), 'roles' => $roles];
+}
+
+/**
+ * 括號裡的原文名依序配回每一個人(2026-12-07,Asana 1221230407641116 第二步)。
+ *
+ * 「斯托得 & 康納利 （John Stott & Douglas Connelly）」切開後,括號整包黏在最後一個人身上:
+ * 「康納利 （John Stott & Douglas Connelly）」—— 康納利多了一個不是他的英文名,斯托得一個都沒有。
+ * 「、」切法也一樣(「艾爾雷德、丹尼斯．比利 (Aelred Of Rievaulx，Dennis J. Billy)」)。
+ *
+ * ★ 只在證明得了的時候配:
+ *   - 只有**最後一段**結尾有括號、其他段都沒有括號
+ *   - 括號裡切得出**剛好 N 個**英文全名(N = 人數,每個至少兩個字、沒有中文)
+ *   數量對不上(「古倫神父&吳信如合著 (Anselm Grün)」)、括號裡是中文或「姓, 名」→ 原樣不動,不猜。
+ * ★ 名字後面的字尾註記(「喬依．金史密斯合著」)要移到括號後面:「某某合著 (X)」會被判成兩人黏一列,
+ *   「某某 (X)合著」才剝得掉 —— 只在 normalize 確定剝得乾淨時才移,其餘照原字串接括號。
+ */
+function pn_pair_paren_names(array $segs): array
+{
+    $n = count($segs);
+    if ($n < 2) return $segs;
+    $open = '[(\x{FF08}\[\x{FF3B}\x{3010}]';
+    for ($i = 0; $i < $n - 1; $i++) {
+        if (preg_match('/' . $open . '/u', $segs[$i])) return $segs;
+    }
+    if (!preg_match('/^([^(\x{FF08}\[\x{FF3B}\x{3010}]+?)([\s\x{3000}]*)([(\x{FF08}])([^()\x{FF08}\x{FF09}]+)([)\x{FF09}])$/u',
+                    $segs[$n - 1], $m)) {
+        return $segs;
+    }
+    [, $lastBare, $gap, $po, $inner, $pc] = $m;
+
+    // 括號裡切成英文名;學位／會銜黏回前一個(「Dale C. Allison, Jr.」)
+    $names = [];
+    foreach (preg_split('/([&\x{FF06},\x{FF0C}\/\x{FF0F}\x{3001};\x{FF1B}])/u', $inner, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $k => $p) {
+        if ($k % 2 === 1) continue;                      // 分隔符本身
+        $t = (string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', $p);
+        if ($names && preg_match(PN_COMMA_SUFFIX, $t)) { $names[count($names) - 1] .= ', ' . $t; continue; }
+        if ($t === '') continue;
+        $names[] = (string) preg_replace('/^(?:and|with)\s+(?=\pL)/iu', '', $t);
+    }
+    if (count($names) !== $n) return $segs;
+    foreach ($names as $nm) {
+        if (preg_match('/[\x{3400}-\x{9FFF}\x{F900}-\x{FAFF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', $nm)) return $segs;
+        $tok = array_filter(preg_split('/[\s\x{3000}.\x{FF0E},]+/u', $nm, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+                            fn($w) => (bool) preg_match('/\pL/u', $w));
+        if (count($tok) < 2 || mb_strlen($nm, 'UTF-8') > 40) return $segs;
+        if (preg_match('/\s(?:and|with)\s|\b(?:by|revised|edited|translated|eds?\.?|editors?)\b/iu', $nm)) return $segs;
+    }
+
+    $gap = $gap === '' ? '' : ' ';
+    $out = [];
+    foreach ($segs as $i => $seg) {
+        $bare = $i === $n - 1 ? trim($lastBare) : $seg;
+        $tail = '';
+        $nn = normalize_person_name($bare);
+        if (!$nn['hold'] && $nn['kind'] === 'tail_note' && $nn['clean'] !== ''
+            && strncmp($bare, $nn['clean'], strlen($nn['clean'])) === 0) {
+            $tail = ltrim(substr($bare, strlen($nn['clean'])));
+            $bare = $nn['clean'];
+        }
+        $out[] = rtrim($bare) . $gap . $po . $names[$i] . $pc . $tail;
+    }
+    return $out;
 }
 
 /**
