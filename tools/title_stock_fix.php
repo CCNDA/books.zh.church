@@ -84,7 +84,7 @@ foreach ($books as $b) {
 
 $head = "-- 書名庫存備註修正（Asana 1221191350167065）。由 tools/title_stock_fix.php 於 " . date('Y-m-d H:i') . " 產生，不要手改內容。\n"
       . "-- ★ 只能用 sudo ccnda-db-run 跑：先試跑，守門數字對了才 --commit。commit 後對 book_ids.txt 每本跑 build_search_text.php --book=<id>。\n"
-      . "-- 還原：revert.sql（同樣用 ccnda-db-run）。\n";
+      . "-- 還原：revert.sql（同樣用 ccnda-db-run）。還原 commit 後，同樣對 book_ids.txt 每本跑 build_search_text.php --book=<id> 重建搜尋欄。\n";
 file_put_contents("$out/fix.sql", $head . "SET @b = 0, @f = 0;\n" . implode("\n", $fix) . "\n"
     . "SELECT @b AS books_changed, @f AS formats_changed;\n"
     . "SELECT IF(@b = {$n['books']} AND @f = {$n['formats']}, 'OK', (SELECT 1 UNION SELECT 2)) AS guard;\n");
