@@ -58,11 +58,14 @@ declare(strict_types=1);
 
 // ── 分隔符與括號(**全專案唯一一份**,import.php 的 split_delims() 也吃這裡) ──
 // ★ 2026-10-21 加全形逗號（票 1219676923286530）：85920「李志秋，張心瑋」被當成一個人。
-//   半形逗號仍不切（「Smith, John」是同一人）；全形逗號後面只剩學位／會銜時黏回前一段，見 PN_COMMA_SUFFIX。
+//   半形逗號仍不在這裡切（「Smith, John」是同一人）；全形逗號後面只剩學位／會銜時黏回前一段，見 PN_COMMA_SUFFIX。
+// ★ 2026-12-07 半形逗號與 & ／＆ 另走 pn_split_amp_comma()（Asana 1221230407641116）：
+//   有條件才切（公司名、「姓, 名」、夫妻同姓、中英對照都不切），不能放進這個無條件切的清單。
 const PN_DELIMS = [';', "\u{FF1B}", "\u{3001}", "\u{FF0C}"];                            // ; ； 、 ，
-// 全形逗號切開後，整段只是學位／會銜／公司字尾 → 不是另一個人，黏回前一段
-//（「ROBERT J.FUREY，PH.D.」「Michael Kennedy，S.J.」）
-const PN_COMMA_SUFFIX = '/^[\s\x{3000}]*(?:Ph\.?\s?D\.?|Th\.?\s?D\.?|D\.?\s?Min\.?|Ed\.?\s?D\.?|D\.?D\.?|S\.?J\.?|O\.?S\.?B\.?|Jr\.?|Sr\.?|M\.?D\.?|Ltd\.?|Inc\.?)[\s\x{3000}]*$/iu';
+// 逗號切開後，整段只是學位／會銜／公司字尾 → 不是另一個人，黏回前一段
+//（「ROBERT J.FUREY，PH.D.」「Michael Kennedy，S.J.」「Martin G. Abegg, Jr.」）
+// 12/7 補 O.P.（道明會）與 II／III／IV（實測「Gabrielle Kelly, O.P.」）
+const PN_COMMA_SUFFIX = '/^[\s\x{3000}]*(?:Ph\.?\s?D\.?|Th\.?\s?D\.?|D\.?\s?Min\.?|Ed\.?\s?D\.?|D\.?D\.?|S\.?J\.?|O\.?S\.?B\.?|O\.?P\.?|Jr\.?|Sr\.?|M\.?D\.?|Ltd\.?|Inc\.?|I{2,3}|IV)[\s\x{3000}]*$/iu';
 const PN_OPEN   = ['(' => 1, "\u{FF08}" => 1, '[' => 1, "\u{FF3B}" => 1, "\u{3010}" => 1]; // ( （ [ ［ 【
 const PN_CLOSE  = [')' => 1, "\u{FF09}" => 1, ']' => 1, "\u{FF3D}" => 1, "\u{3011}" => 1]; // ) ） ] ］ 】
 
@@ -107,7 +110,7 @@ const PN_TAIL_NOTES = [
     //   「郭榮剛 共同主編」只命中「主編」→「郭榮剛 共同」。又是同一型。
     '共同主編', '共同編著', '共同編譯', '共同編', '共同著', '共同譯',
     '主編著', '主編譯',
-    '等人合著', '等人合編', '合編著', '等合著', '等合編', '等編著', '撰著',
+    '等人合著', '等人合編', '等人合譯', '合編著', '等合著', '等合編', '等合譯', '等編著', '撰著',
     // ★★ 「和著」「和編」**不可以放進來**(2026-10-03 自己踩過):
     //    它們比「編」長,會先命中 →「黃伯和編」被剝成「黃伯」。
     //    「蔡春曦.蔡黃玉珍 和著」那種前面有空格的,改由「著」+ PN_DANGLING 擋成 hold,
@@ -116,7 +119,8 @@ const PN_TAIL_NOTES = [
     //   「侯士庭新編」被剝成「侯士庭新」—— 又是「長的沒排前面」那一條。
     '責任編輯', '總編輯', '等主編', '等著', '等編', '等譯',
     '原文編譯', '總審訂', '原著', '編選', '編註', '新譯', '改寫', '改編', '審校',
-    '編輯', '主編', '編著', '合著', '合編', '編譯', '譯著', '編撰', '編寫',
+    // ★ 2026-12-07 補「合譯」：原本只命中「譯」→「黃淑惠合譯」被剝成「黃淑惠合」
+    '編輯', '主編', '編著', '合著', '合編', '合譯', '編譯', '譯著', '編撰', '編寫',
     '校訂', '審訂', '審譯', '選編', '彙編', '口述',
     '著', '編', '譯', '等',
 ];
@@ -826,6 +830,13 @@ function pn_split_delims(string $s, ?callable $warn = null): array
         }
         $merged[] = $seg;
     }
+    // 頓號串裡有一段整段是機構簡稱(「王大明、華神、李小華」)→ 跟 & 那條一樣整串不切(小布 12/7,見 PN_ORG_SHORT)
+    // 小布 12/7 第四次審查:& 與頓號混用(「王大明、李小華&華神」)→ 每一段再用 & 切開看
+    if (count($merged) > 1 && in_array("\u{3001}", $seps, true)) {
+        foreach ($merged as $seg) {
+            if (pn_has_org_short_piece($seg, '/[&\x{FF06}]/u')) return [$s];
+        }
+    }
     return $merged;
 }
 
@@ -983,31 +994,661 @@ function strip_person_trailing_role(?string $raw): array
     return $out;
 }
 
+// ──────────────────────────────────────────────────────────────────────────
+// 七、& ／＆ 與半形逗號(2026-12-07,Asana 1221230407641116)
+//
+// books_dev 實測:persons.name 含 & 或 ＆ 的 724 列、含半形逗號的 978 列,
+// 絕大多數是「甲&乙」「傅子萱, 林少軒」「G. K. Beale, Mitchell Kim」這種多人擠一列。
+// 但這兩個符號不能像 PN_DELIMS 那樣無條件切 —— 下面幾種切了就是造假人:
+//   - 機構名:「Milk & Honey Worship」「約書亞樂團&HILLSONG Y&F」「RTF Publishing Co., Ltd」
+//   - 縮寫:「T&T」「B&H」「AT&T」(& 兩邊緊貼、有一邊只有一兩個字母)
+//   - 英文「姓, 名」:「Smith, John」「Larson, Bob」(有一段只有一個字)
+//   - 夫妻同姓:「David & Claudia Arp」「史蒂文&亞里斯.肯瑞克」「貝瑞, 蘿莉‧伯恩」
+//     (前一段只有名、後一段才帶姓 → 切開會生出一個只有名字的人)
+//   - 中英對照:「巴杜法尼,Martin H. Padovani」(常是同一人的兩種寫法)
+//   - 簡介段落:有句號、冒號、數字,或一段太長
+// ★ 原則和本檔其他切法一樣:**只在證明得了的地方切,證明不了就整段照舊**(不切、不 hold,
+//   跟改版前完全一樣),由人工清單處理。寧可少切,不可切錯。
+// ──────────────────────────────────────────────────────────────────────────
+
+/** 署名裡出現這些字 → 是機構／團體,裡面的 & 與逗號不是人名分隔符 */
+const PN_ORG_WORDS = '/\b(?:Press|Publish\w*|Books?|Co|Company|Corp\w*|Inc|Ltd|LLC|Worship|Ministr\w*|Music|Media|Group|Associates|Band|Records|Foundation|Society|Fellowship|Team|Studio|University|College)\b'
+                   . '|出版|書房|書局|書店|公司|樂團|樂隊|團契|教會|協會|基金會|事工|中心|機構|學會|工作室|編輯部|團隊|小組|敬拜|大學|學院|公會|校友會|神學院|校園|劇團|宣道會|浸信會|福音會|聖經會|文藝社/iu';
+
+/** 名字中間的間隔點(「亞里斯.肯瑞克」「蘿莉‧伯恩」) */
+const PN_NAME_DOT = '[.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}\x{02D9}]';   // 12/7 補 ˙(U+02D9,「亨利˙克勞德」)
+
+/** 整段是「等人」意思的英文尾巴 → 不是人,丟掉 */
+const PN_LATIN_FILLER = '/^(?:and\s+)?(?:others|other\s+contributors)\b.*$|^et\.?\s*al\.?$|^etc\.?$/iu';
+
 /**
- * 切段管線(decode → 複合標籤 → 分隔符 → 角色詞邊界 → 後置署名),**不做正規化**。
+ * 常見姓氏(繁體單姓約 390 個)。小布 12/7 審查 b:
+ * 沒有間隔點的中文段要以這些姓開頭才切 —— 擋「桑蒂&傑夫」「約翰&瑪莉」(只有名字)
+ * 與「天恩&橄欖」「浸宣&證主」「華神&校友會」這類機構簡稱。
+ * ★ 刻意不收「台」「臺」「香」「天」「保」:實測都是機構或名字開頭(台灣聖經公會、天道、保羅)。
+ * ★ 只寫繁體。簡體寫法由程式轉出來(PN_SURNAMES_*_SIMP),不手寫 —— 手寫版漏了许韩万温庄纪华时齐(小布 12/7)。
+ */
+const PN_SURNAMES_TRAD =
+      '王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾蕭田董袁潘于蔣蔡余杜葉程蘇魏呂丁任沈姚盧姜崔鍾鐘譚陸汪范金石廖賈夏韋付方白鄒孟熊秦邱江尹薛閻段雷侯龍史陶黎賀顧毛郝龔邵萬錢嚴覃武戴莫孔向湯常溫康施文牛樊葛邢安齊易喬伍龐顏倪莊聶章魯岳翟殷詹申歐耿關蘭焦俞左柳甘祝包寧甯尚符舒阮柯紀梅童凌畢單季裴霍涂塗成苗谷盛曲翁冉駱藍路游辛靳管柴蒙鮑華喻祁蒲房滕屈饒解牟艾尤陽時穆農司卓古吉繆簡車項連麥褚婁竇戚岑景黨宮費卜冷晏席衛米柏宗瞿桂全佟應臧閔苟鄔邊卞姬師仇欒隋商刁沙榮巫寇桑郎甄叢仲虞敖鞏明佘池查麻苑遲鄺官封談匡鞠惠荊樂冀郁胥南班儲栗燕楚鄢勞諶奚皮粟冼藺樓盤滿聞位厲區郜闞花權強帥屠豆朴蓋練廉禹井祖漆巴豐支卿國狄平計索宣晉相初門雲容敬來扈晁芮都普闕浦戈伏鹿薄邸雍辜羊烏母裘亓修邰赫杭況宿鮮印逯隆茹諸戰慕危亢嵇湛賓戎勾茅利於居揭干尉斯元束檀衣信展陰昝智幸奉衡富堯傅洪賴粘鄞範';
+const PN_SURNAMES_DOUBLE_TRAD = ['歐陽', '司馬', '諸葛', '上官', '東方', '皇甫', '尉遲', '公孫', '慕容', '長孫', '夏侯', '軒轅',
+                                 '令狐', '司徒', '澹臺', '宇文', '鮮于', '申屠', '端木', '張簡', '范姜', '張廖'];
+/**
+ * 簡體寫法:**由 pn_gen_simp_surnames() 用 PHP intl 的 Transliterator(Traditional-Simplified)轉出來**,
+ * 結果貼在這裡(正式站不一定裝 intl,執行時不依賴它)。改了上面的繁體表就重新產生:
+ *   php -r 'require "tools/lib_person.php"; var_export(pn_gen_simp_surnames());'
+ * test_lib_person.php 在有 intl 的環境(CI 有裝)會重算一次比對,對不上就失敗 —— 手改這兩行會被抓到。
+ */
+const PN_SURNAMES_SINGLE_SIMP = '张刘陈杨黄赵吴孙马罗郑谢许韩冯邓萧蒋叶苏吕卢钟谭陆贾韦邹阎龙贺顾龚万钱严汤温齐乔庞颜庄聂鲁欧关兰宁纪毕单骆蓝鲍华饶阳时农缪简车项连麦娄窦党宫费卫应闵邬边师栾荣丛巩迟邝谈荆乐储劳谌蔺楼盘满闻厉区阚权强帅盖练丰国计晋门云来阙乌况鲜诸战宾阴尧赖';
+const PN_SURNAMES_DOUBLE_SIMP = ['欧阳', '司马', '诸葛', '东方', '尉迟', '公孙', '长孙', '轩辕', '澹台', '鲜于', '张简', '张廖'];
+/** 轉換表轉不出來的通行異體(Transliterator 把「閻」轉成「阎」,大陸常見寫法「闫」轉不到)—— 小對照表,只收這種 */
+const PN_SURNAMES_SIMP_VARIANTS = '闫';
+
+const PN_SURNAMES_SINGLE = PN_SURNAMES_TRAD . PN_SURNAMES_SINGLE_SIMP . PN_SURNAMES_SIMP_VARIANTS;
+const PN_SURNAMES_DOUBLE = [...PN_SURNAMES_DOUBLE_TRAD, ...PN_SURNAMES_DOUBLE_SIMP];
+
+/**
+ * 由繁體姓氏表、機構簡稱表轉出簡體(只回跟繁體不同的)。需要 PHP intl;沒有 intl 回 null。
+ * @return array{single:string, double:string[], org:string[]}|null
+ */
+function pn_gen_simp_surnames(): ?array
+{
+    if (!class_exists('Transliterator')) return null;
+    $tr = Transliterator::create('Traditional-Simplified');
+    if ($tr === null) return null;
+    $single = '';
+    foreach (mb_str_split((string) $tr->transliterate(PN_SURNAMES_TRAD), 1, 'UTF-8') as $c) {
+        if (mb_strpos(PN_SURNAMES_TRAD, $c, 0, 'UTF-8') === false && mb_strpos($single, $c, 0, 'UTF-8') === false) $single .= $c;
+    }
+    $double = [];
+    foreach (PN_SURNAMES_DOUBLE_TRAD as $d) {
+        $s = (string) $tr->transliterate($d);
+        if (!in_array($s, PN_SURNAMES_DOUBLE_TRAD, true) && !in_array($s, $double, true)) $double[] = $s;
+    }
+    $org = [];
+    foreach (PN_ORG_SHORT_TRAD as $d) {
+        $s = (string) $tr->transliterate($d);
+        if (!in_array($s, PN_ORG_SHORT_TRAD, true) && !in_array($s, $org, true)) $org[] = $s;
+    }
+    return ['single' => $single, 'double' => $double, 'org' => $org];
+}
+
+/** 這一段中文(沒有間隔點)是不是以常見姓氏開頭 */
+function pn_starts_with_surname(string $b): bool
+{
+    $b = (string) preg_replace('/^[\s\x{3000}]+/u', '', $b);
+    if (in_array(mb_substr($b, 0, 2, 'UTF-8'), PN_SURNAMES_DOUBLE, true)) return true;
+    $c = mb_substr($b, 0, 1, 'UTF-8');
+    return $c !== '' && mb_strpos(PN_SURNAMES_SINGLE, $c, 0, 'UTF-8') !== false;
+}
+
+/**
+ * 機構常見簡稱(小布 12/7:「宣道&文藝」「高點&文藝」「華神&文藝」以姓氏字開頭還是被切)。
+ * 任一段**整段就等於**表上的字就整串不切(小布 12/7 第二次審查:「華神&李小華」「宣道&李小華」也不切);
+ * 只比整段,「高明&文杰」「宣道華&李小華」這種人名照切。
+ */
+const PN_ORG_SHORT_TRAD = ['宣道', '高點', '華神', '天道', '證主', '道聲', '基道', '突破', '中主', '校園', '浸宣', '天恩', '橄欖',
+                           '文藝', '福音', '真理', '聖經', '學園', '以琳', '台福', '光啟', '中華', '衛理', '浸信', '長老', '信義',
+                           '建道', '播道', '台神', '中神', '道風', '漢語', '協同'];
+/** 簡體寫法:pn_gen_simp_surnames()['org'] 轉出來貼上(同上,測試會重算比對,不可手改) */
+const PN_ORG_SHORT_SIMP = ['高点', '华神', '证主', '道声', '校园', '橄榄', '文艺', '圣经', '学园', '光启', '中华', '卫理', '长老', '信义', '道风', '汉语', '协同'];
+const PN_ORG_SHORT = [...PN_ORG_SHORT_TRAD, ...PN_ORG_SHORT_SIMP];
+
+/**
+ * 開頭的國籍／朝代標籤「(美)」「[英]」「〔韓〕」「【宋】」(括號裡一到兩個漢字):回 [標籤(含後面空白), 其餘]。
+ * 沒有標籤回 ['', 原字串]。小布 12/7:標籤的括號讓「其他段也有括號」的檢查誤判,原文名配對與人數檢查都被跳過。
+ */
+function pn_lead_tag(string $s): array
+{
+    if (preg_match('/^([\s\x{3000}]*[(\x{FF08}\[\x{FF3B}\x{3014}\x{3010}]\p{Han}{1,2}[)\x{FF09}\]\x{FF3D}\x{3015}\x{3011}][\s\x{3000}]*)(.+)$/us', $s, $m)) {
+        return [$m[1], $m[2]];
+    }
+    return ['', $s];
+}
+
+/**
+ * 一段結尾的括號:回 [括號前, 空白, 左括號, 括號內, 右括號, 括號後的字尾註記];不是以括號結尾回 null。
+ * 認 ( （ [ ［ 【(小布 12/7 審查 c)。
+ * 括號後面只准跟字尾註記(「(John Smith & Mary Jones)合著」,PN_TAIL_NOTES 裡的字),
+ * 跟別的字就不算結尾括號(小布 12/7:合著接在括號後面時,人數檢查被跳過)。
+ */
+function pn_trailing_paren(string $seg): ?array
+{
+    $br = '()\x{FF08}\x{FF09}\[\]\x{FF3B}\x{FF3D}\x{3010}\x{3011}';
+    if (!preg_match('/^([^' . $br . ']+?)([\s\x{3000}]*)([(\x{FF08}\[\x{FF3B}\x{3010}])([^' . $br . ']+)([)\x{FF09}\]\x{FF3D}\x{3011}])([^' . $br . ']*)$/u',
+                    $seg, $m)) {
+        return null;
+    }
+    $tail = (string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', $m[6]);
+    if ($tail !== '' && !in_array($tail, PN_TAIL_NOTES, true)) return null;
+    return [$m[1], $m[2], $m[3], $m[4], $m[5], $tail];
+}
+
+/** 括號內容只是角色(「（編著）」「(譯)」)→ 不是原文名 */
+function pn_paren_is_role(string $inner): bool
+{
+    $t = (string) preg_replace('/[\s\x{3000}]+/u', '', $inner);
+    return $t !== '' && (pn_label_roles($t) !== null || in_array($t, PN_TAIL_NOTES, true));
+}
+
+/** 括號內容看起來是英文名(有英文字母、沒有中日韓文字) */
+function pn_paren_is_latin(string $inner): bool
+{
+    return (bool) preg_match('/[A-Za-z]/', $inner)
+        && !preg_match('/[\x{3400}-\x{9FFF}\x{F900}-\x{FAFF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', $inner);
+}
+
+/**
+ * 括號裡切成英文全名(以 & ＆ , ， / ／ 、 ; ；切;「, Jr.」黏回前一個)。
+ * 只要有一個不是英文全名(至少兩個字、沒有中文、沒有 by／edited／and)就回 null。
+ */
+function pn_paren_names(string $inner): ?array
+{
+    $names = [];
+    foreach (preg_split('/[&\x{FF06},\x{FF0C}\/\x{FF0F}\x{3001};\x{FF1B}]/u', $inner) ?: [] as $p) {
+        $t = (string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', $p);
+        if ($names && preg_match(PN_COMMA_SUFFIX, $t)) { $names[count($names) - 1] .= ', ' . $t; continue; }
+        if ($t === '') continue;
+        $names[] = (string) preg_replace('/^(?:and|with)\s+(?=\pL)/iu', '', $t);
+    }
+    if (!$names) return null;
+    foreach ($names as $nm) {
+        if (preg_match('/[\x{3400}-\x{9FFF}\x{F900}-\x{FAFF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', $nm)) return null;
+        $tok = array_filter(preg_split('/[\s\x{3000}.\x{FF0E},]+/u', $nm, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+                            fn($w) => (bool) preg_match('/\pL/u', $w));
+        if (count($tok) < 2 || mb_strlen($nm, 'UTF-8') > 40) return null;
+        if (preg_match('/\s(?:and|with)\s|\b(?:by|revised|edited|translated|eds?\.?|editors?)\b/iu', $nm)) return null;
+    }
+    return $names;
+}
+
+/** 英文全名的姓(最後一個字;「, Jr.」之前) */
+function pn_latin_surname(string $nm): string
+{
+    $nm = (string) preg_replace('/,.*$/u', '', $nm);
+    $tok = preg_split('/[\s\x{3000}.\x{FF0E}]+/u', trim($nm), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    return mb_strtolower((string) end($tok), 'UTF-8');
+}
+
+/** 拿掉成對括號裡的東西,只看括號外(「卜安迪 (John Stott & Andrew T. Le Peau)」) */
+function pn_outside_parens(string $s): string
+{
+    $re = '/[(\x{FF08}\[\x{FF3B}\x{3010}][^()\x{FF08}\x{FF09}\[\]\x{FF3B}\x{FF3D}\x{3010}\x{3011}]*[)\x{FF09}\]\x{FF3D}\x{3011}]/u';
+    for ($i = 0; $i < 5; $i++) {
+        $t = (string) preg_replace($re, ' ', $s);
+        if ($t === $s) break;
+        $s = $t;
+    }
+    return trim($s);
+}
+
+/**
+ * 跨站模糊比對用的第一作者:去掉括號內容(( ) （ ） [ ] ［ ］ 【 】)。
+ * import.php 的 fuzzy_key() 與 tools/check_fuzzy_impact.php 都吃這一支,不各寫一份。
+ * ★ 2026-12-07(Asana 1221230407641116):括號原文名配對讓 pctpress 的第一作者變成
+ *   「戈登．費依 (Gordon D.Fee)」,跟 campus 的「戈登．費依」比不中(books_dev 實測拆開 1 組)。
+ *   原文名、國籍「(美)」這類括號註記不是比對的重點,去掉再比。
+ * ★ 整個名字都在括號裡(「(Barbara R. Rossing & …)」)→ 去掉會變空字串,照原值比。
+ * ★ 只用在比對鍵,不改寫進 persons.name 的值。
+ */
+function pn_fuzzy_author(?string $name): ?string
+{
+    if ($name === null) return null;
+    $t = pn_outside_parens($name);
+    // 小布 12/7:去掉括號後剩不到兩個字(「約 (John Piper)」)或只剩角色字(「編者 (John Smith)」)
+    // → 剩下的東西認不出是誰,不同書會撞在一起;照原值比
+    $core = (string) preg_replace('/[\s\x{3000}\p{P}\p{S}]+/u', '', $t);
+    if (mb_strlen($core, 'UTF-8') < 2 || person_is_role_word($core) !== null || in_array($core, PN_TAIL_NOTES, true)) {
+        return $name;
+    }
+    return $t;
+}
+
+/** 名字裡括號中的英文(原文名),每個括號一筆原字串;沒有回 [] */
+function pn_fuzzy_paren_latin(?string $name): array
+{
+    if ($name === null || !preg_match_all('/[(\x{FF08}\[\x{FF3B}\x{3010}]([^()\x{FF08}\x{FF09}\[\]\x{FF3B}\x{FF3D}\x{3010}\x{3011}]*)[)\x{FF09}\]\x{FF3D}\x{3011}]/u', $name, $mm)) {
+        return [];
+    }
+    return array_values(array_filter(array_map('trim', $mm[1]), 'pn_paren_is_latin'));
+}
+
+/** 英文名前面的頭銜(比對前拿掉;不分辨是誰) */
+const PN_LATIN_TITLES = '(?:Dr|Rev|Revd|Prof|Fr|Sir|Dame|Bishop|Pastor|Rabbi|Sr|Br)';
+/**
+ * 稱謂(小布 12/7 第四次審查):Mr./Mrs./Ms./Miss **分得出是誰**(夫妻、父女),不可以直接刪掉 →
+ * 抽出來記成標記,pn_latin_same_person() 再比。不分大小寫、點可有可無。開頭的 Sr. 是 Sister,照舊算頭銜。
+ */
+const PN_LATIN_HONORIFIC = '(Mrs|Ms|Miss|Mr)';
+/**
+ * 輩分(同上):Jr./Sr./II/III/IV… 分得出父子 → 抽出來記成標記。不分大小寫、點可有可無,
+ * 前面可以是空白或逗號(「King, Jr.」)。單一字母 I／V／X 不算(會跟名字縮寫、Malcolm X 撞)。
+ */
+const PN_LATIN_GENERATION = '(Jr|Sr|II|III|IV|VI|VII|VIII|IX)';
+
+/**
+ * 比對前把英文名洗乾淨(小布 12/7 第三、四次審查):
+ *   開頭的「edited by」「translated by」、頭銜(Dr. Rev. Prof. Fr. Sir…)→ 刪掉;
+ *   開頭的稱謂(Mr. Mrs. Ms. Miss)→ 拿掉並記進 $marks['hon'](小寫、不帶點);
+ *   結尾的「, editor」「ed.」「eds.」「trans.」「et al.」→ 刪掉;
+ *   結尾的輩分(Jr./Sr./II/III/IV…,有沒有逗號都一樣)→ 拿掉並記進 $marks['gen']。
+ * $marks 只補空的欄位(同一個名字洗兩次,第一次記到的不會被蓋掉)。
+ * 洗完還有 and／with／&／et al. → 是好幾個人黏在一起,回 null(呼叫端當成「不是同一人」)。
+ */
+function pn_latin_name_clean(string $nm, ?array &$marks = null): ?string
+{
+    $marks ??= [];
+    $marks += ['gen' => null, 'hon' => null];
+    $t = trim((string) preg_replace('/[\s\x{3000}]+/u', ' ', $nm));
+    for ($k = 0; $k < 6; $k++) {
+        $prev = $t;
+        $t = (string) preg_replace('/^(?:(?:edited|translated|compiled|revised|introduced)\s+by|eds?\.?\s+by|trans\.?\s+by)\s+/iu', '', $t);
+        if (preg_match('/^' . PN_LATIN_HONORIFIC . '\.?\s+/iu', $t, $mh)) {
+            $marks['hon'] ??= strtolower($mh[1]);
+            $t = substr($t, strlen($mh[0]));
+        }
+        $t = (string) preg_replace('/^' . PN_LATIN_TITLES . '\.?\s+/iu', '', $t);
+        $t = (string) preg_replace('/[\s,]*\bet\.?\s*al\.?$/iu', '', $t);
+        $t = (string) preg_replace('/[\s,;]*\(?\b(?:editors?|eds?\.|edited|trans\.|translators?|translated|compilers?|comp\.)\)?\.?$/iu', '', $t);
+        if (preg_match('/[\s,]+' . PN_LATIN_GENERATION . '\.?$/iu', $t, $mg)) {
+            $marks['gen'] ??= strtolower($mg[1]);
+            $t = substr($t, 0, -strlen($mg[0]));
+        }
+        $t = trim($t, " \t,;");
+        if ($t === $prev) break;
+    }
+    if ($t === '' || preg_match('/\s(?:and|with)\s|[&\x{FF06}]|\bet\.?\s*al\b/iu', $t)) return null;
+    return $t;
+}
+
+/**
+ * 一個英文名 → 小寫字的陣列(名…姓);黏著好幾個人、洗不乾淨回 []。
+ * 「Peterson, Eugene」先轉成「Eugene Peterson」;「, Jr.」「, III」這類尾巴拿掉;
+ * 點與空白都是字的分界,連字號留在字裡(「Smith-Jones」是一個姓)。
+ */
+function pn_latin_name_tokens(string $nm): array
+{
+    return pn_latin_name_parse($nm)['tok'];
+}
+
+/**
+ * 同 pn_latin_name_tokens(),另外帶回洗名字時抽出來的標記:
+ *   ['tok' => [...], 'gen' => 輩分(jr／sr／ii／iii…)或 null, 'hon' => 稱謂(mr／mrs／ms／miss)或 null]
+ */
+function pn_latin_name_parse(string $nm): array
+{
+    $marks = ['gen' => null, 'hon' => null];
+    $nm = pn_latin_name_clean($nm, $marks);
+    if ($nm === null) return ['tok' => []] + $marks;
+    $parts = array_map('trim', explode(',', $nm));
+    while (count($parts) > 1 && preg_match(PN_COMMA_SUFFIX, end($parts))) {
+        $p = array_pop($parts);
+        if (preg_match('/^' . PN_LATIN_GENERATION . '\.?$/iu', $p, $mg)) $marks['gen'] ??= strtolower($mg[1]);
+    }
+    if (count($parts) === 2 && $parts[0] !== '' && $parts[1] !== '') $nm = $parts[1] . ' ' . $parts[0];   // 姓, 名
+    else $nm = implode(' ', $parts);
+    $nm = (string) pn_latin_name_clean($nm, $marks);   // 轉完順序後頭銜可能跑到前面(「Smith, Dr. John」「Smith, Mrs. John」)
+    $tok = [];
+    foreach (preg_split('/[\s\x{3000}.\x{FF0E}]+/u', $nm, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $w) {
+        $w = mb_strtolower((string) preg_replace('/[^\pL\-]+/u', '', $w), 'UTF-8');
+        $w = trim($w, '-');
+        if ($w !== '') $tok[] = $w;
+    }
+    return ['tok' => $tok] + $marks;
+}
+
+/**
+ * 輩分／稱謂標記衝突 → 一定不是同一人(小布 12/7 第四次審查):
+ *   - 兩邊都有輩分而且不一樣(King Jr. vs King Sr.、Smith II vs III、Henry IV vs III);一邊有一邊沒有 → 不看
+ *   - 只有一邊是 Mrs.(Mrs. Howard Taylor vs Howard Taylor:前者是太太)
+ *   - Mr. 對上 Mrs.／Ms.／Miss(Mr. Smith vs Ms. Smith)
+ */
+function pn_latin_marks_conflict(array $pa, array $pb): bool
+{
+    if ($pa['gen'] !== null && $pb['gen'] !== null && $pa['gen'] !== $pb['gen']) return true;
+    $ha = $pa['hon']; $hb = $pb['hon'];
+    if (($ha === 'mrs') !== ($hb === 'mrs')) return true;
+    $female = ['mrs' => 1, 'ms' => 1, 'miss' => 1];
+    if (($ha === 'mr' && isset($female[$hb ?? ''])) || ($hb === 'mr' && isset($female[$ha ?? '']))) return true;
+    return false;
+}
+
+/**
+ * 兩個英文名是不是同一人(小布 12/7 第二、三次審查:逐字比,不用子序列)。
+ *   - 先洗掉頭銜、角色字、et al.、Jr./III(pn_latin_name_clean);洗完還黏著 and／with／& → 不是同一人
+ *   - 姓(最後一個字)要完全一樣:John Smith ≠ John Smithson、Mary Smith ≠ Mary Smith-Jones、Chen Ming ≠ Chen Mingyang
+ *   - 名(第一個字)一樣,或一方是縮寫且首字母一樣
+ *   - 中間名:同一個位置兩邊都是完整的字而且不一樣 → 不是同一人(John Henry Smith ≠ John Paul Smith);
+ *     有一方是縮寫、或一方沒有中間名 → 不看
+ *   - 只有一方整串連寫沒有空白(「EugenePeterson」)才退回整串字母比:等於另一方「名+姓」或全部字連起來
+ *     (「Jo」≠「John Owen」)
+ *   - 小布 12/7 第四次審查:輩分、稱謂不丟掉,抽成標記比(pn_latin_marks_conflict);
+ *     兩邊洗完都只剩一個字(只有姓:Dr. Smith vs Rev. Smith、Henry IV vs Henry III)→ 認不出是誰,一律不是同一人
+ */
+function pn_latin_same_person(string $a, string $b): bool
+{
+    $pa = pn_latin_name_parse($a);
+    $pb = pn_latin_name_parse($b);
+    $ta = $pa['tok'];
+    $tb = $pb['tok'];
+    if (!$ta || !$tb) return false;
+    if (pn_latin_marks_conflict($pa, $pb)) return false;
+    if (count($ta) === 1 && count($tb) === 1) return false;
+    if ($ta === $tb) return true;
+    if (count($ta) === 1 || count($tb) === 1) {
+        [$one, $many] = count($ta) === 1 ? [$ta[0], $tb] : [$tb[0], $ta];
+        $one = str_replace('-', '', $one);
+        $full = str_replace('-', '', implode('', $many));
+        $fl   = str_replace('-', '', $many[0] . end($many));
+        return $one === $full || $one === $fl;
+    }
+    if (end($ta) !== end($tb)) return false;
+    $fa = $ta[0]; $fb = $tb[0];
+    if ($fa !== $fb) {
+        $ia = mb_strlen($fa, 'UTF-8') === 1; $ib = mb_strlen($fb, 'UTF-8') === 1;
+        if (!(($ia || $ib) && mb_substr($fa, 0, 1, 'UTF-8') === mb_substr($fb, 0, 1, 'UTF-8'))) return false;
+    }
+    $ma = array_slice($ta, 1, -1);
+    $mb = array_slice($tb, 1, -1);
+    for ($i = 0; $i < min(count($ma), count($mb)); $i++) {
+        if (mb_strlen($ma[$i], 'UTF-8') > 1 && mb_strlen($mb[$i], 'UTF-8') > 1 && $ma[$i] !== $mb[$i]) return false;
+    }
+    return true;
+}
+
+/**
+ * 兩個第一作者去括號後比對鍵一樣,但**兩邊括號裡都有英文名、而且不是同一個人** → 不可自動合併。
+ * 小布 12/7:「約翰 (John Piper)」與「約翰 (John Stott)」去掉括號都是「約翰」。
+ * 只有一邊有英文名(「戈登．費依」vs「戈登．費依 (Gordon D.Fee)」)→ 不算衝突,照常合併。
+ * 同一人的判斷見 pn_latin_same_person()(「Eugene H. Peterson」vs「EugenePeterson」,books_dev wdbook↔pctpress
+ * 實例,要算同一人)。括號裡好幾個人(「John Smith & Mary Jones」)→ 人數一樣、依序每一對都是同一人才不算衝突。
+ */
+function pn_fuzzy_paren_conflict(?string $a, ?string $b): bool
+{
+    $pa = pn_fuzzy_paren_latin($a);
+    $pb = pn_fuzzy_paren_latin($b);
+    if (!$pa || !$pb) return false;
+    // 兩邊括號內容只差大小寫、空白、標點 → 同一串,不算衝突(就算裡面黏著 and 也是同一串)
+    $flat = fn(array $p) => mb_strtolower((string) preg_replace('/[^\pL]+/u', '', implode('', $p)), 'UTF-8');
+    if ($flat($pa) === $flat($pb)) return false;
+    $na = pn_paren_names(implode(' & ', $pa)) ?? $pa;
+    $nb = pn_paren_names(implode(' & ', $pb)) ?? $pb;
+    if (count($na) !== count($nb)) return true;
+    foreach ($na as $i => $x) {
+        if (!pn_latin_same_person($x, $nb[$i])) return true;
+    }
+    return false;
+}
+
+/**
+ * 一段字用 $splitRe 再切開後,有沒有哪一小段**整段**就是常見機構簡稱(PN_ORG_SHORT,不看空白)。
+ * 頓號那條用 & 切、& 那條用頓號切 —— 兩種分隔符混用時,機構簡稱不會躲在另一種分隔符後面。
+ */
+function pn_has_org_short_piece(string $seg, string $splitRe): bool
+{
+    foreach (preg_split($splitRe, $seg) ?: [$seg] as $piece) {
+        if (in_array((string) preg_replace('/[\s\x{3000}]+/u', '', $piece), PN_ORG_SHORT, true)) return true;
+    }
+    return false;
+}
+
+/** & 兩邊緊貼英文字、而且有一邊不超過兩個字母 → 縮寫(T&T、B&H、AT&T、Y&F),不是分隔符 */
+function pn_is_abbrev_amp(array $chars, int $i): bool
+{
+    $l = 0; for ($k = $i - 1; $k >= 0 && preg_match('/^[A-Za-z]$/', $chars[$k]); $k--) $l++;
+    $r = 0; for ($k = $i + 1; $k < count($chars) && preg_match('/^[A-Za-z]$/', $chars[$k]); $k++) $r++;
+    return $l > 0 && $r > 0 && ($l <= 2 || $r <= 2);
+}
+
+/**
+ * 在括號外的 & ／＆ ／半形逗號切人 —— **只有每一段都像一個完整人名時才切**,否則回 [$s] 原樣。
+ * 檢查項目見上方說明;任何一項不過就整段不切。
+ */
+function pn_split_amp_comma(string $s, ?string &$groupRole = null): array
+{
+    $groupRole = null;
+    if (!preg_match('/[&,\x{FF06}]/u', $s)) return [$s];
+
+    // 1. 括號外切開(括號裡的不切:「(Lin, Chi-Ping)」「(John & Carol Arnott)」)
+    $chars = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $parts = []; $seps = []; $buf = ''; $depth = 0;
+    foreach ($chars as $i => $ch) {
+        if (isset(PN_OPEN[$ch]))  { $depth++;                    $buf .= $ch; continue; }
+        if (isset(PN_CLOSE[$ch])) { $depth = max(0, $depth - 1); $buf .= $ch; continue; }
+        if ($depth === 0 && ($ch === '&' || $ch === "\u{FF06}" || $ch === ',')
+            && !($ch === '&' && pn_is_abbrev_amp($chars, $i))) {
+            $parts[] = $buf; $seps[] = $ch; $buf = '';
+            continue;
+        }
+        $buf .= $ch;
+    }
+    $parts[] = $buf;
+    if ($depth !== 0 || count($parts) < 2) return [$s];
+    if (preg_match(PN_ORG_WORDS, $s)) return [$s];
+    // 夫妻檔寫在一起(「麥海士＆邦妮夫婦（Mahesh & Bonnie Chavda）」)→ 不切
+    if (preg_match('/夫婦|夫妻|伉儷/u', $s)) return [$s];
+    // 括號裡的英文是夫妻同姓寫法(「羅以斯 & 瑪莉迪亞士（Royce & Marie Dias）」)→ 外面那串也是同一對,不切
+    if (preg_match('/[(\x{FF08}][\s\x{3000}]*\pL+[\s\x{3000}]*[&\x{FF06}][\s\x{3000}]*\pL+[\s\x{3000}]+\pL+[\s\x{3000}]*[)\x{FF09}]/u', $s)) return [$s];
+
+    // 2. 學位／會銜黏回前一段(「Martin G. Abegg, Jr.」);「and others」「et al.」丟掉;
+    //    英文串列最後一個人前面的「and」「with」去掉(「W. D. Davies, and Dale C. Allison」)
+    $segs = []; $dropped = false; $groupTail = null;
+    foreach ($parts as $k => $p) {
+        $t = (string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', $p);
+        if ($k > 0 && $segs && $seps[$k - 1] === ',' && preg_match(PN_COMMA_SUFFIX, pn_outside_parens($t))) {
+            $segs[count($segs) - 1] .= ',' . $p;
+            continue;
+        }
+        if ($t === '') continue;
+        if (preg_match(PN_LATIN_FILLER, $t)) { $dropped = true; continue; }
+        $t = (string) preg_replace('/^(?:and|with)\s+(?=\pL)/iu', '', $t);
+        // 最後一個人後面的「(Editors)」「(general eds.)」「(trans.)」是角色,不是這個人名字的一部分
+        //    → 角色給**每一個人**(小布 12/7 擋項 1):(Editors) → 主編、(trans.) → 譯,第 4 步再接回每一段後面
+        if (preg_match('/[\s\x{3000}]*[(\x{FF08}](?:general\s+)?(eds?\.?|editors?|edited|trans\.?|translators?)[)\x{FF09}]$/iu', $t, $mr)) {
+            $t = substr($t, 0, -strlen($mr[0]));
+            $groupTail = preg_match('/^trans/i', $mr[1]) ? 'translator' : 'editor';
+            $dropped = true;
+        }
+        $t = (string) preg_replace('/\s+et\.?\s*al\.?$/iu', '', $t, -1, $n);
+        if ($n) $dropped = true;
+        $segs[] = trim($t);
+    }
+    if (!$segs || (count($segs) === 1 && !$dropped)) return [$s];
+
+    // 2b. 最後一段結尾的括號若是英文名(原文名對照),要**剛好配得上每一個人**才切(小布 12/7 擋項 2):
+    //     「古倫神父&吳信如合著 (Anselm Grün)」「甲&乙 (Smith, John)」配不上 → 整串不切、交人工,
+    //     不可以把整個括號黏在最後一個人身上。括號只是角色(「（編著）」)不算。
+    //     開頭的國籍／朝代標籤「(美)」「〔英〕」不算括號(小布 12/7:被它擋掉,人數檢查整個跳過)
+    $pairable = false;
+    [$lastTag, $lastRest] = pn_lead_tag($segs[count($segs) - 1]);
+    $lastP = pn_trailing_paren($lastRest);
+    $othersParen = false;
+    for ($i = 0; $i < count($segs) - 1; $i++) {
+        if (preg_match('/[(\x{FF08}\[\x{FF3B}\x{3010}]/u', pn_lead_tag($segs[$i])[1])) $othersParen = true;
+    }
+    if (count($segs) >= 2 && $lastP !== null && !$othersParen && $lastP[5] === '' && pn_paren_is_role($lastP[3])) {
+        // 括號只是角色(「甲&乙 (譯)」)→ 角色給每一個人,跟 (Editors) 同一條路
+        $segs[count($segs) - 1] = $lastTag . rtrim($lastP[0]);
+        $rt = (string) preg_replace('/[\s\x{3000}]+/u', '', $lastP[3]);
+        $groupTail = pn_label_roles($rt)[0] ?? pn_note_role($rt);
+    } elseif (count($segs) >= 2 && $lastP !== null && !$othersParen && pn_paren_is_latin($lastP[3])) {
+        $pn = pn_paren_names($lastP[3]);
+        if ($pn === null || count($pn) !== count($segs)) return [$s];
+        // 審查 a:括號裡 N 個英文全名、姓都不一樣 → 是 N 個不同的人,夫妻同姓與姓氏檢查都不用再擋
+        $pairable = count(array_unique(array_map('pn_latin_surname', $pn))) === count($pn);
+    }
+
+    // 3. 每一段都要像一個人名
+    $han = false; $latin = false; $bare = [];
+    foreach ($segs as $i => $seg) {
+        $b = pn_outside_parens(pn_lead_tag($seg)[1]);
+        // 開頭的角色標籤(「文:馬克白」)不算進名字
+        if (($m = pn_match_role_label($b)) !== null && pn_label_roles($m[1]) !== null) $b = trim($m[2]);
+        $bare[$i] = $b;
+        // 句末標點、冒號、書名號、數字 → 是一段文字,不是人名
+        if (preg_match('/[\x{3002}\x{FF01}\x{FF1F}!?:\x{FF1A}\x{300A}\x{300B}\x{25CE}\d]/u', $b)) return [$s];
+        if (preg_match('/[\x{3400}-\x{9FFF}\x{F900}-\x{FAFF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', $b)) {
+            $len = mb_strlen((string) preg_replace('/[\s\x{3000}]+/u', '', $b), 'UTF-8');
+            if ($len < PN_MIN_LEN || $len > 15) return [$s];
+            // 審查 b:沒有間隔點的中文段要以常見姓氏開頭(擋只有名字的「桑蒂&傑夫」、機構簡稱「天恩&橄欖」)
+            if (!$pairable && !preg_match('/' . PN_NAME_DOT . '/u', $b) && !pn_starts_with_surname($b)) return [$s];
+            $han = true;
+        } elseif (preg_match('/\pL/u', $b)) {
+            // 英文:每一段至少兩個字(擋「Smith, John」「David & Claudia Arp」)
+            $tok = array_filter(preg_split('/[\s\x{3000}.\x{FF0E}\x{00B7}\x{2027},]+/u', $b, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+                                fn($w) => (bool) preg_match('/\pL/u', $w));
+            if (count($tok) < 2 || mb_strlen($b, 'UTF-8') > 40) return [$s];
+            // 段中還有 and／with → 還黏著別人;「revised by」「edited by」→ 是一句說明。切了都不乾淨
+            if (preg_match('/\s(?:and|with)\s|\b(?:by|revised|edited|translated|foreword|introduction|illustrated)\b/iu', $b)) return [$s];
+            // 結尾是沒有點的單一字母 → 縮寫被逗號切斷(「John R, W. Stott」)
+            if (preg_match('/(?:^|\s)\pL$/u', $b)) return [$s];
+            $latin = true;
+        } else {
+            return [$s];
+        }
+    }
+    // 中英混在同一串:常是同一人的中英對照(「巴杜法尼,Martin H. Padovani」)
+    if ($han && $latin) return [$s];
+    // 機構簡稱(小布 12/7「宣道&文藝」「華神&李小華」):任一段**整段**就是常見機構簡稱 → 不切,不論其他段多長
+    // 小布 12/7 第四次審查:& 與頓號混用(「王大明&李小華、華神」)→ 每一段再用頓號切開看
+    foreach ($bare as $b) {
+        if (pn_has_org_short_piece($b, '/\x{3001}/u')) return [$s];
+    }
+    // 夫妻同姓:前一段沒有間隔點、後一段有 →「史蒂文&亞里斯.肯瑞克」「貝瑞, 蘿莉‧伯恩」
+    $dotted = '/[^\s.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}]' . PN_NAME_DOT . '[^\s.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}]/u';
+    if ($han && !$pairable) {
+        for ($i = 0; $i + 1 < count($segs); $i++) {
+            if (!preg_match($dotted, $bare[$i]) && preg_match($dotted, $bare[$i + 1])) return [$s];
+        }
+    }
+
+    // 4. 角色跟著整串走:開頭的角色標籤每個人都要有;結尾的角色字由 pn_share_tail_role() 統一處理
+    if (($m = pn_match_role_label($segs[0])) !== null && pn_label_roles($m[1]) !== null) {
+        for ($i = 1; $i < count($segs); $i++) {
+            // 這一段自己已經有「某某:」「某某/」(就算不是認得的角色詞,如「繪者/孟特洛」)→ 不加
+            if (pn_match_role_label($segs[$i]) === null) $segs[$i] = trim($m[1]) . ':' . $segs[$i];
+        }
+    }
+    // (Editors)／(trans.)／(譯) 這類整串的角色:不接字串(接上去會讓長英文名超過 25 字被判 long_text),
+    // 改用角色提示交給 pn_segments() → pn_split_names(),每一個人都拿到
+    $groupRole = $groupTail;
+    return $segs;
+}
+
+/**
+ * 切段管線(decode → 複合標籤 → 分隔符 → 角色詞邊界 → & 與半形逗號 → 後置署名),**不做正規化**。
  * normalize_person_name() 用它判斷「這一列其實是好幾個人」,
  * pn_split_names() 用它取得要逐段處理的片段 —— 兩邊同一條,不會分家。
  */
 function pn_segments(?string $raw, ?callable $warn = null): array
 {
     $raw = trim(decode_person_entities($raw));
-    if ($raw === '') return ['segs' => [], 'roles' => null];
+    if ($raw === '') return ['segs' => [], 'roles' => null, 'hints' => []];
 
     $roles = null;
     if (($lead = pn_strip_leading_role_label($raw)) !== null) {
         $roles = $lead['roles'];
         $raw   = $lead['rest'];
     }
-    $segs = [];
+    $segs = []; $hints = [];   // $hints[$i] = 第 $i 段的角色提示(整串的「(Editors)」「(譯)」),沒有就 null
     foreach (pn_split_delims($raw, $warn) as $p) {
         foreach (pn_split_role_boundaries($p) as $q) {
-            foreach (pn_split_suffix_credits($q) as $r) {
-                $r = pn_trim_segment(trim($r));
-                if ($r !== '') $segs[] = $r;
+            foreach (pn_split_amp_comma($q, $gRole) as $q2) {
+                foreach (pn_split_suffix_credits($q2) as $r) {
+                    $r = pn_trim_segment(trim($r));
+                    if ($r !== '') { $segs[] = $r; $hints[] = $gRole; }
+                }
             }
         }
     }
-    return ['segs' => $segs, 'roles' => $roles];
+    // 下面兩步都是一段換一段(段數不變),$hints 的位置照舊對得上
+    $segs = pn_pair_paren_names($segs);
+    if ($roles === null) $segs = pn_share_tail_role($segs);
+    return ['segs' => $segs, 'roles' => $roles, 'hints' => $hints];
+}
+
+/**
+ * 結尾的角色字給每一個人(小布 12/7 擋項 1)。
+ *
+ * 「邱林川&阮耀啟 主編」切開後只有阮耀啟剝到「主編」,邱林川的角色是 null ——
+ * 呼叫端(fix_person_names／import)會把 null 補成欄位角色 author,邱林川就變成作者。
+ * ★ 只在**最後一段帶角色、前面每一段都乾淨沒有角色**時才給(「巴刻著 趙中輝譯」前面已有角色 → 不動)。
+ *   作法是把最後一段剝掉的字尾原樣接到前面每一段,再交給 normalize 剝 —— 剝出來的名字
+ *   必須跟原本一樣、角色必須跟最後一段一樣,否則整批還原(不半套)。
+ */
+function pn_share_tail_role(array $segs): array
+{
+    $n = count($segs);
+    if ($n < 2) return $segs;
+    $last = $segs[$n - 1];
+    $nl = normalize_person_name($last);
+    if ($nl['hold'] || $nl['role'] === null || $nl['kind'] !== 'tail_note' || $nl['clean'] === ''
+        || strncmp($last, $nl['clean'], strlen($nl['clean'])) !== 0) {
+        return $segs;
+    }
+    $tail = substr($last, strlen($nl['clean']));
+    if (trim($tail) === '') return $segs;
+    $out = $segs;
+    for ($i = 0; $i < $n - 1; $i++) {
+        $e = normalize_person_name($segs[$i]);
+        if ($e['hold'] || $e['role'] !== null || $e['kind'] !== 'clean') return $segs;
+        $out[$i] = rtrim($segs[$i]) . $tail;
+        $chk = normalize_person_name($out[$i]);
+        if ($chk['hold'] || $chk['clean'] !== $e['clean'] || $chk['role'] !== $nl['role']) return $segs;
+    }
+    return $out;
+}
+
+/**
+ * 括號裡的原文名依序配回每一個人(2026-12-07,Asana 1221230407641116 第二步)。
+ *
+ * 「斯托得 & 康納利 （John Stott & Douglas Connelly）」切開後,括號整包黏在最後一個人身上:
+ * 「康納利 （John Stott & Douglas Connelly）」—— 康納利多了一個不是他的英文名,斯托得一個都沒有。
+ * 「、」切法也一樣(「艾爾雷德、丹尼斯．比利 (Aelred Of Rievaulx，Dennis J. Billy)」)。
+ *
+ * ★ 只在證明得了的時候配:
+ *   - 只有**最後一段**結尾有括號、其他段都沒有括號
+ *   - 括號裡切得出**剛好 N 個**英文全名(N = 人數,每個至少兩個字、沒有中文)
+ *   數量對不上(「古倫神父&吳信如合著 (Anselm Grün)」)、括號裡是中文或「姓, 名」→ 原樣不動,不猜。
+ * ★ 名字後面的字尾註記(「喬依．金史密斯合著」)要移到括號後面:「某某合著 (X)」會被判成兩人黏一列,
+ *   「某某 (X)合著」才剝得掉 —— 只在 normalize 確定剝得乾淨時才移,其餘照原字串接括號。
+ */
+function pn_pair_paren_names(array $segs): array
+{
+    $n = count($segs);
+    if ($n < 2) return $segs;
+    $open = '[(\x{FF08}\[\x{FF3B}\x{3010}]';
+    // 開頭的國籍／朝代標籤「(美)」「〔英〕」先拿掉再看、配完再接回去(小布 12/7)
+    $tags = []; $rest = [];
+    foreach ($segs as $i => $seg) [$tags[$i], $rest[$i]] = pn_lead_tag($seg);
+    for ($i = 0; $i < $n - 1; $i++) {
+        if (preg_match('/' . $open . '/u', $rest[$i])) return $segs;
+    }
+    // 括號認 ( （ [ ［ 【(小布 12/7 審查 c);括號後可以跟字尾註記「合著」
+    if (($tp = pn_trailing_paren($rest[$n - 1])) === null) return $segs;
+    [$lastBare, $gap, $po, $inner, $pc, $groupTail] = $tp;
+    // 括號裡切成英文名;學位／會銜黏回前一個(「Dale C. Allison, Jr.」)
+    $names = pn_paren_names($inner);
+    if ($names === null || count($names) !== $n) return $segs;
+
+    $gap = $gap === '' ? '' : ' ';
+    $out = [];
+    foreach ($rest as $i => $seg) {
+        $bare = $i === $n - 1 ? trim($lastBare) : $seg;
+        $tail = '';
+        $nn = normalize_person_name($bare);
+        if (!$nn['hold'] && $nn['kind'] === 'tail_note' && $nn['clean'] !== ''
+            && strncmp($bare, $nn['clean'], strlen($nn['clean'])) === 0) {
+            $tail = ltrim(substr($bare, strlen($nn['clean'])));
+            $bare = $nn['clean'];
+        }
+        // 括號後面的「合著」是整串的,每個人都接;自己名字後面又有註記 → 兩個註記不猜怎麼合,整串不動
+        if ($groupTail !== '') {
+            if ($tail !== '') return $segs;
+            $tail = $groupTail;
+        }
+        $out[] = $tags[$i] . rtrim($bare) . $gap . $po . $names[$i] . $pc . $tail;
+    }
+    return $out;
 }
 
 /**
@@ -1056,10 +1697,10 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
     }
     // ★ 複合角色標籤要在切割之前剝(「文、圖:王小明」的「、」是連接號不是分隔符),
     //   decode 也要在切割之前(entity 結尾的 `;` 就是分隔符)—— 順序在 pn_segments() 裡。
-    ['segs' => $segs, 'roles' => $leadRoles] = pn_segments($raw, $warn);
+    ['segs' => $segs, 'roles' => $leadRoles, 'hints' => $hints] = pn_segments($raw, $warn);
 
     $out = [];
-    foreach ($segs as $p) {
+    foreach ($segs as $i => $p) {
         $n = normalize_person_name($p);
         // 整段就是角色詞(「文、圖:王小明」切開後自成一列的那個「文」)→ 不是人,不建列
         if ($n['kind'] === 'role_word' || $n['kind'] === 'filler') continue;
@@ -1068,7 +1709,7 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
         if ($name === '') continue;
         // 複合角色標籤:同一個人要掛在每一個角色上(「文、圖:王小明」= 作者兼繪者)。
         // book_persons 的 UNIQUE 是 (book_id, person_id, role),多一列正是要的結果。
-        foreach ($leadRoles ?? [$n['hold'] ? null : $n['role']] as $role) {
+        foreach ($leadRoles ?? [$n['hold'] ? null : ($n['role'] ?? $hints[$i] ?? null)] as $role) {
             $out[] = [
                 'name'   => $name,
                 'credit' => $p,
