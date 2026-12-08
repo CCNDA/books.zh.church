@@ -858,7 +858,9 @@ while (($line = fgets($fh)) !== false) {
             "INSERT INTO formats_prices (edition_id, media_type, price, currency, availability)
              VALUES (:e, :mt, :p, :c, :av)");
         $st->execute([':e' => $editionId, ':mt' => $isEbook ? 'ebook' : 'print',
-                      ':p' => $m['price'], ':c' => $m['currency'], ':av' => $m['stock']]);
+                      ':p' => $m['price'], ':c' => $m['currency'],
+                      // 小布 12/8 審 PR #39 ②：書名備註寫的是紙本庫存，電子書不跟著標缺貨／絕版
+                      ':av' => $isEbook ? null : $m['stock']]);
     }
 
     // 7. 來源連結(版本層;天恩電子書標示「天恩出版社(電子書)」)

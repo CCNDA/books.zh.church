@@ -28,13 +28,13 @@ if ($out === '') { fwrite(STDERR, "用法：php tools/title_stock_fix.php --out=
 $pdo = db();
 $books = $pdo->query("SELECT book_id, title, extra FROM books
                       WHERE is_published = 1 AND title REGEXP '缺貨|售完|絕版|斷版' ORDER BY book_id")->fetchAll();
-$edSt = $pdo->prepare("SELECT e.edition_id, e.source, fp.format_id, fp.availability
+$edSt = $pdo->prepare("SELECT e.edition_id, e.source, fp.format_id, fp.media_type, fp.availability
                        FROM editions e LEFT JOIN formats_prices fp ON fp.edition_id = e.edition_id
                        WHERE e.book_id = ? ORDER BY e.edition_id, fp.format_id");
 
 $q = static fn (?string $s): string => $s === null ? 'NULL' : $pdo->quote($s);
 $fix = $rev = $rep = $ids = [];
-$n = ['books' => 0, 'formats' => 0, 'hold' => 0, 'conflict' => 0, 'no_price' => 0, 'no_source_edition' => 0];
+$n = ['books' => 0, 'formats' => 0, 'hold' => 0, 'conflict' => 0, 'no_price' => 0, 'no_source_edition' => 0, 'ebook_skip' => 0];
 $rep[] = "book_id\t結果\tstock\t原書名\t新書名\t說明";
 
 foreach ($books as $b) {
@@ -58,6 +58,10 @@ foreach ($books as $b) {
         if ($e['format_id'] === null) {
             $n['no_price']++;
             $notes[] = "版本 {$e['edition_id']}（{$e['source']}）沒有價格列，availability 寫不進去";
+        } elseif ($e['media_type'] === 'ebook') {
+            // 小布 12/8 審 PR #39 ②：同書房紙本、電子書共用 extra[來源]，備註只代表紙本 → 電子書不寫
+            $n['ebook_skip']++;
+            $notes[] = "價格列 {$e['format_id']}（{$e['source']}）是電子書，不寫 availability";
         } elseif ($e['availability'] === null) {
             $fix[] = "UPDATE formats_prices SET availability = {$q($r['stock'])} WHERE format_id = {$e['format_id']} AND availability IS NULL; SET @f = @f + ROW_COUNT();";
             $rev[] = "UPDATE formats_prices SET availability = NULL WHERE format_id = {$e['format_id']} AND availability = {$q($r['stock'])};";
