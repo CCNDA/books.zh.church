@@ -29,6 +29,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../app/lib/db.php';
+require_once __DIR__ . '/lib_dupmatch.php';   // dm_title_edition_last()
 
 $opt    = getopt('', ['file:', 'source:', 'out::', 'min::', 'limit::', 'split::']);
 $file   = $opt['file'] ?? null;
@@ -58,7 +59,8 @@ function norm_title(?string $s): string
     //   「氧OXYGEN-靈修系列12(修訂版)」與站上「《氧Oxygen》靈修系列修訂版12」
     //   因為大小寫不同而比不到 —— 這兩本明明是同一本。
     //   英文書名在這批資料裡很多(NIV、ACCS、MTS…),不轉小寫會系統性漏比。
-    return mb_strtolower(implode('', $m[0]), 'UTF-8');
+    // 2026-12-07:去完標點再把版次詞移到最後,「…10(修訂版)」與「…修訂版10」才比得上(Asana 1221227925748198)
+    return dm_title_edition_last(mb_strtolower(implode('', $m[0]), 'UTF-8'));
 }
 
 $pdo = db();
