@@ -295,7 +295,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
     <?= admin_nav('reviews', $me, $pdo) ?>
   </div>
 </header>
-<main id="main">
+<!--email_off--><main id="main">
 <h2 class="serif" style="font-size:1.2rem;margin:0 0 10px">被檢舉短評</h2>
 <nav class="tabs" aria-label="短評分頁">
 <?php foreach (TABS as $k => $label):
@@ -331,7 +331,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
   <?php endfor; ?>
 </nav>
 <?php endif; ?>
-</main>
+</main><!--/email_off-->
 <footer><div class="ft"><a href="/changelog.php" target="_blank" rel="noopener"><?= ($v = app_version()) !== '' ? 'v' . e($v) : '版本資訊' ?></a></div></footer>
 </body>
 </html>
