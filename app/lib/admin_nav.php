@@ -39,5 +39,6 @@ function admin_nav(string $current, string $me, PDO $pdo): string
         $links[] = '<a href="' . $esc($href) . '"' . ($key === $current ? ' aria-current="page"' : '') . '>' . $esc($label) . '</a>';
     }
     $links[] = '<a href="/" target="_blank" rel="noopener">回前台 ↗</a>';
-    return '<nav class="hd-nav" aria-label="後台頁面">' . implode(' ・ ', $links) . ' ・ ' . $esc($me) . '</nav>';
+    // email_off：Cloudflare「Email 位址混淆」會把登入帳號改成 [email protected]（小布 12/10 複測抓到），整段請它不要改
+    return '<!--email_off--><nav class="hd-nav" aria-label="後台頁面">' . implode(' ・ ', $links) . ' ・ ' . $esc($me) . '</nav><!--/email_off-->';
 }
