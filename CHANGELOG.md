@@ -13,6 +13,12 @@
 
 ## [Unreleased]
 
+### 購書管道：新加坡 Tecman 書房（只補 13 本中文書的購書連結；Asana 1220591860639661）
+- 熊叔叔 12/11「乙 只替幾十本中文書補購書連結」：不做完整 Tecman 爬蟲。Tecman 全站 1,420 件、中文 66 件（書 13、其餘聖經與禮品），只有 5 件寫 ISBN；用 ISBN／聖經貨號／書名＋作者人工對好 13 本一對一的（tools/tecman_links.tsv）
+- tools/tecman_links.php 讀清單產 SQL（新增 source=tecman 的 edition＋購書連結＋新幣價格＋ISBN13；冪等），正式庫照 ccnda-db-run 試跑再 --commit
+- 書目頁、API、後台登錄來源名稱「Tecman 書房(新加坡)」、地區「新加坡」，排在天道北美之後
+- 另有 7 本（書目網重複書、要挑簡繁版本、可能對錯）先不接，交小霏挑
+
 
 ## [1.28.0] - 2026-12-08
 

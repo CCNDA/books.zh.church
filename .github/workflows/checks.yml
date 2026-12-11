@@ -37,6 +37,8 @@ jobs:
           python3 tools/test_logos_first_page.py
       - name: 浸信會每日新品(不連網路)
         run: python3 tools/test_bappress_daily.py
+      - name: Tecman 購書連結 SQL 產生器（不連資料庫）
+        run: php tools/test_tecman_links.php
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
