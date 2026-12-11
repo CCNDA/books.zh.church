@@ -10,8 +10,8 @@ $H = "book_id\tisbn13\tprice_sgd\tmatched_by\turl\ttecman_name";
 $U = 'https://www.tecman.com.sg/product-page/abc-123';
 
 [$rows, $errs] = tecman_read(__DIR__ . '/tecman_links.tsv');
-ok('正式清單：0 錯、13 列', !$errs && count($rows) === 13);
-ok('正式清單：有 ISBN 的 5 列', count(array_filter($rows, fn($r) => $r['isbn13'] !== '')) === 5);
+ok('正式清單：0 錯、19 列', !$errs && count($rows) === 19);
+ok('正式清單：有 ISBN 的 10 列', count(array_filter($rows, fn($r) => $r['isbn13'] !== '')) === 10);
 
 [$r, $e] = tecman_read(tsv([$H, "1\t\t9.9\tx\t$U\tn"]));
 ok('一列正常', !$e && $r[0]['book_id'] === 1 && $r[0]['price'] === '9.9');
