@@ -9,7 +9,8 @@
   第一列 {"_meta": {"site", "complete", "generated_at", "count"}}
   其餘每列 {"key", "alt", "name", "cats"}
 走訪中只要有一頁抓失敗就不寫檔、結束碼 1 —— 不完整的清單會讓漏抓「看起來變少」，比沒有清單更糟。
-清單一律重新抓（force），不用快取；只讀列表，不抓商品頁。
+清單一律重新抓（force），不用快取（快取沒有期限，用了清單會是舊的）；只讀列表，不抓商品頁。
+以琳的截斷（抓失敗、與前頁相同、達每分類上限）由 walk_categories 的 on_fail 回報，都算失敗。
 """
 from __future__ import annotations
 
@@ -34,19 +35,9 @@ def grace_slug(url: str) -> str:
 def list_elim() -> tuple[list[dict], list[str]]:
     import elim_crawler as e
     failures: list[str] = []
-    orig = e.fetch_list
-
-    def fetch_list(path: str, page: int):
-        html = orig(path, page)
-        if html is None:  # walk_categories 把 None 當成「走完」，這裡要記下來
-            failures.append(f"{path} 第 {page} 頁")
-        return html
-
-    e.fetch_list = fetch_list
-    try:
-        gids = e.walk_categories()
-    finally:
-        e.fetch_list = orig
+    # force：列表頁快取沒有期限，不強制重抓的話第二次起整份清單都是舊的（小布 12/13 審查）
+    # on_fail：抓失敗、與前頁相同、達上限都會截斷分類，一律算不完整
+    gids = e.walk_categories(force=True, on_fail=failures.append)
     rows = [{"key": g, "alt": [], "name": "", "cats": cats} for g, cats in gids.items()]
     return rows, failures
 
@@ -74,7 +65,9 @@ def list_grace() -> tuple[list[dict], list[str]]:
             continue
         seen.add(key)
         sku = (p.get("sku") or "").strip().lower()
-        rows.append({"key": key, "alt": [sku] if sku else [], "name": p.get("name") or "",
+        # 庫裡 STORE 是 sku or pid（graceph_crawler 的 item_no），兩個都放 alt
+        alt = [a for a in (sku, str(p.get("id") or "").strip()) if a]
+        rows.append({"key": key, "alt": alt, "name": p.get("name") or "",
                      "cats": [c.get("name") or "" for c in p.get("categories") or []]})
     return rows, failures
 
