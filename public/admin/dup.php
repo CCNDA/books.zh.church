@@ -19,6 +19,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/app/lib/db.php';
 require dirname(__DIR__, 2) . '/app/lib/cf_access.php';
 require dirname(__DIR__, 2) . '/app/lib/release.php';
+require dirname(__DIR__, 2) . '/app/lib/admin_nav.php';
 
 header('Cache-Control: no-store');
 header('X-Frame-Options: DENY');
@@ -44,8 +45,10 @@ function safe_url(?string $u): ?string
 function deny_page(int $code, string $msg): never
 {
     http_response_code($code);
-    echo '<!DOCTYPE html><meta charset="utf-8"><title>後台</title><p style="font:16px sans-serif;margin:2em">'
-        . e($msg) . '</p>';
+    // 無障礙驗收（M2-4）：補 lang、main、h1，讀屏才知道語言與這頁在說什麼
+    echo '<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>後台</title>'
+        . '<main style="font:16px sans-serif;margin:2em"><h1 style="font-size:1.25em">屬靈共同書目後台</h1><p>'
+        . e($msg) . '</p></main>';
     exit;
 }
 
@@ -206,7 +209,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
 <header>
   <div class="hd-inner">
     <h1 class="hd-title serif"><a href="/admin/"><img class="brand-logo" src="/assets/logo-books.svg" alt="" aria-hidden="true">屬靈共同書目 <small>後台</small></a></h1>
-    <nav class="hd-nav" aria-label="後台頁面"><a href="/admin/">書目審核</a> ・ <a href="/admin/editions.php">簡繁對照確認</a> ・ <a href="/" target="_blank" rel="noopener">回前台 ↗</a> ・ <?= e($me) ?></nav>
+    <?= admin_nav('dup', $me, $pdo) ?>
   </div>
 </header>
 <main id="main">
