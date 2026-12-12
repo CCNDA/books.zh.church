@@ -141,10 +141,11 @@ def is_valid_list_page(html: str) -> bool:
     return "view-product-list" in html or "list_goods" in html
 
 
-def fetch_list(path: str, page: int) -> str | None:
+def fetch_list(path: str, page: int, force: bool = False) -> str | None:
+    """force=True 不用快取（對帳清單要用新的；快取沒有期限）。"""
     url = list_url(path, page)
     try:
-        html = fetch(url)
+        html = fetch(url, force=force)
         if not is_valid_list_page(html):
             print(f"  [空殼頁] 重抓 {url}", flush=True)
             html = fetch(url, force=True)
@@ -154,26 +155,38 @@ def fetch_list(path: str, page: int) -> str | None:
         return None
 
 
-def walk_categories(only: str | None = None) -> dict[str, list[str]]:
-    """走訪所有分類列表 → gid: [分類路徑碼…](保序去重)。"""
+def walk_categories(only: str | None = None, force: bool = False,
+                    on_fail=None) -> dict[str, list[str]]:
+    """走訪所有分類列表 → gid: [分類路徑碼…](保序去重)。
+    force:列表頁不用快取。on_fail(訊息):分類被截斷時呼叫(抓失敗、與前頁相同、達上限),
+    給 source_list.py 判斷清單完不完整(Asana 1221430047093478,小布 12/13 審查)。"""
+    def fail(msg: str) -> None:
+        print(f"  [警告] {msg}", flush=True)
+        if on_fail:
+            on_fail(msg)
+
     gid_cats: dict[str, list[str]] = {}
     for path, name in CATEGORIES:
         if only and only not in name:
             continue
-        html = fetch_list(path, 1)
+        html = fetch_list(path, 1, force=force)
         if html is None:
             print(f"[{name}] 首頁抓取失敗,跳過", flush=True)
+            fail(f"{path} 第 1 頁抓取失敗")
             continue
         print(f"[{name}] 分頁器宣稱 {extract_last_page(html)} 頁(僅參考,走到空頁為止)", flush=True)
         page = 1
         pages_done = 0
         prev_first: str | None = None
         while True:
-            gids = extract_gids(html) if html else []
+            if html is None:        # 中途抓失敗:跟空頁一樣停,但要記成截斷
+                fail(f"{path} 第 {page} 頁抓取失敗")
+                break
+            gids = extract_gids(html)
             if not gids:            # 超出範圍回空頁 → 此分類走完
                 break
             if gids[0] == prev_first:  # 伺服器忽略偏移量的保險(理論上不會發生)
-                print(f"  [警告] 第 {page} 頁與前頁相同,提前停止", flush=True)
+                fail(f"{path} 第 {page} 頁與前頁相同,提前停止")
                 break
             prev_first = gids[0]
             for g in gids:
@@ -182,10 +195,10 @@ def walk_categories(only: str | None = None) -> dict[str, list[str]]:
                     cats.append(path)
             pages_done += 1
             if pages_done >= MAX_PAGES:
-                print(f"  [警告] 達每分類上限 {MAX_PAGES} 頁,停止", flush=True)
+                fail(f"{path} 達每分類上限 {MAX_PAGES} 頁,停止")
                 break
             page += 1
-            html = fetch_list(path, page)
+            html = fetch_list(path, page, force=force)
         print(f"[{name}] 走了 {pages_done} 頁,累計 gid {len(gid_cats)}", flush=True)
     return gid_cats
 
