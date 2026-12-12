@@ -156,10 +156,12 @@ def fetch_list(path: str, page: int, force: bool = False) -> str | None:
 
 
 def walk_categories(only: str | None = None, force: bool = False,
-                    on_fail=None) -> dict[str, list[str]]:
+                    on_fail=None, max_pages: int | None = None) -> dict[str, list[str]]:
     """走訪所有分類列表 → gid: [分類路徑碼…](保序去重)。
     force:列表頁不用快取。on_fail(訊息):分類被截斷時呼叫(抓失敗、與前頁相同、達上限),
-    給 source_list.py 判斷清單完不完整(Asana 1221430047093478,小布 12/13 審查)。"""
+    給 source_list.py 判斷清單完不完整(Asana 1221430047093478,小布 12/13 審查)。
+    max_pages:每分類頁數上限,預設 MAX_PAGES。12/13 實跑:總類「書籍 10000/10052」
+    走滿 400 頁(9,600 件)還有下一頁,對帳清單要走完整。"""
     def fail(msg: str) -> None:
         print(f"  [警告] {msg}", flush=True)
         if on_fail:
@@ -194,8 +196,8 @@ def walk_categories(only: str | None = None, force: bool = False,
                 if path not in cats:
                     cats.append(path)
             pages_done += 1
-            if pages_done >= MAX_PAGES:
-                fail(f"{path} 達每分類上限 {MAX_PAGES} 頁,停止")
+            if pages_done >= (max_pages or MAX_PAGES):
+                fail(f"{path} 達每分類上限 {max_pages or MAX_PAGES} 頁,停止")
                 break
             page += 1
             html = fetch_list(path, page, force=force)

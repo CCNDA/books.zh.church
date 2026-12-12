@@ -66,9 +66,21 @@ fake_site({("A", 1): ["1", "2"], ("A", 2): ["1", "2"]})
 rows, failures = sl.list_elim()
 ok("以琳 與前頁相同要記成截斷", len(failures) == 1 and "與前頁相同" in failures[0])
 
-fake_site({("A", 1): ["1"], ("A", 2): ["2"], ("A", 3): ["3"]}, max_pages=2)
+three = {("A", 1): ["1"], ("A", 2): ["2"], ("A", 3): ["3"]}
+fake_site(three, max_pages=2)
+got = []
+e.walk_categories(on_fail=got.append)
+ok("以琳 每日流程照舊用 MAX_PAGES 上限", len(got) == 1 and "上限 2 頁" in got[0])
+
+fake_site(three, max_pages=2)
 rows, failures = sl.list_elim()
-ok("以琳 達每分類上限要記成截斷", len(failures) == 1 and "上限" in failures[0])
+ok("以琳 清單用自己的較高上限，超過 MAX_PAGES 也走完", not failures and len(rows) == 3)
+
+fake_site(three, max_pages=400)
+orig_cap, sl.ELIM_MAX_PAGES = sl.ELIM_MAX_PAGES, 2
+rows, failures = sl.list_elim()
+sl.ELIM_MAX_PAGES = orig_cap
+ok("以琳 清單也碰到上限 → 記成截斷", len(failures) == 1 and "上限 2 頁" in failures[0])
 
 
 # ── 天恩：假的 graceph_crawler 模組 ──

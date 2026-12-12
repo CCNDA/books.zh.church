@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlparse
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
+ELIM_MAX_PAGES = 1500
 
 
 def grace_slug(url: str) -> str:
@@ -37,7 +38,9 @@ def list_elim() -> tuple[list[dict], list[str]]:
     failures: list[str] = []
     # force：列表頁快取沒有期限，不強制重抓的話第二次起整份清單都是舊的（小布 12/13 審查）
     # on_fail：抓失敗、與前頁相同、達上限都會截斷分類，一律算不完整
-    gids = e.walk_categories(force=True, on_fail=failures.append)
+    # max_pages：總類「書籍」超過預設 400 頁（12/13 實跑走滿 400 頁被截斷）；1,500 頁＝36,000 件，
+    # 是站上全部書（約 1.5 萬）的兩倍多，再碰到上限就是站方分頁壞了，照樣算不完整
+    gids = e.walk_categories(force=True, on_fail=failures.append, max_pages=ELIM_MAX_PAGES)
     rows = [{"key": g, "alt": [], "name": "", "cats": cats} for g, cats in gids.items()]
     return rows, failures
 
