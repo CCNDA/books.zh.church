@@ -430,6 +430,8 @@ def collect_taosheng(writer, max_pages: int, dry_run: bool) -> list[dict] | None
 
 # ── 橄欖華宣 新站(WooCommerce)增量(清單新→舊,整頁已見即停)──────────
 
+CCLM_MIN_SEEN = 1000  # master 筆數下限(12/5 全量 1432)
+
 def collect_cclm(writer, max_pages: int, dry_run: bool) -> list[dict] | None:
     """橄欖華宣:12/3 網站恢復時換成 WooCommerce,舊爬蟲(cclm_crawler)對不上
     (分類頁 404)→ 改走新站(cclm_wc;Asana 1221123310163357,熊叔叔 12/12 TG
@@ -440,14 +442,23 @@ def collect_cclm(writer, max_pages: int, dry_run: bool) -> list[dict] | None:
     if not cats:
         print("橄欖華宣:分類讀不到(站方 API 沒回應)", flush=True)
         return None  # 供 main 判別失敗(結束碼 2)
-    if not writer.seen:
-        # 沒有 master 就等於全站都是「新品」:一輪會抓上千頁、匯入整站。應該先跑全量 cclm_wc_crawler.py
-        print("橄欖華宣:[錯誤] cclm_wc_books.jsonl 是空的,先跑 cclm_wc_crawler.py 全量再接每日增量", flush=True)
+    if len(writer.seen) < CCLM_MIN_SEEN:
+        # 沒有 master(或被截斷)就等於大半個站都是「新品」:一輪會抓上千頁、匯入整站。
+        # 小布 12/12 審 #45 建議 b:只擋空檔擋不住截斷的檔 → 筆數低於下限也停。12/5 全量 1432 筆。
+        print(f"橄欖華宣:[錯誤] cclm_wc_books.jsonl 只有 {len(writer.seen)} 筆(下限 {CCLM_MIN_SEEN}),"
+              "先跑 cclm_wc_crawler.py 全量再接每日增量", flush=True)
         return None
-    items = cclm_wc.collect(force_lists=True, stop_on_seen=writer.seen)
-    if not items:
-        print("橄欖華宣清單走訪失敗(兩個頂層分類皆無回應)", flush=True)
-        return None
+    # 小布 12/12 審 #45 建議 a:cclm_wc.collect 某一枝翻頁失敗只印 0 件、照樣回傳另一枝 →
+    # 這裡逐枝走,任一頂層分類 0 件就當失敗(exit 2),不讓那一枝安靜漏抓。
+    items: dict[str, dict] = {}
+    for cid, name in cclm_wc.ROOT_CATS.items():
+        rows = cclm_wc.walk_list(cid, force=True, stop_on_seen=writer.seen)
+        print(f"[清單] {name}:{len(rows)} 件", flush=True)
+        if not rows:
+            print(f"橄欖華宣清單走訪失敗({name} 0 件)", flush=True)
+            return None
+        for r in rows:
+            items.setdefault(str(r["id"]), r)
     new = {p: it for p, it in items.items() if p not in writer.seen}
     print(f"橄欖華宣:走訪 {len(items)} 件,新品 {len(new)}", flush=True)
 
