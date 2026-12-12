@@ -49,6 +49,7 @@ from urllib.parse import urljoin, urlparse, parse_qs
 from bs4 import BeautifulSoup
 
 from common import JsonlWriter, make_session, polite_fetch
+from pubdate_norm import iso_pub_date
 
 BASE = "https://methodistbookroom.com"
 HERE = Path(__file__).parent
@@ -234,6 +235,9 @@ DETAIL_LABELS: list[tuple[str, str]] = [
     ("translators_raw", "譯者"),
     ("publisher_page",  "出版社"),
     ("publish_date",    "出版日期"),
+    ("publish_date",    "出版時間"),   # 12/12:少數商品的寫法(s2tw 後比對,簡體「出版时间」也會中)
+    ("publish_date",    "初版日期"),
+    ("publish_date",    "初版"),
     ("page_count",      "頁數"),
     ("dimensions",      "尺寸"),
     ("typeset",         "排版方式"),
@@ -251,9 +255,26 @@ _BR = "\x0b"  # <br> 真斷行 sentinel(get_text 的 tag 斷行不可信)
 #   這幾個標籤沒有對應欄位，切開後丟掉即可。「出版」必須排在「出版日期／出版社」後面，
 #   而且一定要接冒號，所以「出版社：」不會被單獨的「出版」吃掉。
 _DETAIL_SPLIT = re.compile(
-    r"(作者|譯者|译者|出版日期|出版社|頁數|页数|尺寸|排版方式|語言|语言|"
+    r"(作者|譯者|译者|出版日期|出版時間|出版时间|初版日期|初版|出版社|頁數|页数|尺寸|排版方式|語言|语言|"
     r"裝訂方式|装订方式|印刷方式|分類|分类|ISBN|書號|书号|出版)\s*[" + _COLONS + r"]"
 )
+# 2026-12-12(Asana 1221434669549783;檢核點 4 第二輪抽到 #47424):很多商品**沒有「详细资料」標題行**,
+# 作者/出版日期直接接在內容簡介後面(「作者: 朴主声」「出版日期:」換行「20161101」)。舊版只在
+# 詳細資料段落找 → 正式庫 1,791 個衛理版本沒出版日。補:沒有詳細資料段時,從簡介裡**第一個行首就是
+# 「標籤+冒號」的行**開始當詳細資料切;至少要中兩種標籤才算(避免簡介裡零星一句「作者:」被當欄位)。
+_DETAIL_LINE = re.compile(r"^\s*" + _DETAIL_SPLIT.pattern)
+
+
+def detail_from_text(text: str | None) -> dict:
+    """內容簡介文字(多行)→ 詳細資料欄位;簡介沒有欄位行回 {}。"""
+    if not text:
+        return {}
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if _DETAIL_LINE.match(line):
+            fields = parse_detail_panel(" ".join(lines[i:]))
+            return fields if len(fields) >= 2 or "publish_date" in fields else {}
+    return {}
 
 # 描述區標題行 → 欄位(先 s2tw 再比對;英文站/禮品只有 Description)
 SECTION_HEADS = {
@@ -391,6 +412,8 @@ def parse_product(pid: str | None, cats: list[dict], href: str | None = None,
             # 整段併回單一字串(斷行不可靠),交由標籤切割
             merged = " ".join(sections["detail"]).replace(_BR, " ")
             detail = parse_detail_panel(merged)
+        elif summary:
+            detail = detail_from_text(summary)   # 沒有詳細資料標題行:欄位接在簡介後面
     if summary is None:
         summary = _meta(soup, "og:description")
 
@@ -402,12 +425,10 @@ def parse_product(pid: str | None, cats: list[dict], href: str | None = None,
         m = re.search(r"[\d,]+", detail["page_count"])
         if m:
             rec["page_count"] = m.group(0).replace(",", "")
-    if detail.get("publish_date"):  # 20230310 / 2023-03-10 / 2023年3月 → ISO
-        m = re.search(r"(\d{4})\D?(\d{1,2})?\D?(\d{1,2})?", detail["publish_date"])
-        if m:
-            rec["publish_date"] = (m.group(1)
-                                   + (f"-{int(m.group(2)):02d}" if m.group(2) else "")
-                                   + (f"-{int(m.group(3)):02d}" if m.group(2) and m.group(3) else ""))
+    if detail.get("publish_date"):  # 20230310 / 2023-03-10 / 2023年3月 / 4月2016 → ISO(12/12 改用 pubdate_norm)
+        pd = iso_pub_date(detail["publish_date"])
+        if pd:
+            rec["publish_date"] = pd
     for key in ("dimensions", "binding", "language", "typeset", "print_method",
                 "pub_category"):
         if detail.get(key):

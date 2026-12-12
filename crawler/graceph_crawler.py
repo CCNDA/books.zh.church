@@ -41,6 +41,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 from common import JsonlWriter, make_session, polite_fetch
+from pubdate_norm import iso_pub_date
 
 BASE = "https://graceph.com"
 API_PRODUCTS = BASE + "/wp-json/wc/store/products"
@@ -174,13 +175,14 @@ def info_line_sets(soup: BeautifulSoup) -> list[list[str]]:
     return [_lines(soup)]
 
 
-def parse_fields(lines: list[str]) -> dict:
+def parse_fields(lines: list[str], need_colon: bool = False) -> dict:
+    sep = r"[ \t　]*[:：∶][ \t　]*" if need_colon else r"[ \t　:：∶]+"
     out: dict = {}
     for line in lines:
         for key, label in PAGE_LABELS:
             if key in out:
                 continue
-            m = re.match(rf"(?:{label})[ \t　:：∶]+(.+)$", line, re.IGNORECASE)
+            m = re.match(rf"(?:{label}){sep}(.+)$", line, re.IGNORECASE)
             if m:
                 val = m.group(1).strip(" \t　:：∶")
                 if val and val not in ("無", "-", "—"):
@@ -197,6 +199,67 @@ def parse_best(line_sets: list[list[str]]) -> dict:
         if len(f) > len(best):
             best = f
     return best
+
+
+# 2026-12-12(Asana 1221434669549783;檢核點 4 第二輪抽到 #83439、#83093):
+# 天恩改版後的新商品頁**沒有「資訊」頁籤**,書目欄位改放在商品摘要下方的「書籍資訊」區塊
+# (Greenshift:<div><div>標籤</div><div>值</div></div>;作者/譯者可能多個 <li>),
+# 電子書另在簡短描述寫「作者:…/出版日期:2025年04月初版」。舊版只看頁籤 → 正式庫 392 個天恩版本
+# 沒出版日、部分沒作者。下面兩個函式補讀,**只補「資訊」頁籤沒給的欄位**(頁籤有就以頁籤為準)。
+# 必須在 info_line_sets() 之前呼叫(沒有頁籤時它會把簡短描述摘掉)。
+def info_block_fields(soup: BeautifulSoup) -> dict:
+    head = soup.find(lambda t: t.name in ("h2", "h3", "h4")
+                     and t.get_text(strip=True) == "書籍資訊")
+    if head is None:
+        return {}
+    box = head.find_parent(class_="gspb_row__content") or head.find_parent("article")
+    if box is None:
+        return {}
+    out: dict = {}
+    for wrap in box.find_all("div"):
+        kids = [c for c in wrap.children if getattr(c, "name", None)]
+        if len(kids) < 2 or kids[0].name != "div" or kids[0].find(True) is not None:
+            continue
+        lab = kids[0].get_text(strip=True)
+        key = next((k for k, pat in PAGE_LABELS
+                    if re.fullmatch(rf"(?:{pat})", lab, re.IGNORECASE)), None)
+        if key is None or key in out:
+            continue
+        vals: list[str] = []
+        for v in kids[1:]:
+            items = v.select(".gspb_meta_value") or v.select("a") or [v]
+            for it in items:
+                t = it.get_text(" ", strip=True)
+                if t and t not in vals:
+                    vals.append(t)
+        if vals:
+            out[key] = "、".join(vals)
+    return out
+
+
+def short_desc_fields(soup: BeautifulSoup) -> dict:
+    sd = soup.select_one(".woocommerce-product-details__short-description")
+    if sd is None:
+        return {}
+    sd = BeautifulSoup(str(sd), "lxml")   # 複本:不動原 soup
+    for br in sd.find_all("br"):
+        br.replace_with("\n")
+    lines: list[str] = []
+    for blk in sd.find_all(["p", "div", "li"]) or [sd]:
+        if blk.find(["p", "div", "li"]):
+            continue
+        lines += [l.strip() for l in blk.get_text("").split("\n") if l.strip()]
+    return parse_fields(lines, need_colon=True)   # 描述是文案,一定要有冒號才算欄位
+
+
+def page_fields(soup: BeautifulSoup) -> dict:
+    """商品頁書目欄位:「資訊」頁籤優先,缺的再用「書籍資訊」區塊、簡短描述補。"""
+    backup = short_desc_fields(soup)
+    backup.update(info_block_fields(soup))   # 區塊比簡短描述可靠
+    fields = parse_best(info_line_sets(soup))
+    for k, v in backup.items():
+        fields.setdefault(k, v)
+    return fields
 
 
 def _num(s: str | None) -> str | None:
@@ -276,7 +339,7 @@ def parse_product(prod: dict, retried: bool = False) -> dict | None:
         print(f"  [跳過 {pid},下次重跑補抓] {e}", flush=True)
         return None
     soup = BeautifulSoup(html, "lxml")
-    fields = parse_best(info_line_sets(soup))
+    fields = page_fields(soup)
     if not fields and not retried:   # 可能快取到空殼頁 → force 重抓一次
         return parse_product(prod, retried=True)
     for k, v in fields.items():
@@ -299,12 +362,12 @@ def parse_product(prod: dict, retried: bool = False) -> dict | None:
         rec["isbn"] = re.sub(r"[\- ]", "", m.group(0)) if m else None
         if not rec["isbn"]:
             del rec["isbn"]
-    # 初版「2026年8月」/「2026.8」/「2026/08/01」→ YYYY-MM(-DD)
+    # 初版「2026年8月」/「2026.8」/「2026/08/01」/「2025年04月初版」→ YYYY-MM(-DD)
+    # (12/12 改用 pubdate_norm:舊 regex 會把「月第1版」的 1 當日)
     if rec.get("publish_date"):
-        m = re.search(r"(\d{4})\D{0,2}(\d{1,2})?\D{0,2}(\d{1,2})?", rec["publish_date"])
-        if m:
-            y, mo, d = m.group(1), m.group(2), m.group(3)
-            rec["publish_date"] = y + (f"-{int(mo):02d}" if mo else "") + (f"-{int(d):02d}" if mo and d else "")
+        pd = iso_pub_date(rec["publish_date"])
+        if pd:
+            rec["publish_date"] = pd
         else:
             del rec["publish_date"]
 
