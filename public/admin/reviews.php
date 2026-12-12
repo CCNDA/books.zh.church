@@ -36,8 +36,10 @@ function e(mixed $s): string
 function deny_page(int $code, string $msg): never
 {
     http_response_code($code);
-    echo '<!DOCTYPE html><meta charset="utf-8"><title>後台</title><p style="font:16px sans-serif;margin:2em">'
-        . e($msg) . '</p>';
+    // 無障礙驗收（M2-4）：補 lang、main、h1，讀屏才知道語言與這頁在說什麼
+    echo '<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>後台</title>'
+        . '<main style="font:16px sans-serif;margin:2em"><h1 style="font-size:1.25em">屬靈共同書目後台</h1><p>'
+        . e($msg) . '</p></main>';
     exit;
 }
 
@@ -284,7 +286,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
 .ft{max-width:1100px;margin:0 auto;padding:22px 20px;font-size:.82rem;color:var(--ink-soft)}
 .skip{position:absolute;left:-9999px;top:8px;z-index:100;background:#14303c;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none}
 .skip:focus{left:12px}
-:focus-visible{outline:3px solid #f0c04a;outline-offset:2px}
+:focus-visible,.flash:focus,.err:focus{outline:3px solid #f0c04a;outline-offset:2px}
 </style>
 </head>
 <body>
@@ -303,8 +305,9 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
   <a href="?tab=<?= $k ?>" class="<?= $tab === $k ? 'on' : '' ?>"<?= $tab === $k ? ' aria-current="page"' : '' ?>><?= e($label) ?><?= $n !== null ? '（' . (int) $n . '）' : '' ?></a>
 <?php endforeach; ?>
 </nav>
-<?php if ($flash): ?><div class="flash" role="status"><?= e($flash) ?></div><?php endif; ?>
-<?php if ($error): ?><div class="err" role="alert"><?= e($error) ?></div><?php endif; ?>
+<?php // 按完按鈕頁面會重新載入，焦點會回到頁首：把焦點放到結果訊息，鍵盤與讀屏使用者不用從頭找（本頁 CSP 不允許 script，用 autofocus） ?>
+<?php if ($flash): ?><div class="flash" role="status" tabindex="-1" autofocus><?= e($flash) ?></div><?php endif; ?>
+<?php if ($error): ?><div class="err" role="alert" tabindex="-1" autofocus><?= e($error) ?></div><?php endif; ?>
 
 <?php if ($tab === 'pending'): ?>
 <p class="note">同一則被 <?= review_autohide_threshold() ?> 位不同會員檢舉會先<b>自動隱藏</b>（排在最上面，目前 <?= (int) $counts['auto'] ?> 則）：前台看不到，資料還在，按「恢復公開」就回來。
