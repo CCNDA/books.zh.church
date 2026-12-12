@@ -146,7 +146,7 @@ run_source methodist
 run_source osb
 # 道聲:Cyberbiz 全分類走訪增量(全站抓入,非書由對映表下架)
 run_source taosheng
-# 橄欖華宣:全分類增量(清單 id 遞減、整頁已見即停;範圍=書籍+聖經)
+# 橄欖華宣:新站 WooCommerce(12/3 起;new_arrivals.py 走 cclm_wc)兩個頂層分類清單新→舊、整頁已見即停;範圍=書籍+聖經
 run_source cclm
 # 宇宙光:六大類彙整清單增量(聯集=全站);有新品才補走 Tag 取分類歸屬
 run_source cosmiccare
