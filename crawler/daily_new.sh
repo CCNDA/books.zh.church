@@ -422,7 +422,8 @@ fi
 
 # ── 對帳守門員:站上有、庫裡沒有(漏抓)超過門檻就響(Asana 1221430047093478)──
 # log 全綠不代表書都收到了(基道曾漏 22.8%,沒有任何外部徵兆)。放在匯入、守門之後:今天新匯入的書也算進去。
-# 權威清單:天恩每天重產(Store API,約 2 分鐘);以琳每週四重產(全站分類列表,約 65 分鐘,避開週一天道、週三突破全掃)。
+# 權威清單:天恩每天重產(Store API,約 2 分鐘);以琳每週四重產(全站分類列表,約 65 分鐘,避開週一天道、週三突破全掃),
+#   清單不存在或滿 7 天也重產。
 # 對帳本身每天兩站都跑(只讀資料庫,幾秒)。
 # 清單沒產成(站方暫時連不上)記 skip,沿用舊清單;舊清單超過 8 天 reconcile_source.php 會帶 [警告] → 記 fail 進警報信。
 # 漏抓率超過 5%、清單不完整、找不到清單也是 [警告] → fail。補救:手動跑 php tools/reconcile_source.php --site=<site> 產 crawler/data/<site>_recover_keys.txt 再補抓。
@@ -448,7 +449,14 @@ reconcile_site() {
 }
 if [ -f "$RECONCILE" ] && [ -f "$CRAWLER_DIR/source_list.py" ]; then
   reconcile_site grace 1 600
-  if [ "$(date +%u)" = "4" ]; then reconcile_site elim 1 7200; else reconcile_site elim 0 0; fi
+  # 以琳:週四、或清單不存在、或清單滿 7 天就重產(小布 12/13:某個週四站方連不上時,隔天就自己補回,
+  #   不會等下一個週四、中間天天警報;部署後第一輪也會自己產,不用手動先跑)
+  ELIM_LIST="$CRAWLER_DIR/data/elim_source_list.jsonl"
+  if [ "$(date +%u)" = "4" ] || [ ! -f "$ELIM_LIST" ] || [ -n "$(find "$ELIM_LIST" -mtime +6 2>/dev/null)" ]; then
+    reconcile_site elim 1 7200
+  else
+    reconcile_site elim 0 0
+  fi
 else
   log "[警告] 找不到對帳工具,略過對帳守門員"
   rec "reconcile" skip 0 0 "找不到 $RECONCILE 或 source_list.py"
