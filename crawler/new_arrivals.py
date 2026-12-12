@@ -55,7 +55,7 @@ import campus_crawler as campus
 import elim_crawler as elim
 import graceph_crawler as grace
 import logos_crawler as logos
-import cclm_crawler as cclm
+import cclm_wc
 import cosmiccare_crawler as cosmiccare
 import mezu_crawler as mezu
 import twgbr_crawler as twgbr
@@ -428,22 +428,31 @@ def collect_taosheng(writer, max_pages: int, dry_run: bool) -> list[dict] | None
     return _parse_new(list(new), parse, writer, dry_run)
 
 
-# ── 橄欖華宣 全分類增量(清單 id 遞減,整頁已見即停)──────────
+# ── 橄欖華宣 新站(WooCommerce)增量(清單新→舊,整頁已見即停)──────────
 
 def collect_cclm(writer, max_pages: int, dry_run: bool) -> list[dict] | None:
-    """橄欖華宣:清單頁為商品 id 遞減(新→舊)→ 逐分類翻頁、整頁皆已在庫
-    即停該分類(通常每分類只需第 1 頁,約 100 請求)。走全分類而非單一
-    「書籍」彙整,是為同時蒐集完整分類歸屬。清單頁一律 force 重抓;
-    商品頁沿用快取(新品必然未快取)。"""
-    members = cclm.collect_memberships(force_lists=True, stop_on_seen=writer.seen)
-    if not members:
-        print("橄欖華宣清單走訪失敗(全分類皆無回應)", flush=True)
+    """橄欖華宣:12/3 網站恢復時換成 WooCommerce,舊爬蟲(cclm_crawler)對不上
+    (分類頁 404)→ 改走新站(cclm_wc;Asana 1221123310163357,熊叔叔 12/12 TG
+    「橄欖華宣怎麼還沒改」)。兩個頂層分類(書籍、聖經)清單新→舊,整頁都見過
+    就停;清單一律 force 重抓,商品頁沿用快取。master 是 cclm_wc_books.jsonl
+    (key=新站商品 id),跟舊站 cclm_books.jsonl 的 pid 不是同一套編號。"""
+    cats = cclm_wc.load_categories(force=True)
+    if not cats:
+        print("橄欖華宣:分類讀不到(站方 API 沒回應)", flush=True)
         return None  # 供 main 判別失敗(結束碼 2)
-    new = {p: d for p, d in members.items() if p not in writer.seen}
-    print(f"橄欖華宣:走訪 {len(members)} 件,新品 {len(new)}", flush=True)
+    if not writer.seen:
+        # 沒有 master 就等於全站都是「新品」:一輪會抓上千頁、匯入整站。應該先跑全量 cclm_wc_crawler.py
+        print("橄欖華宣:[錯誤] cclm_wc_books.jsonl 是空的,先跑 cclm_wc_crawler.py 全量再接每日增量", flush=True)
+        return None
+    items = cclm_wc.collect(force_lists=True, stop_on_seen=writer.seen)
+    if not items:
+        print("橄欖華宣清單走訪失敗(兩個頂層分類皆無回應)", flush=True)
+        return None
+    new = {p: it for p, it in items.items() if p not in writer.seen}
+    print(f"橄欖華宣:走訪 {len(items)} 件,新品 {len(new)}", flush=True)
 
     def parse(pid: str):
-        return cclm.parse_product(pid, new[pid]["cats"])
+        return cclm_wc.parse_product(new[pid], cats)
 
     return _parse_new(list(new), parse, writer, dry_run)
 
@@ -845,8 +854,11 @@ def main():
             writer.close()
             sys.exit(2)
     elif args.source == "cclm":
-        writer = _writer("cclm_books.jsonl", "pid")
+        writer = _writer("cclm_wc_books.jsonl", "pid")  # 新站(12/3 起 WooCommerce)
         fresh = collect_cclm(writer, args.max_pages, args.dry_run)
+        if fresh is None:
+            writer.close()
+            sys.exit(2)
     elif args.source == "cosmiccare":
         writer = _writer("cosmiccare_books.jsonl", "pid")
         fresh = collect_cosmiccare(writer, args.max_pages, args.dry_run)
