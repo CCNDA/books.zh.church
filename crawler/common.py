@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import random
+import re
 import time
 from pathlib import Path
 
@@ -38,6 +39,63 @@ def _cache_path(cache_dir: Path, url: str, post_data: dict | None) -> Path:
     key = url if not post_data else url + "|" + json.dumps(post_data, sort_keys=True, ensure_ascii=False)
     h = hashlib.sha1(key.encode("utf-8")).hexdigest()
     return cache_dir / h[:2] / (h + ".html.gz")
+
+
+_META_UTF8 = re.compile(rb"<meta[^>]{0,200}charset\s*=\s*[\"']?\s*utf-?8", re.I)
+
+
+def decode_body(resp: requests.Response, encoding: str | None = None) -> str:
+    """把回應位元組轉成文字。
+
+    順序:指定的 encoding → HTTP 標頭有寫 charset → 頁面 <meta> 宣告 UTF-8 → 整頁是合法 UTF-8
+    → 才交給 apparent_encoding 猜。
+
+    2026-12-12(Asana 1221434568133045):基道商品頁標頭只有「text/html」沒有 charset,
+    requests 當成 ISO-8859-1,舊寫法就整頁交給 apparent_encoding(charset_normalizer)猜。
+    頁面只要有一個壞掉的 UTF-8 位元組,它就放棄 UTF-8、改猜 cp866／ptcp154／cp775 這類單位元組編碼,
+    整頁變亂碼(書名、作者、出版社、簡介全錯,書名前的「基道 BOOKFINDER - 」也因此去不掉)。
+    頁面自己 <meta> 寫了 UTF-8 就照它解,壞的那一個位元組變成 U+FFFD,其他字都對。
+    只對「宣告 UTF-8」的頁面改走這條;宣告 Big5 等其他編碼的頁面照舊交給 apparent_encoding
+    (Big5 頁常混 cp950／HKSCS 字,硬照 meta 的 big5 解反而會掉字)。"""
+    if encoding:
+        resp.encoding = encoding
+        return resp.text
+    ctype = resp.headers.get("Content-Type", "") or ""
+    if "charset" in ctype.lower() and resp.encoding:
+        return resp.text
+    raw = resp.content
+    if _META_UTF8.search(raw[:8192]):
+        return raw.decode("utf-8", errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    if not resp.encoding or resp.encoding.lower() == "iso-8859-1":
+        resp.encoding = resp.apparent_encoding
+    return resp.text
+
+
+# 抓錯編碼時 charset_normalizer 常猜成的單位元組編碼(12/12 實際出現 cp866、ptcp154;重現時還有 cp775、cp850、cp437)
+_MOJIBAKE_CODECS = ("cp866", "ptcp154", "cp1125", "cp775", "cp850", "cp437", "cp1251",
+                    "koi8_r", "koi8_u", "mac_cyrillic", "cp1252", "latin-1")
+_CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]")
+
+
+def unmojibake(s: str) -> str | None:
+    """s 若是「UTF-8 被當單位元組編碼解」的亂碼,回傳還原後的字串;不是亂碼回 None。
+
+    判斷:用某個單位元組編碼編回位元組後,能以嚴格 UTF-8 解開,而且解出來有中日韓字。
+    正常中文字串用這些編碼根本編不回去(UnicodeEncodeError),所以不會誤判。"""
+    if not s or s.isascii():
+        return None
+    for codec in _MOJIBAKE_CODECS:
+        try:
+            fixed = s.encode(codec).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        if fixed != s and _CJK.search(fixed):
+            return fixed
+    return None
 
 
 def polite_fetch(
@@ -73,11 +131,7 @@ def polite_fetch(
                 time.sleep(wait)
                 continue
             resp.raise_for_status()
-            if encoding:
-                resp.encoding = encoding
-            elif not resp.encoding or resp.encoding.lower() == "iso-8859-1":
-                resp.encoding = resp.apparent_encoding
-            html = resp.text
+            html = decode_body(resp, encoding)
             cp.parent.mkdir(parents=True, exist_ok=True)
             cp.write_bytes(gzip.compress(html.encode("utf-8")))
             return html
