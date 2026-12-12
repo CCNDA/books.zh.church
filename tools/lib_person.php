@@ -832,12 +832,12 @@ function pn_split_delims(string $s, ?callable $warn = null): array
     }
     // 頓號串裡有一段整段是機構簡稱(「王大明、華神、李小華」)→ 跟 & 那條一樣整串不切(小布 12/7,見 PN_ORG_SHORT)
     // 小布 12/7 第四次審查:& 與頓號混用(「王大明、李小華&華神」)→ 每一段再用 & 切開看
-    // 小布 ef91e0e 審查:& 與全形逗號／全形分號混用(「王大明；李小華&華神」「王大明，李小華&華神」)也一樣整串不切,
-    //   跟半形逗號(pn_split_amp_comma 一起切 , 與 &)的結果一致。
-    //   ★ 全形逗號／分號只看**含 & 的段**:「王大明；華神」這種沒有 & 的照舊切(既有規則,不擴大)
+    // 小布 ef91e0e 審查:& 與全形逗號／全形分號／半形分號混用(「王大明；李小華&華神」「王大明，李小華&華神」
+    //   「王大明;李小華&華神」)也一樣整串不切,跟半形逗號(pn_split_amp_comma 一起切 , 與 &)的結果一致。
+    //   ★ 這三種分隔符只看**含 & 的段**:「王大明；華神」「王大明;華神」這種沒有 & 的照舊切(既有規則,不擴大)
     if (count($merged) > 1) {
         $dun = in_array("\u{3001}", $seps, true);
-        $fw  = in_array("\u{FF0C}", $seps, true) || in_array("\u{FF1B}", $seps, true);
+        $fw  = in_array("\u{FF0C}", $seps, true) || in_array("\u{FF1B}", $seps, true) || in_array(';', $seps, true);
         foreach ($merged as $seg) {
             if (!$dun && !($fw && preg_match('/[&\x{FF06}]/u', $seg))) continue;
             if (pn_has_org_short_piece($seg, '/[&\x{FF06}]/u')) return [$s];
@@ -1516,9 +1516,9 @@ function pn_split_amp_comma(string $s, ?string &$groupRole = null): array
     if ($han && $latin) return [$s];
     // 機構簡稱(小布 12/7「宣道&文藝」「華神&李小華」):任一段**整段**就是常見機構簡稱 → 不切,不論其他段多長
     // 小布 12/7 第四次審查:& 與頓號混用(「王大明&李小華、華神」)→ 每一段再用頓號切開看
-    // 小布 ef91e0e 審查:全形逗號／全形分號也當分隔符一起切開看(單獨呼叫本函式、沒先過 pn_split_delims 時)
+    // 小布 ef91e0e 審查:全形逗號／全形分號／半形分號也當分隔符一起切開看(單獨呼叫本函式、沒先過 pn_split_delims 時)
     foreach ($bare as $b) {
-        if (pn_has_org_short_piece($b, '/[\x{3001}\x{FF0C}\x{FF1B}]/u')) return [$s];
+        if (pn_has_org_short_piece($b, '/[\x{3001}\x{FF0C}\x{FF1B};]/u')) return [$s];
     }
     // 夫妻同姓:前一段沒有間隔點、後一段有 →「史蒂文&亞里斯.肯瑞克」「貝瑞, 蘿莉‧伯恩」
     $dotted = '/[^\s.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}]' . PN_NAME_DOT . '[^\s.\x{FF0E}\x{2027}\x{00B7}\x{30FB}\x{2022}\x{FF65}]/u';

@@ -1075,6 +1075,21 @@ foreach (['王大明；李小華&陳小明' => ['王大明', '李小華', '陳�
     ok($got === $want, "（ef91e0e）「{$in}」→ 照舊切", '[' . implode('｜', $got) . ']');
 }
 
+// 半形分號與 & 混用：跟全形分號一樣，含機構簡稱就整串不切
+foreach (['王大明;李小華&華神', '王大明;李小華＆華神', '華神&李小華;王大明', '王大明; 宣道&李小華'] as $in) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === [$in], "（ef91e0e 半形分號）「{$in}」含機構簡稱 → 整串不切", '[' . implode('｜', $got) . ']');
+}
+$in = '王大明&李小華;華神';
+$got = pn_split_amp_comma($in);
+ok($got === [$in], "（ef91e0e 半形分號）pn_split_amp_comma「{$in}」含機構簡稱 → 不切", '[' . implode('｜', $got) . ']');
+// 反例：半形分號串都是人名、或沒有 & → 照舊切
+foreach (['王大明;李小華&陳小明' => ['王大明', '李小華', '陳小明'], '王大明;華神' => ['王大明', '華神'],
+          '王大明;李小華;陳小明' => ['王大明', '李小華', '陳小明']] as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "（ef91e0e 半形分號）「{$in}」→ 照舊切", '[' . implode('｜', $got) . ']');
+}
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
