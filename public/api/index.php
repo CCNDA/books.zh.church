@@ -314,7 +314,11 @@ function get_books(): never
             $where[] = '(bs.search_key LIKE :q1 OR bs.search_key LIKE :q2)';
         }
         $params[':q1'] = like_contains($q);
-        $params[':q2'] = like_contains(str_replace('-', '', $q));
+        // q2 給「ISBN 帶連字號、庫裡存不帶」用。整串都是連字號時拿掉會變空字串 → '%%' 配到全部書
+        // （Asana 1221216228609436），這時 q2 改用跟 q1 一樣的值。不能拿掉這個條件：
+        // 上面「只有關鍵字才強制索引」是用 $where 的筆數判斷，SQL 形狀要維持不變。
+        $q2 = str_replace('-', '', $q);
+        $params[':q2'] = like_contains($q2 === '' ? $q : $q2);
     }
     if ($category > 0) {
         // ★ v_book_list 的 category_id 就是 b.category_id 原樣輸出(2026-07-16 view DDL 第 36 行),
