@@ -111,6 +111,16 @@ try {
  * 書數以 editions.source 計，同一本書被兩站收錄會各算一次（看的是「這家收了幾本」）；
  * total 是全站上架書數（不重複）。2026-10-11 cora-lab 實測查詢 0.16 秒。
  */
+/**
+ * 使用者輸入拿去做「包含」比對（LIKE '%…%'）時用：先把 \ % _ 跳脫，再前後加 %。
+ * 2026-12-06（Asana 1221187200651286）：原本沒跳脫，搜「%」等於全部、搜「100%」或「C_S」會被當成萬用字元。
+ * MariaDB LIKE 預設跳脫字元就是反斜線，參數走預備語句，所以這裡只處理 LIKE 自己的特殊字元。
+ */
+function like_contains(string $s): string
+{
+    return '%' . addcslashes($s, '\\%_') . '%';
+}
+
 function get_sources(): never
 {
     $rows = db()->query(
@@ -167,8 +177,8 @@ function get_persons(): never
     $params = [];
     if ($q !== '') {
         $where = 'WHERE p.name LIKE :q1 OR p.name_en LIKE :q2';
-        $params[':q1'] = '%' . $q . '%';
-        $params[':q2'] = '%' . $q . '%';
+        $params[':q1'] = like_contains($q);
+        $params[':q2'] = like_contains($q);
     }
     $sql = "SELECT p.person_id, p.name, p.name_en, COUNT(DISTINCT bp.book_id) AS book_count
             FROM persons p
@@ -201,7 +211,7 @@ function get_publishers(): never
     $params = [];
     if ($q !== '') {
         $where = 'WHERE cano.name_zh LIKE :q1';
-        $params[':q1'] = '%' . $q . '%';
+        $params[':q1'] = like_contains($q);
     }
     // 依 canonical 合併同社變體:群組鍵 = COALESCE(canonical_id, publisher_id),顯示正規列名稱
     $sql = "SELECT COALESCE(pub.canonical_id, pub.publisher_id) AS publisher_id,
@@ -303,8 +313,8 @@ function get_books(): never
             $joins   = ' JOIN book_search bs ON bs.book_id = b.book_id';
             $where[] = '(bs.search_key LIKE :q1 OR bs.search_key LIKE :q2)';
         }
-        $params[':q1'] = '%' . $q . '%';
-        $params[':q2'] = '%' . str_replace('-', '', $q) . '%';
+        $params[':q1'] = like_contains($q);
+        $params[':q2'] = like_contains(str_replace('-', '', $q));
     }
     if ($category > 0) {
         // ★ v_book_list 的 category_id 就是 b.category_id 原樣輸出(2026-07-16 view DDL 第 36 行),
