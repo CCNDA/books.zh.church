@@ -13,6 +13,21 @@
 
 ## [Unreleased]
 
+
+## [1.28.1] - 2026-12-14
+
+### 搜尋：關鍵字裡的 % _ \ 當一般字元、只打連字號不再配到全部書（PR #36、#38；Asana 1221187200651286、1221216228609436）
+- public/api/index.php：LIKE 比對前跳脫 % _ \（ESCAPE），q=% 從配到全部 53,036 本變成只配真的含 % 的書
+- 關鍵字只有連字號（「-」「--」）時照字面比對，不再因為正規化後變空字串而回全部書；帶連字號的 ISBN 照樣找得到
+- tests/test_search_api_dev.sh：開發庫唯讀實測 6 項
+
+### 書名尾巴的「缺貨／絕版」剝掉，改寫成版本的庫存狀態（PR #39；Asana 1221191350167065）
+- tools/lib_title.php strip_title_stock()：缺貨／售完 → OutOfStock，絕版／斷版 → Discontinued；只剝四種位置，不確定一律 hold
+- tools/import.php：新版本寫 formats_prices 時一併寫 availability
+- tools/title_stock_fix.php：既有資料產 fix.sql／revert.sql／報表；正式庫照 ccnda-db-run 試跑再 --commit
+- tests/test_title_stock.php
+
+
 ### 購書管道：新加坡 Tecman 書房（只補 13 本中文書的購書連結；Asana 1220591860639661）
 - 熊叔叔 12/11「乙 只替幾十本中文書補購書連結」：不做完整 Tecman 爬蟲。Tecman 全站 1,420 件、中文 66 件（書 13、其餘聖經與禮品），只有 5 件寫 ISBN；用 ISBN／聖經貨號／書名＋作者人工對好 13 本一對一的（tools/tecman_links.tsv）
 - tools/tecman_links.php 讀清單產 SQL（新增 source=tecman 的 edition＋購書連結＋新幣價格＋ISBN13；冪等），正式庫照 ccnda-db-run 試跑再 --commit
