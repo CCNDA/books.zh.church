@@ -149,3 +149,13 @@ function cclm_plan(array $news, array $editions, array $books, array $expect = [
     }
     return $plan;
 }
+
+/**
+ * SQL 字串字面值：一律寫成 CONVERT(X十六進位 USING utf8mb4)，不用 PDO::quote。
+ * 原因：PDO::quote 會把 JSON 裡的 " 跳脫成 \"，正式庫的 ccnda-db-run 不收含反斜線的字串（12/14 換網址 SQL 30,880 個被擋，
+ * 當天手動換成等值的 " 才跑；小布 12/14 建議改產生器）。十六進位不需要任何跳脫，值一個位元組都不變。
+ */
+function cclm_sql_str(?string $v): string
+{
+    return $v === null ? 'NULL' : "CONVERT(X'" . strtoupper(bin2hex($v)) . "' USING utf8mb4)";
+}
