@@ -77,7 +77,7 @@ if ($plan['halt'] !== null) {
 }
 
 // SQL：每句都帶舊值條件、剛好 1 列；跑第二次（用當下的庫重產）會是 0 句
-$q = static fn ($v) => $v === null ? 'NULL' : $pdo->quote((string) $v);
+$q = static fn ($v) => cclm_sql_str($v === null ? null : (string) $v);   // 不用 PDO::quote：會產生反斜線，ccnda-db-run 擋（12/14）
 $eq = static fn ($col, $v) => $v === null ? "$col IS NULL" : "$col = " . $q($v);
 $n = count($plan['ops']);
 $cnt = ' SET @cclm_n = @cclm_n + ROW_COUNT();';

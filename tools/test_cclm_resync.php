@@ -93,5 +93,11 @@ t('沒帶 --expect → 停、但試算數字照樣有', ($h = cclm_plan($news, $
 t('帶的數字不一樣 → 停', cclm_plan($news, $eds, $books, ['moved' => 3, 'gone' => 2])['halt'] !== null && cclm_plan($news, $eds, $books, ['moved' => 4, 'gone' => 3])['halt'] !== null);
 t('★ 新站清單太少（爬蟲沒抓完）→ 停，而且沒有任何操作（不會把全部標下架）', ($s = cclm_plan(array_slice($news, 600), $eds, $books, ['moved' => 3, 'gone' => 3]))['halt'] !== null && $s['ops'] === []);
 
+echo "5. SQL 字串（ccnda-db-run 不收反斜線）\n";
+$js = '[{"store":"橄欖","url":"https://www.cclm.com.tw/product/a\\/b/"}]';
+t('★ 含 " 與 \\ 的 JSON 產出來沒有反斜線、沒有單引號以外的引號', !str_contains(cclm_sql_str($js), "\\") && !str_contains(cclm_sql_str($js), '"'));
+t('十六進位轉回來一個位元組都不變', preg_match("/X'([0-9A-F]*)'/", cclm_sql_str($js), $mm) === 1 && hex2bin($mm[1]) === $js);
+t("NULL 照舊是 NULL、空字串是 X''", cclm_sql_str(null) === 'NULL' && cclm_sql_str('') === "CONVERT(X'' USING utf8mb4)");
+
 echo "\n結果：通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);
