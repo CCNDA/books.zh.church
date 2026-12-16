@@ -269,6 +269,8 @@ function split_names(?string $raw): array
             'name'   => cap($a['name'], 150),    // persons.name(150)
             'credit' => cap($a['credit'], 255),  // book_persons.credit_text(255)
             'role'   => $a['role'],              // null = 沿用欄位本身的角色
+            // 2026-12-16 第二批：原文名（lib 從名字後面拿出來的英文名）；新建 persons 時寫進 name_en
+            'name_en' => cap($a['name_en'] ?? null, 150),   // persons.name_en(150)
         ];
     }
     return $out;
@@ -795,8 +797,10 @@ while (($line = fgets($fh)) !== false) {
         $order = 0;
         foreach ($people as $a) {
             if (!isset($personMap[$a['name']])) {
-                $st = $pdo->prepare("INSERT INTO persons (name) VALUES (:n)");
-                $st->execute([':n' => $a['name']]);
+                // 2026-12-16 第二批：原文名只在新建這個人時寫 name_en。
+                // TODO(小芯審)：既有 persons 列不覆蓋 name_en —— 要不要補寫（只補 NULL 的？）等小芯決定。
+                $st = $pdo->prepare("INSERT INTO persons (name, name_en) VALUES (:n, :en)");
+                $st->execute([':n' => $a['name'], ':en' => $a['name_en'] ?? null]);
                 $personMap[$a['name']] = (int) $pdo->lastInsertId();
             }
             $st = $pdo->prepare(

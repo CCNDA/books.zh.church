@@ -43,7 +43,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only\n"); }
 require __DIR__ . '/../app/lib/db.php';
 require_once __DIR__ . '/lib_person.php';
 
-const FPN_REV = '2026-10-03.4';      // ★ 版本戳記:FTP 沒蓋到時唯一能當場抓出來的辦法
+const FPN_REV = '2026-12-16.1';      // ★ 版本戳記:FTP 沒蓋到時唯一能當場抓出來的辦法
 
 /** 爬蟲欄位 → book_persons.role */
 const FPN_RAW_FIELDS = [
@@ -108,6 +108,7 @@ foreach ($pdo->query("SELECT person_id, name FROM persons") as $r) {
 echo "預載:persons " . count($personMap) . "、有關聯的書 " . count($have) . "\n\n";
 
 // ── 3. 逐書重切比對 ──────────────────────────────────────────────────────
+$nAddPersonEn = 0;   // 2026-12-16：新建的人裡帶原文名 name_en 的
 $nScanned = 0; $nChanged = 0; $nAddLink = 0; $nAddPerson = 0; $nStale = 0; $nHold = 0; $nNoPerson = 0;
 $nHoldSkipped = 0;
 $noPersonRows = []; $holdSkipRows = [];
@@ -122,7 +123,9 @@ function fpn_kind(string $name): string
     return $cache[$name] ??= normalize_person_name($name)['kind'];
 }
 
-$insP = $pdo->prepare("INSERT INTO persons (name) VALUES (:n)");
+// 2026-12-16 第二批：新建的人順便寫原文名 name_en（lib 回傳的 name_en）。
+// TODO(小芯審)：既有 persons 列不覆蓋 name_en —— 要不要補寫（只補 NULL 的？）等小芯決定。
+$insP = $pdo->prepare("INSERT INTO persons (name, name_en) VALUES (:n, :en)");
 $insL = $pdo->prepare("INSERT IGNORE INTO book_persons (book_id, person_id, role, role_order, credit_text)
                        VALUES (:b, :p, :r, :o, :c)");
 
@@ -162,7 +165,8 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
             foreach (pn_split_names($raw) as $a) {
                 $r = $a['role'] ?? $role;
                 $want[$a['name'] . "\t" . $r] = ['name' => $a['name'], 'role' => $r,
-                                                 'credit' => $a['credit'], 'hold' => (bool) $a['hold']];
+                                                 'credit' => $a['credit'], 'hold' => (bool) $a['hold'],
+                                                 'name_en' => $a['name_en'] ?? null];
                 if ($a['hold']) {
                     $nHold++;
                     if (count($holdRows) < 200) $holdRows[] = [$bid, $a['name'], implode(' / ', $a['hold'])];
@@ -175,7 +179,8 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
         foreach (pn_split_names((string) $b['author']) as $a) {
             $r = $a['role'] ?? 'author';
             $want[$a['name'] . "\t" . $r] = ['name' => $a['name'], 'role' => $r,
-                                             'credit' => $a['credit'], 'hold' => (bool) $a['hold']];
+                                             'credit' => $a['credit'], 'hold' => (bool) $a['hold'],
+                                             'name_en' => $a['name_en'] ?? null];
         }
     }
     if (!$want) {
@@ -238,8 +243,10 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
         }
         if (!isset($personMap[$v['name']])) {
             $nAddPerson++;
+            if (($v['name_en'] ?? null) !== null) $nAddPersonEn++;
             if ($apply) {
-                $insP->execute([':n' => mb_substr($v['name'], 0, 150, 'UTF-8')]);
+                $insP->execute([':n'  => mb_substr($v['name'], 0, 150, 'UTF-8'),
+                                ':en' => isset($v['name_en']) ? mb_substr($v['name_en'], 0, 150, 'UTF-8') : null]);
                 $personMap[$v['name']] = (int) $pdo->lastInsertId();
             } else {
                 $personMap[$v['name']] = -1;           // dry-run 佔位,避免重複計數
@@ -261,7 +268,7 @@ if ($shown >= $limit && $nChanged > $limit) echo "…(共 {$nChanged} 本有差�
 echo "\n═══ 統計(★ 這是工具自印的,不是證據) ═══\n";
 printf("  掃描          %6d 本\n", $nScanned);
 printf("  有差異        %6d 本\n", $nChanged);
-printf("  要新增 person %6d 人\n", $nAddPerson);
+printf("  要新增 person %6d 人(其中帶原文名 name_en %d 人)\n", $nAddPerson, $nAddPersonEn);
 printf("  要新增關聯    %6d 筆\n", $nAddLink);
 printf("  可能作廢的關聯%6d 筆(**本工具不刪**)\n", $nStale);
 printf("  規則 hold     %6d 段(要人工看,見 check_person_names.php)\n", $nHold);

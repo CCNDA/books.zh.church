@@ -188,7 +188,8 @@ ok($hex === '3BEFBC9BE38081EFBC8C', 'PN_DELIMS 位元組應為 3B EFBC9B E38081 
 echo "\n== 12. pn_split_names 端到端(實際出貨的那條路) ==\n";
 $e2e = [
     // 輸入 => [期望人名…]
-    '古倫神父(Anselm Gr&uuml;n)'                      => ['古倫神父(Anselm Grün)'],
+    // 2026-12-16 起原文名拿出來放 name_en、頭銜剝掉（小薇第 1 點）；decode 順序的防護見第 0 節
+    '古倫神父(Anselm Gr&uuml;n)'                      => ['古倫'],
     '文、圖:王小明'                                    => ['王小明', '王小明'],  // 作者兼繪者 → 兩列
     '文:王小明;圖:李小華'                              => ['王小明', '李小華'],
     "甲\u{FF1B}乙"                                     => ['甲', '乙'],          // ★ 全形分號要拆
@@ -306,8 +307,11 @@ foreach ($slash as $in => $want) {
     ok($got === $want, "切「{$in}」應得 [" . implode(', ', $want) . ']', '[' . implode(', ', $got) . ']');
 }
 // ★★ 斜線不可以無條件當分隔符:「江淑文」的「文」前面不是分隔符,不准腰斬
-ok(array_column(pn_split_names('亨利.克勞德/約翰.湯森德'), 'name') === ['亨利.克勞德/約翰.湯森德'],
-   '沒有角色詞時斜線不可當分隔符(寧可不拆也不可拆錯)');
+// 2026-12-16 第二批：斜線兩邊都是中文（譯名的點也算）→ 兩個人（小薇 G 類，「多馬．艾斯／提摩太．戴米合著」）
+ok(array_column(pn_split_names('亨利.克勞德/約翰.湯森德'), 'name') === ['亨利．克勞德', '約翰．湯森德'],
+   '斜線兩邊都是中文 → 兩個人', implode('｜', array_column(pn_split_names('亨利.克勞德/約翰.湯森德'), 'name')));
+// 斜線兩邊不是中文仍然不切
+ok(array_column(pn_split_names('AC/DC'), 'name') === ['AC/DC'], '英文的斜線不切');
 ok(array_column(pn_split_names('江淑文'), 'name') === ['江淑文'], '「江淑文」不可被腰斬成「江淑」');
 // 角色要跟著標籤走
 $r = pn_split_names('文：江淑文\圖：陳嘉鈴');
@@ -351,7 +355,7 @@ foreach ($multi as $in) {
 }
 // ★ 單一個人不可以被誤判成要重切
 foreach (['文：江淑文', '文、圖:王小明', '梁家麟著', '黃伯和編', '陳志文', '文子梁',
-          '亨利.克勞德/約翰.湯森德'] as $in) {   // 「漆立平&漆哈拿合著」「邱林川&阮耀啟」2026-12-16 起是兩個人
+          ] as $in) {   // 「漆立平&漆哈拿合著」「邱林川&阮耀啟」「亨利.克勞德/約翰.湯森德」2026-12-16 起是兩個人
     ok(normalize_person_name($in)['kind'] !== 'needs_resplit',
        "「{$in}」不可被判成要重切", normalize_person_name($in)['kind']);
 }
@@ -446,8 +450,8 @@ foreach (['圖/賽卓．卡利耶羅 編文/道格．莫斯',
        "「{$in}」剝完還帶結構符號 → 不可產生改名計畫", "kind={$r['kind']} clean={$r['clean']}");
 }
 // ★ 但「沒有要改」的列不受影響:本來就含斜線又剝不出東西的,維持原樣不重新分類
-$r = normalize_person_name('亨利.克勞德/約翰.湯森德');
-ok($r['kind'] === 'clean' && $r['clean'] === '亨利.克勞德/約翰.湯森德',
+$r = normalize_person_name('AC/DC');
+ok($r['kind'] === 'clean' && $r['clean'] === 'AC/DC',
    '沒有要改的列不因為含斜線就被重新分類', "kind={$r['kind']}");
 
 echo "\n== 20. ★★第四輪:剝除詞分布表抓出來的誤傷 ==\n";
@@ -652,9 +656,9 @@ $cases = [
     "吉姆．懷爾德\u{FF0C}米榭爾．亨德力克"             => ['吉姆．懷爾德', '米榭爾．亨德力克'],
     "宮本顯二\u{FF0C} 宮本禮子"                        => ['宮本顯二', '宮本禮子'],          // 逗號後多一個空白
     "C.S. 路易斯 著\u{FF0C}鄧軍海 譯"                  => ['C.S. 路易斯', '鄧軍海'],
-    "孔毅（Roger I. Kung）\u{FF0C}"                    => ['孔毅（Roger I. Kung）'],        // 結尾多一個逗號
+    "孔毅（Roger I. Kung）\u{FF0C}"                    => ['孔毅'],        // 2026-12-16 起原文名放 name_en        // 結尾多一個逗號
     // ★ 括號裡的逗號不切（英文名「姓，名」）
-    "吳國傑 \u{FF08}Ng\u{FF0C} Nathan K. K.\u{FF09}"   => ["吳國傑 \u{FF08}Ng\u{FF0C} Nathan K. K.\u{FF09}"],
+    "吳國傑 \u{FF08}Ng\u{FF0C} Nathan K. K.\u{FF09}"   => ['吳國傑'],   // 2026-12-16 起原文名放 name_en
     // ★ 學位／會銜不是另一個人
     "ROBERT J.FUREY\u{FF0C}PH.D."                      => ["ROBERT J.FUREY\u{FF0C}PH.D."],
     "Michael Kennedy\u{FF0C} S.J."                     => ["Michael Kennedy\u{FF0C} S.J."],
@@ -711,6 +715,61 @@ foreach ([
 ] as $in => $want) {
     $got = array_column(pn_split_names($in), 'name');
     ok($got === $want, "第二批「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+
+echo "\n== 25. 原文名（小薇 2026-12-16 第 1 點：不留在名字裡，回傳 name_en） ==\n";
+foreach ([
+    '萊特（Christopher J. H. Wright）'                => [['萊特', 'Christopher J. H. Wright']],
+    '約珥．薩頓 主編 (Joel Sutton)'                   => [['約珥．薩頓', 'Joel Sutton']],
+    '博愛思James Montogomery Boice'                   => [['博愛思', 'James Montogomery Boice']],
+    '杜浦雷 原文作者： William J. Dupley 譯者： 劉如菁' => [['杜浦雷', 'William J. Dupley'], ['劉如菁', null]],
+    '王小明'                                          => [['王小明', null]],
+    // 帶原文名的譯名是一個人，中間的點不拿去判多人（小薇 keep_alias 40252／44236）
+    "羅伯遜\u{00B7}麥肯金（Robertson McQuilkin）"      => [['羅伯遜．麥肯金', 'Robertson McQuilkin']],
+    "羅伯遜\u{2027}麥肯金 Robertson McQuilkin"        => [['羅伯遜．麥肯金', 'Robertson McQuilkin']],
+    'Breakazine 創作小組 (彼、桀、onki、gi)'          => [['Breakazine 創作小組 (彼、桀、onki、gi)', null]],   // 括號裡不是原文名
+] as $in => $want) {
+    $got = array_map(fn($x) => [$x['name'], $x['name_en']], pn_split_names($in));
+    ok($got === $want, "原文名「{$in}」", json_encode($got, JSON_UNESCAPED_UNICODE));
+}
+$r = pn_split_names('杜浦雷 原文作者： William J. Dupley 譯者： 劉如菁');
+ok(($r[1]['role'] ?? null) === 'translator', '「譯者：」的角色是 translator', (string) ($r[1]['role'] ?? ''));
+// 舊呼叫照舊：每個元素還是有 name／credit／role／kind／hold
+ok(array_keys(pn_split_names('王小明')[0]) === ['name', 'credit', 'role', 'kind', 'hold', 'name_en'], '回傳欄位只多 name_en');
+
+echo "\n== 26. 英文多人（小薇 2026-12-16 第 2 點：每段至少兩個英文字才切） ==\n";
+foreach ([
+    'Gordon D. Fee, Douglas Stuart'                    => ['Gordon D. Fee', 'Douglas Stuart'],
+    'A. Scott Moreau , Gary Corwin and Gary McGee'     => ['A. Scott Moreau', 'Gary Corwin', 'Gary McGee'],
+    'Robert H. King & Peter C. Hodgson (Editors)'      => ['Robert H. King', 'Peter C. Hodgson'],
+    '(Tom Waldecker, Lil Waldecker, George Uterhardt)' => ['Tom Waldecker', 'Lil Waldecker', 'George Uterhardt'],
+    'Smith, John'                                      => ['Smith, John'],          // ★ 一段只有一個字 → 不切
+    'Tom and Lil Waldecker'                            => ['Tom and Lil Waldecker'], // ★ 夫妻同姓不切
+    'Tom & Lil Waldecker'                              => ['Tom & Lil Waldecker'],   // ★ 英文的 & 也照兩字規則
+    'John Smith, Jr.'                                  => ['John Smith, Jr.'],       // ★ Jr. 不當人
+    'Jane Doe, Ph.D.'                                  => ['Jane Doe, Ph.D.'],
+    'Mary Lee, John Smith, Jr.'                        => ['Mary Lee', 'John Smith, Jr.'],
+    'John Smith and others'                            => ['John Smith and others'], // 交人工
+] as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "英文「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+ok(array_column(pn_split_names('Robert H. King & Peter C. Hodgson (Editors)'), 'role') === ['editor', 'editor'], '(Editors) → editor');
+
+echo "\n== 27. G 類標籤、L 類更正（小薇 2026-12-16 第 4、5 點） ==\n";
+foreach ([
+    '故事:翠鳥/插圖:棗田'                => ['翠鳥', '棗田'],
+    '寇紹恩 繪者： 林郁婷'               => ['寇紹恩', '林郁婷'],
+    '編纂：麥慧文'                       => ['麥慧文'],
+    '劉志雄 裝訂：平裝'                  => ['劉志雄'],
+    '莎麗/文 吉歌/圖'                    => ['莎麗', '吉歌'],
+    '多馬．艾斯／提摩太．戴米合著'       => ['多馬．艾斯', '提摩太．戴米'],
+    '何恭上 , 劉振源 , 龐靜平撰文'       => ['何恭上', '劉振源', '龐靜平'],
+    '李志剛.張金城/策劃.主編'            => ['李志剛', '張金城'],
+    '阿濃/文 朱汛/攝影'                  => ['阿濃', '朱汛'],
+] as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
 }
 
 echo "\n────────────────────────────\n";
