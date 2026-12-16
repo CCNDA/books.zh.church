@@ -151,5 +151,17 @@ for s in ("еҹәйҒ“ BOOKFINDER - жүӢи¶іжҲҗзӮәдёҖз”ҹзҡ�
 for s in ("適度依賴：懂得示弱", "Douglas R. A. Hare", "Café Église", "Москва", "", "狄葛拉弗 (S. G. De Graaf)"):
     check(common.unmojibake(s) is None, f"不誤判 {s!r}", repr(common.unmojibake(s)))
 
+print("6. 標頭明寫 ISO-8859-1／US-ASCII(多半是伺服器預設值)時不照單全收:跟舊行為一樣改猜,UTF-8 中文頁不整頁亂碼(小布 12/15 建議 1)")
+_zh = "<html><head><title>測試</title></head><body>手足成為一生的朋友</body></html>".encode("utf-8")
+for ctype in ("text/html; charset=ISO-8859-1", "text/html; charset=iso-8859-1", "text/html; charset=us-ascii"):
+    html = common.decode_body(response(_zh, ctype))
+    check("手足成為一生的朋友" in html, f"[{ctype}] UTF-8 中文頁照樣解對", repr(html[-40:]))
+_big5 = "<html><head><title>x</title></head><body>天道書樓出版社</body></html>".encode("big5")
+html = common.decode_body(response(_big5, "text/html; charset=big5"))
+check("天道書樓出版社" in html, "[charset=big5] 標頭明寫非 latin-1 的 charset 照舊相信標頭", repr(html[-30:]))
+_l1 = "<html><body>Café Église naïve</body></html>".encode("latin-1")
+html = common.decode_body(response(_l1, "text/html; charset=ISO-8859-1"))
+check("Café Église" in html, "[charset=ISO-8859-1] 真的 latin-1 頁仍解對", repr(html[-40:]))
+
 print(f"結果：通過 {ok}、失敗 {ng}")
 sys.exit(0 if ng == 0 else 1)

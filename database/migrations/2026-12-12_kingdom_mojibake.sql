@@ -218,27 +218,27 @@ SET @n = @n + ROW_COUNT();
 -- 出版社 #3266（心靈工坊 的亂碼）→ 版本改掛到 #2829，再刪掉 #3266
 UPDATE editions SET publisher_id = 2829 WHERE edition_id = 65060 AND publisher_id = 3266;
 SET @n = @n + ROW_COUNT();
-DELETE FROM publishers WHERE publisher_id = 3266 AND SHA2(name_zh, 256) = '39a6f6038e0b41230827b855234dba7347ebabc369fc5fc72ea859ecca1ba479' AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3266);
+DELETE FROM publishers WHERE publisher_id = 3266 AND SHA2(name_zh, 256) = '39a6f6038e0b41230827b855234dba7347ebabc369fc5fc72ea859ecca1ba479' AND canonical_id IS NULL AND name_en IS NULL AND website IS NULL AND org_ref_id IS NULL AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3266);
 SET @n = @n + ROW_COUNT();
 -- 出版社 #3292（麥種傳道會 的亂碼）→ 版本改掛到 #2811，再刪掉 #3292
 UPDATE editions SET publisher_id = 2811 WHERE edition_id = 65328 AND publisher_id = 3292;
 SET @n = @n + ROW_COUNT();
-DELETE FROM publishers WHERE publisher_id = 3292 AND SHA2(name_zh, 256) = '30978491d9aea3c53c09e35e21777ce3a9eda25934f8a04c1a5c3baa84f594e7' AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3292);
+DELETE FROM publishers WHERE publisher_id = 3292 AND SHA2(name_zh, 256) = '30978491d9aea3c53c09e35e21777ce3a9eda25934f8a04c1a5c3baa84f594e7' AND canonical_id IS NULL AND name_en IS NULL AND website IS NULL AND org_ref_id IS NULL AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3292);
 SET @n = @n + ROW_COUNT();
 -- 出版社 #3511（寶瓶文化 的亂碼）→ 版本改掛到 #2845，再刪掉 #3511
 UPDATE editions SET publisher_id = 2845 WHERE edition_id = 68183 AND publisher_id = 3511;
 SET @n = @n + ROW_COUNT();
-DELETE FROM publishers WHERE publisher_id = 3511 AND SHA2(name_zh, 256) = '46cf8bd5585651336138e388a8d0b7dc3627350f1af2ab0b2ba1bffe9a638395' AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3511);
+DELETE FROM publishers WHERE publisher_id = 3511 AND SHA2(name_zh, 256) = '46cf8bd5585651336138e388a8d0b7dc3627350f1af2ab0b2ba1bffe9a638395' AND canonical_id IS NULL AND name_en IS NULL AND website IS NULL AND org_ref_id IS NULL AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3511);
 SET @n = @n + ROW_COUNT();
 -- 出版社 #3559（校園書房 的亂碼）→ 版本改掛到 #2748，再刪掉 #3559
 UPDATE editions SET publisher_id = 2748 WHERE edition_id = 68616 AND publisher_id = 3559;
 SET @n = @n + ROW_COUNT();
-DELETE FROM publishers WHERE publisher_id = 3559 AND SHA2(name_zh, 256) = '664e658893715533e17af152f7a207a92b5d85516ea9c62c1e7fdf1043659689' AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3559);
+DELETE FROM publishers WHERE publisher_id = 3559 AND SHA2(name_zh, 256) = '664e658893715533e17af152f7a207a92b5d85516ea9c62c1e7fdf1043659689' AND canonical_id IS NULL AND name_en IS NULL AND website IS NULL AND org_ref_id IS NULL AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3559);
 SET @n = @n + ROW_COUNT();
 -- 出版社 #3891（台灣教會公報社 的亂碼）→ 版本改掛到 #2269，再刪掉 #3891
 UPDATE editions SET publisher_id = 2269 WHERE edition_id = 73784 AND publisher_id = 3891;
 SET @n = @n + ROW_COUNT();
-DELETE FROM publishers WHERE publisher_id = 3891 AND SHA2(name_zh, 256) = 'b560a6325f367f1d9e1cfb9db807af9c268b7e97bee93c4c052a0122426b6c5d' AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3891);
+DELETE FROM publishers WHERE publisher_id = 3891 AND SHA2(name_zh, 256) = 'b560a6325f367f1d9e1cfb9db807af9c268b7e97bee93c4c052a0122426b6c5d' AND canonical_id IS NULL AND name_en IS NULL AND website IS NULL AND org_ref_id IS NULL AND NOT EXISTS (SELECT 1 FROM editions WHERE publisher_id = 3891);
 SET @n = @n + ROW_COUNT();
 
 INSERT INTO schema_migrations (version, applied_at, note) VALUES

@@ -61,7 +61,9 @@ def decode_body(resp: requests.Response, encoding: str | None = None) -> str:
         resp.encoding = encoding
         return resp.text
     ctype = resp.headers.get("Content-Type", "") or ""
-    if "charset" in ctype.lower() and resp.encoding:
+    # 標頭明寫 charset 就相信它;但 ISO-8859-1／US-ASCII 多半是伺服器預設值(天道 404、cosmiccare 503 頁就是),
+    # 跟舊行為一樣不照單全收、往下走 meta／UTF-8／猜測(小布 12/15 審查建議 1)。
+    if "charset" in ctype.lower() and resp.encoding and resp.encoding.lower() not in ("iso-8859-1", "latin-1", "us-ascii", "ascii"):
         return resp.text
     raw = resp.content
     if _META_UTF8.search(raw[:8192]):
