@@ -116,6 +116,8 @@ const PN_TAIL_NOTES = [
     //   「侯士庭新編」被剝成「侯士庭新」—— 又是「長的沒排前面」那一條。
     '責任編輯', '總編輯', '等主編', '等著', '等編', '等譯',
     '原文編譯', '總審訂', '原著', '編選', '編註', '新譯', '改寫', '改編', '審校',
+    // 第二批（2026-12-16）：「程長泰等合譯」「跨文翻譯」原本只剝到「譯」，剩「合」「翻」
+    '作畫及英譯', '等合譯', '合譯', '翻譯', '校譯',
     '編輯', '主編', '編著', '合著', '合編', '編譯', '譯著', '編撰', '編寫',
     '校訂', '審訂', '審譯', '選編', '彙編', '口述',
     '著', '編', '譯', '等',
@@ -754,6 +756,14 @@ function normalize_person_name(?string $raw): array
         $strip = array_merge($strip, $t['stripped']);
     }
 
+    // (g) 名字後面的頭銜（第二批 2026-12-16：「符明勝牧師 編寫」→ 符明勝、「古倫神父」→ 古倫）
+    //     剝完至少要剩 2 字
+    if (preg_match('/^(.{2,}?)[\s\x{3000}]*(' . PN_TITLE_SUFFIX . ')$/u', $cur, $tm)) {
+        $cur   = $tm[1];
+        $kind  = 'tail_note';
+        $strip = array_merge($strip, [$tm[2]]);
+    }
+
     // ★ 收尾防線:**只在真的剝了東西時**才要求結果乾淨。
     //   「圖/賽卓．卡利耶羅 編文/道格．莫斯」剝掉開頭的「圖/」之後,剩下的還帶著
     //   「編文/道格．莫斯」—— 那不是一個人的名字,拿去改名就是改成垃圾。
@@ -983,6 +993,173 @@ function strip_person_trailing_role(?string $raw): array
     return $out;
 }
 
+// ──────────────────────────────────────────────────────────────────────────
+// 五之二、persons 第二批的拆名規則（小薇 2026-12-14～15 判讀 449＋282＋2,249 列，
+//   Asana 1219127514854892，小薇 12/15 信同意「規則先進 lib」）
+//
+// 原本 lib 只認 ; ； 、 ， 這四個分隔符，第二批審出來還有四種寫法也是「好幾個人」：
+//   (1) & ＆ —— 一律是人與人之間（「漆立平&漆哈拿合著」）
+//   (2) 半形逗號 —— **只有兩邊都是中文**才切；「Smith, John」是同一個人
+//   (3) 空白／連字號 —— **只有兩邊都是中文**、而且切出來的中文段**每段都是常見姓氏開頭的 2-3 字**才切
+//       （「李熾昌 周聯華合著」切；「馮 煒 文」「Tina Ko」不切）
+//   (4) 半形點（. · ‧）—— 同上：每段都是常見姓氏開頭的 2-3 字才當多人（「王祈.雷洛美」），
+//       否則是譯名裡的間隔號（「邁克.羅森」＝一人），**兩邊都是中文**時改成全形「．」；
+//       D.J.、James C. 這種英文縮寫原樣。全形「．・」是譯名間隔號，永遠不切。
+// 姓氏表、2-3 字、角色詞的前置條件都照小薇 judge_tail_note.py 的實作，不照信上的簡寫。
+// 判斷「是不是多人」時看的是**剝掉字尾角色詞以後**的樣子（「王祈.雷洛美合著」看「王祈.雷洛美」），
+// 角色詞留在最後一段上，交給 normalize_person_name() 照原本的規則剝、轉 role。
+// ──────────────────────────────────────────────────────────────────────────
+
+/** 中文字的範圍（與小薇程式的 一-鿿 相同：U+4E00～U+9FFF） */
+const PN_CJK = '\x{4E00}-\x{9FFF}';
+
+/** 常見姓氏（小薇 judge_tail_note.py／judge_residue.py 同一份） */
+const PN_SURNAMES = '王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾肖田董袁潘于蔣蔡余杜葉程蘇魏呂丁任沈姚盧姜崔鍾譚陸汪范金石廖賈夏韋付方白鄒孟熊秦邱江尹薛閆段雷侯龍史陶黎賀顧毛郝龔邵萬錢嚴覃武戴莫孔向湯溫柯卜伍蒲莊司游簡紀殷詹邢鮑傅歐施洪翁祁祈祝甘關鄺麥岑巫利漆藍蕭賴';
+
+/**
+ * 字尾角色詞（只拿來**判斷**要不要切，不在這裡剝 —— 剝與 role 照 normalize_person_name()）。
+ * 長的排前面。與小薇程式的 ROLE 相同。
+ */
+const PN_B2_ROLE = '(?:原文編譯|作畫及英譯|合編著|合著|合編|合譯|譯著|翻譯|編寫|編撰|編著|審訂|審校|校譯|審譯|選編|改編|改寫|插畫|插圖|繪圖|主編|編|著|譯|繪|圖|作|等)';
+
+/** 名字後面的頭銜：剝掉（小薇 TITLE；「古倫神父&吳信如合著」→ 古倫） */
+const PN_TITLE_SUFFIX = '(?:牧師|博士|教授|師母|長老|傳道|神父|修女|老師)';
+
+/**
+ * 小薇逐列定的例外（規則判不對、或資料本身打錯）。鍵是 decode 後、trim 過的原始署名，值是人名清單。
+ * ★ 只放「規則無法分辨」的列；能用通則解決的不要放這裡。
+ */
+const PN_NAME_OVERRIDES = [
+    '蘇菲.溫德韓 圖'   => ['蘇菲．溫德韓'],   // 37095 一位繪者的譯名（#63004《三棵樹的夢想》），姓氏規則會誤拆
+    '羅特.史威卡合著'  => ['羅特．史威卡'],   // 21814 譯名（#47090《在愛與希望中道別》）
+    '伍詠光&業玉珮合著' => ['伍詠光', '葉玉珮'], // 45500「業」是打錯：同書另一版 19357 寫「伍詠光&葉玉珮」
+    '慈聲編輯'         => ['慈聲'],           // 46690 出版社編輯部（keep_org）
+    '本社編輯'         => [],                 // 53345 沒有出處名稱，不是人名（delete）
+    '蔡寶瓊.胡露茜.阮美賢.麥明儀.未圓小組合編' => ['蔡寶瓊.胡露茜.阮美賢.麥明儀.未圓小組'], // 19204 小組名（keep_org），原樣保留
+];
+
+/** 一組片段是不是「每段都是常見姓氏開頭的 2-3 字中文」（至少兩段） */
+function pn_chinese_people(array $sub): bool
+{
+    if (count($sub) < 2) return false;
+    foreach ($sub as $q) {
+        if (!preg_match('/^[' . PN_CJK . ']{2,3}$/u', $q)) return false;
+        if (mb_strpos(PN_SURNAMES, mb_substr($q, 0, 1, 'UTF-8'), 0, 'UTF-8') === false) return false;
+    }
+    return true;
+}
+
+/** 剝掉字尾角色詞（只為判斷用）→ [本體, 被剝掉的尾巴] */
+function pn_b2_role_tail(string $s): array
+{
+    if (preg_match('/^(.+?)([\s\x{3000}\/\x{FF0F}\\\\]*' . PN_B2_ROLE . '+[\s\x{3000}\/\x{FF0F}\\\\]*)$/u', $s, $m)) {
+        return [$m[1], $m[2]];
+    }
+    return [$s, ''];
+}
+
+/** 括號外切：$re 是切點的 regex（括號內不切，跟 pn_split_delims 同一個道理） */
+function pn_b2_split_outside(string $s, string $re): array
+{
+    if (!preg_match('/[(\x{FF08}\[\x{FF3B}\x{3010}]/u', $s)) {
+        return preg_split($re, $s) ?: [$s];
+    }
+    // 有括號：只在括號外的切點切
+    $out = []; $buf = ''; $depth = 0;
+    foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $ch) {
+        if (isset(PN_OPEN[$ch]))  { $depth++; }
+        if (isset(PN_CLOSE[$ch])) { $depth = max(0, $depth - 1); }
+        $buf .= $ch;
+    }
+    if ($depth !== 0) return [$s];
+    // 把括號內的字暫時遮起來再切
+    $mask = []; $i = 0;
+    $masked = (string) preg_replace_callback('/[(\x{FF08}\[\x{FF3B}\x{3010}][^)\x{FF09}\]\x{FF3D}\x{3011}]*[)\x{FF09}\]\x{FF3D}\x{3011}]/u',
+        function ($m) use (&$mask, &$i) { $k = "\u{E000}" . ($i++) . "\u{E001}"; $mask[$k] = $m[0]; return $k; }, $s);
+    foreach (preg_split($re, $masked) ?: [$masked] as $p) $out[] = strtr($p, $mask);
+    return $out;
+}
+
+/** 用半形點（. · ‧）切開的各段；全形「．・」不切 */
+function pn_b2_dot_parts(string $s): array
+{
+    return array_values(array_filter(array_map('trim', preg_split('/[\s\x{3000}]*[.\x{00B7}\x{2027}][\s\x{3000}]*/u', $s) ?: []),
+        fn($q) => $q !== ''));
+}
+
+/**
+ * 兩邊都是中文的半形點（. · ‧）→ 全形「．」；D.J.、James C. 原樣。
+ * ★ 只在 pn_split_names() 對「真的被切開或剝過角色詞」的名字做 ——
+ *   沒動到的名字原樣保留，不在這裡偷偷做全表點號統一（那是另一張票）。
+ */
+function pn_b2_fullwidth_dot(string $s): string
+{
+    return (string) preg_replace('/(?<=[' . PN_CJK . '])[\s\x{3000}]*[.\x{00B7}\x{2027}][\s\x{3000}]*(?=[' . PN_CJK . '])/u', "\u{FF0E}", $s);
+}
+
+/**
+ * 第二批的多人切法：& ＆、中文之間的半形逗號、中文之間的空白／連字號、半形點。
+ * 由 pn_segments() 在原本的切法之後對每一段呼叫。
+ */
+function pn_b2_presplit(string $seg): array
+{
+    $cjk = PN_CJK;
+    [$body, $tail] = pn_b2_role_tail($seg);
+
+    // (1) & ＆ 一律切；(2) 半形逗號只在兩邊都是中文時切
+    $parts = [];
+    foreach (pn_b2_split_outside($body, '/[\s\x{3000}]*[&\x{FF06}][\s\x{3000}]*/u') as $p) {
+        foreach (pn_b2_split_outside($p, '/(?<=[' . $cjk . '\x{FF09})])[\s\x{3000}]*,[\s\x{3000}]*(?=[' . $cjk . '])/u') as $q) {
+            $parts[] = $q;
+        }
+    }
+    // (3) 空白／連字號：兩邊都是中文才是切點；角色詞自成一段的（「某某 文 某某 圖」的「文」）黏回前一段
+    $p2 = [];
+    foreach ($parts as $p) {
+        $toks = pn_b2_split_outside($p, '/(?<=[' . $cjk . '\x{FF09})])[\s\x{3000}]+(?=[' . $cjk . '])|(?<=[' . $cjk . '])-(?=[' . $cjk . '])/u');
+        $merged = [];
+        foreach ($toks as $t) {
+            // 「約珥．薩頓 主編 (Joel Sutton)」的「主編 (…)」也是：括號裡是同一個人的原名
+            if ($merged && preg_match('/^' . PN_B2_ROLE . '+(?:$|[\s\x{3000}(\x{FF08}])/u', $t)) { $merged[count($merged) - 1] .= ' ' . $t; continue; }
+            $merged[] = $t;
+        }
+        // 「王小明 等 李四」：「等」是「與其他人」，後面不是新的署名，沒有證據就不切（原本的規則）
+        foreach (array_slice($merged, 0, -1) as $t) {
+            if (preg_match('/\x{7B49}$/u', trim($t))) { $merged = [$p]; break; }
+        }
+        if (count($merged) > 1) {
+            // 判斷時，段內的半形點若本身就是多人（「吳信如.范瑞薇」）先展開再看（與小薇程式的順序相同）
+            $chk = [];
+            foreach ($merged as $t) {
+                $b   = trim(pn_b2_role_tail($t)[0]);
+                $sub = pn_b2_dot_parts($b);
+                foreach (pn_chinese_people($sub) ? $sub : [$b] as $q) {
+                    if (preg_match('/^[' . PN_CJK . ']+$/u', $q)) $chk[] = $q;
+                }
+            }
+            // 小薇的判準：純中文的段要「每段都是常見姓氏開頭的 2-3 字」，不然分不出是多人或一個譯名 → 不切
+            if ($chk && !pn_chinese_people($chk)) $merged = [$p];
+        }
+        foreach ($merged as $m) $p2[] = $m;
+    }
+    // (4) 半形點
+    $p3 = [];
+    foreach ($p2 as $p) {
+        [$pb, $pt] = pn_b2_role_tail($p);
+        $sub = pn_b2_dot_parts($pb);
+        if (pn_chinese_people($sub)) {
+            $sub[count($sub) - 1] .= $pt;
+            foreach ($sub as $q) $p3[] = $q;
+            continue;
+        }
+        $p3[] = $p;
+    }
+    $p3 = array_values(array_filter(array_map('trim', $p3), fn($x) => $x !== ''));
+    if (!$p3) return [$seg];
+    $p3[count($p3) - 1] .= $tail;
+    return $p3;
+}
+
 /**
  * 切段管線(decode → 複合標籤 → 分隔符 → 角色詞邊界 → 後置署名),**不做正規化**。
  * normalize_person_name() 用它判斷「這一列其實是好幾個人」,
@@ -1002,8 +1179,11 @@ function pn_segments(?string $raw, ?callable $warn = null): array
     foreach (pn_split_delims($raw, $warn) as $p) {
         foreach (pn_split_role_boundaries($p) as $q) {
             foreach (pn_split_suffix_credits($q) as $r) {
-                $r = pn_trim_segment(trim($r));
-                if ($r !== '') $segs[] = $r;
+                // 第二批（2026-12-16）：& ＆、中文之間的逗號／空白／連字號、半形點
+                foreach (pn_b2_presplit(trim($r)) as $r2) {
+                    $r2 = pn_trim_segment(trim($r2));
+                    if ($r2 !== '') $segs[] = $r2;
+                }
             }
         }
     }
@@ -1054,6 +1234,14 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
         if ($warn) $warn("整段不建人（{$why}）：" . mb_substr($raw, 0, 40));
         return [];
     }
+    // 第二批（2026-12-16）：小薇逐列定的例外，規則判不對的列
+    if ($raw !== null && array_key_exists($k = trim(decode_person_entities($raw)), PN_NAME_OVERRIDES)) {
+        $out = [];
+        foreach (PN_NAME_OVERRIDES[$k] as $nm) {
+            $out[] = ['name' => $nm, 'credit' => $k, 'role' => null, 'kind' => 'override', 'hold' => []];
+        }
+        return $out;
+    }
     // ★ 複合角色標籤要在切割之前剝(「文、圖:王小明」的「、」是連接號不是分隔符),
     //   decode 也要在切割之前(entity 結尾的 `;` 就是分隔符)—— 順序在 pn_segments() 裡。
     ['segs' => $segs, 'roles' => $leadRoles] = pn_segments($raw, $warn);
@@ -1066,6 +1254,8 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
         // hold = 規則不敢動 → 照原值走,**絕不半套**
         $name = $n['hold'] ? $p : $n['clean'];
         if ($name === '') continue;
+        // 第二批：切開或剝過的名字，中文之間的半形點改全形（小薇 12/15 第 5 點）
+        if (!$n['hold'] && (count($segs) > 1 || $n['stripped'])) $name = pn_b2_fullwidth_dot($name);
         // 複合角色標籤:同一個人要掛在每一個角色上(「文、圖:王小明」= 作者兼繪者)。
         // book_persons 的 UNIQUE 是 (book_id, person_id, role),多一列正是要的結果。
         foreach ($leadRoles ?? [$n['hold'] ? null : $n['role']] as $role) {

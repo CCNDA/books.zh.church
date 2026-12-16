@@ -251,8 +251,6 @@ $tails2 = [
     '伊爾文等著'          => '伊爾文',
     '威廉．克萊因 等合著' => '威廉．克萊因',
     '徐淑貞 等合著'       => '徐淑貞',
-    '榮鳳,保羅合編著'     => '榮鳳,保羅',
-    '漆立平&漆哈拿合著'   => '漆立平&漆哈拿',
     '王正中主編'          => '王正中',
     '唐佑之著'            => '唐佑之',
     '潘秋松審訂'          => '潘秋松',
@@ -267,7 +265,13 @@ foreach ($tails2 as $in => $want) {
 //   而 `/` `\\` `:` 是站方用來分隔「一筆」與「下一筆」的結構符號。這條線是這樣畫的。
 $r = normalize_person_name('賴倍偉/張蘭玉合著');
 ok($r['hold'] !== [] && $r['clean'] === '賴倍偉/張蘭玉合著', '剝完還帶斜線 → hold,不給改名', $r['clean']);
-ok(normalize_person_name('漆立平&漆哈拿合著')['clean'] === '漆立平&漆哈拿', '`&` 不在守門名單裡');
+// ★ 2026-12-16 persons 第二批（小薇判讀、Asana 1219127514854892）改規則：& 一律是人與人之間、
+//   中文之間的半形逗號也是 → 這兩型從「剝字尾留原樣」改成「整列要重切」
+foreach (['漆立平&漆哈拿合著' => ['漆立平', '漆哈拿'], '榮鳳,保羅合編著' => ['榮鳳', '保羅']] as $in => $want) {
+    ok(normalize_person_name($in)['kind'] === 'needs_resplit', "「{$in}」是兩個人 → 要重切", normalize_person_name($in)['kind']);
+    ok(array_column(pn_split_names($in), 'name') === $want, "「{$in}」切成 " . implode('｜', $want),
+       implode('｜', array_column(pn_split_names($in), 'name')));
+}
 
 // ★★ 「黃伯和」的「和」是名字的字 —— 這就是為什麼「和著」「和編」不可以進字尾清單:
 //    它們比「編」長會先命中,「黃伯和編」會被剝成「黃伯」。(2026-10-03 自己踩過一次。)
@@ -292,7 +296,7 @@ $slash = [
     '文：江淑文\圖：陳嘉鈴'           => ['江淑文', '陳嘉鈴'],
     '文:南希．葛絲瑞/圖:珍妮．布雷克' => ['南希．葛絲瑞', '珍妮．布雷克'],
     '文／懶鬼KK；圖／懶鬼漫畫部同事s' => ['懶鬼KK', '懶鬼漫畫部同事s'],
-    '文:姜蜜&游紫玲\圖:禧平'          => ['姜蜜&游紫玲', '禧平'],
+    '文:姜蜜&游紫玲\圖:禧平'          => ['姜蜜', '游紫玲', '禧平'],   // 2026-12-16 起 & 一律切
     '波特/主編'                        => ['波特'],
     '主編：陳廷忠'                     => ['陳廷忠'],
     '文\圖:陳嘉鈴'                     => ['陳嘉鈴', '陳嘉鈴'],   // 複合標籤 → 同一人兩個角色
@@ -347,7 +351,7 @@ foreach ($multi as $in) {
 }
 // ★ 單一個人不可以被誤判成要重切
 foreach (['文：江淑文', '文、圖:王小明', '梁家麟著', '黃伯和編', '陳志文', '文子梁',
-          '漆立平&漆哈拿合著', '邱林川&阮耀啟', '亨利.克勞德/約翰.湯森德'] as $in) {
+          '亨利.克勞德/約翰.湯森德'] as $in) {   // 「漆立平&漆哈拿合著」「邱林川&阮耀啟」2026-12-16 起是兩個人
     ok(normalize_person_name($in)['kind'] !== 'needs_resplit',
        "「{$in}」不可被判成要重切", normalize_person_name($in)['kind']);
 }
@@ -355,10 +359,11 @@ foreach (['文：江淑文', '文、圖:王小明', '梁家麟著', '黃伯和�
 echo "\n== 17. 署名在後的角色詞(「巴刻著 趙中輝譯」這一大批) ==\n";
 $suffixPairs = [
     '巴刻著 趙中輝譯'      => [['巴刻', 'author'], ['趙中輝', 'translator']],
-    '華德.凱瑟著 潘秋松譯' => [['華德.凱瑟', 'author'], ['潘秋松', 'translator']],
-    '傑克.海福德著 呂妙芬譯' => [['傑克.海福德', 'author'], ['呂妙芬', 'translator']],
+    // 2026-12-16 起切開或剝過的名字，中文之間的半形點改全形（小薇第 5 點）
+    '華德.凱瑟著 潘秋松譯' => [['華德．凱瑟', 'author'], ['潘秋松', 'translator']],
+    '傑克.海福德著 呂妙芬譯' => [['傑克．海福德', 'author'], ['呂妙芬', 'translator']],
     '陸艾文著/高鳳仙譯'    => [['陸艾文', 'author'], ['高鳳仙', 'translator']],
-    '唐諾.古特立著 高以峰等譯' => [['唐諾.古特立', 'author'], ['高以峰', 'translator']],
+    '唐諾.古特立著 高以峰等譯' => [['唐諾．古特立', 'author'], ['高以峰', 'translator']],
     '史考基著 呂瑞玉\ 譯'  => [['史考基', 'author'], ['呂瑞玉', 'translator']],
 ];
 foreach ($suffixPairs as $in => $want) {
@@ -488,7 +493,8 @@ ok($r['hold'] !== [] || $r['kind'] === 'needs_resplit',
    '「孫揚光口述.吳淑玲編撰」中段有「口述」→ 兩個人,不可只剝字尾', "kind={$r['kind']} clean={$r['clean']}");
 // ★ 但名字裡的點不可誤判成中段署名
 ok(normalize_person_name('華德.凱瑟著')['clean'] === '華德.凱瑟', '「華德.凱瑟著」的點在名字裡,照剝');
-ok(normalize_person_name('漆立平.漆哈拿編著')['clean'] === '漆立平.漆哈拿', '同上');
+// 2026-12-16：「漆立平.漆哈拿」兩段都是常見姓氏開頭的 2-3 字 → 兩個人（小薇的姓氏規則）
+ok(normalize_person_name('漆立平.漆哈拿編著')['kind'] === 'needs_resplit', '「漆立平.漆哈拿編著」是兩個人 → 要重切');
 
 echo "\n== 21. ★整段都是角色詞的片段,不是人 ==\n";
 // 2026-10-03 第五輪(--resplit-only dry-run 實測):「文/圖」被建成一個叫「文/圖」的 person。
@@ -667,6 +673,44 @@ $cases = [
 foreach ($cases as $in => $want) {
     $got = array_column(pn_split_names($in), 'name');
     ok($got === $want, "切「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+
+echo "\n== 24. persons 第二批標準答案（小薇 2026-12-15 判讀 449 列，Asana 1219127514854892） ==\n";
+// 尾註 449 列：strip／split／keep_org／delete 的人名要跟 pn_split_names() 逐列一樣；manual 只記不比。
+// 來源：DD-code/_review/persons-b2/decision_tail_note.csv（只留 person_id、name、action、new_names 四欄）
+$fx = fopen(__DIR__ . '/testdata/persons_b2_tail_note.csv', 'r');
+$hd = fgetcsv($fx, 0, ',', '"', '');
+$hd[0] = preg_replace('/^\x{FEFF}/u', '', $hd[0]);
+$b2 = ['same' => 0, 'diff' => 0, 'manual' => 0];
+while (($row = fgetcsv($fx, 0, ',', '"', '')) !== false) {
+    $x = array_combine($hd, $row);
+    if ($x['action'] === 'manual') { $b2['manual']++; continue; }
+    $want = $x['new_names'] === '' ? [] : explode('｜', $x['new_names']);
+    $got  = array_column(pn_split_names($x['name']), 'name');
+    if ($got === $want) { $b2['same']++; continue; }
+    $b2['diff']++;
+    ok(false, "第二批 {$x['person_id']}「{$x['name']}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
+}
+fclose($fx);
+ok($b2['same'] === 422 && $b2['manual'] === 27, '第二批尾註：422 列一致、27 列 manual', json_encode($b2));
+// 小薇特別交代的幾型（也寫成單獨案例，標準答案檔換了這幾條還在）
+foreach ([
+    '羅素．艾圖 繪'      => ['羅素．艾圖'],             // 單字角色詞前面要有分隔符才剝；「圖」是名字的字
+    '王祈.雷洛美合著'    => ['王祈', '雷洛美'],         // 半形點、兩段都是常見姓氏 2-3 字 → 兩人
+    '邁克.羅森'          => ['邁克.羅森'],              // 譯名：沒剝沒切，原樣
+    '邁克.羅森著'        => ['邁克．羅森'],             // 剝過 → 中文之間的點改全形
+    'D.J.威廉斯著'       => ['D.J.威廉斯'],             // 英文縮寫的點原樣
+    'Smith, John'        => ['Smith, John'],            // 半形逗號：英文不切
+    'Tina Ko'            => ['Tina Ko'],                // 空白：英文不切
+    '李熾昌 周聯華合著'  => ['李熾昌', '周聯華'],       // 空白、兩邊都是中文、姓氏 2-3 字 → 兩人
+    '馮 煒 文'           => ['馮 煒 文'],               // 單字加空白：不切也不剝（原本的防護）
+    '符明勝牧師 編寫'    => ['符明勝'],                 // 頭銜剝掉
+    '程長泰等合譯'       => ['程長泰'],
+    '跨文翻譯'           => ['跨文'],
+    '鄭玉英    吳信如.范瑞薇 審譯' => ['鄭玉英', '吳信如', '范瑞薇'],
+] as $in => $want) {
+    $got = array_column(pn_split_names($in), 'name');
+    ok($got === $want, "第二批「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
 }
 
 echo "\n────────────────────────────\n";
