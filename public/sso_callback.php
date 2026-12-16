@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-// 台灣聖經網 SSO 回呼：驗 token → 登入 → 302 到乾淨網址（token 不留在網址列、不進 Referer）（M2-1）
+// 台灣聖經網 SSO 回呼：驗 token → 記「待確認」→ 302 到 /login_confirm.php（本人按確認才登入；token 不留在網址列、不進 Referer）（M2-1）
 // 這支程式裡任何 PHP 警告／例外都改寫 syslog，不走 FPM stderr（nginx 會附上帶 token 的網址）（小布 12/7）
 ini_set('error_log', 'syslog');
 require dirname(__DIR__) . '/app/lib/member.php';
@@ -14,11 +14,9 @@ $cid = twsso_client_id($host);
 $token = $_GET['token'] ?? '';
 if (!is_string($token)) $token = '';   // ?token[]=… 是陣列，不強轉（小鹿 12/7）
 $why = null;
-$id = ($cid !== null && $token !== '' && strlen($token) < 4096) ? member_handle_callback($token, $cid, time(), $why) : null;
-if ($id !== null) {
-    $r = member_safe_return($_SESSION['login_return'] ?? '/');
-    unset($_SESSION['login_return']);
-    header('Location: ' . $r, true, 302);
+$who = ($cid !== null && $token !== '' && strlen($token) < 4096) ? member_handle_callback($token, $cid, time(), $why) : null;
+if ($who !== null) {
+    header('Location: /login_confirm.php', true, 302);
     exit;
 }
 // 不用 error_log()：FPM 會把它送進 stderr，nginx 記 error log 時會附上整個請求網址（含 token、Email）（12/7）

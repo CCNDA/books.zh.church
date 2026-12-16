@@ -29,15 +29,29 @@ t('沒有登入進行中 → 擋', $id === null && $why === 'not-pending', (stri
 // 2 正常登入：建會員、session 記 member_id、存的欄位對
 $_SESSION['sso_pending_until'] = $now + 600;
 $tok = $mk($claims());
-$id = member_handle_callback($tok, 7, $now, $why, $pub);
+$who = member_handle_callback($tok, 7, $now, $why, $pub);
+t('回呼成功只記待確認：還沒登入、還沒建會員（小布 12/15 登入 CSRF）', is_array($who) && $who['name'] === '測試會員甲' && empty($_SESSION['member_id'])
+  && (int) db()->query('SELECT COUNT(*) FROM members WHERE sso_id = 900000001')->fetchColumn() === 0, (string) $why);
+$nonce = (string) ($_SESSION['sso_confirm']['nonce'] ?? '');
+t('待確認有本站隨機碼（攻擊者讀不到）', strlen($nonce) === 64);
+t('確認碼不對 → 不登入', member_confirm_login('x' . substr($nonce, 1), $now) === null && empty($_SESSION['member_id']));
+t('確認碼不對一次就作廢（不能反覆猜）', !isset($_SESSION['sso_confirm']) && member_confirm_login($nonce, $now) === null);
+$_SESSION['sso_pending_until'] = $now + 600;
+member_handle_callback($mk($claims(['n' => 11])), 7, $now, $why, $pub);
+t('確認碼空白 → 不登入', member_confirm_login('', $now) === null && empty($_SESSION['member_id']));
+$_SESSION['sso_pending_until'] = $now + 600;
+member_handle_callback($mk($claims(['n' => 12])), 7, $now, $why, $pub);
+$nonce = (string) ($_SESSION['sso_confirm']['nonce'] ?? '');
+$id = member_confirm_login($nonce, $now);
 $row = $id ? db()->query("SELECT * FROM members WHERE member_id = {$id}")->fetch() : null;
-t('正常登入建會員', $id !== null && (int) ($_SESSION['member_id'] ?? 0) === $id, (string) $why);
+t('按確認才建會員、登入', $id !== null && (int) ($_SESSION['member_id'] ?? 0) === $id, (string) $why);
+t('確認用過就清掉，不能再按一次', !isset($_SESSION['sso_confirm']) && member_confirm_login($nonce, $now) === null);
 t('只存編號、暱稱、頭像', $row && (int) $row['sso_id'] === 900000001 && $row['name'] === '測試會員甲' && $row['avatar_url'] === 'https://example.invalid/a.png' && !array_key_exists('email', $row));
 t('登入進行中用掉了', !isset($_SESSION['sso_pending_until']));
 
 // 3 同一張 token 再來一次 → replay
 $_SESSION['sso_pending_until'] = $now + 600;
-$id2 = member_handle_callback($tok, 7, $now, $why, $pub);
+$id2 = member_handle_callback($tok, 7, $now, $why, $pub); unset($_SESSION['sso_confirm']);
 t('同一張 token 第二次 → replay', $id2 === null && $why === 'replay', (string) $why);
 
 // 4 給別站（aud 6＝正式）的 token 拿到測試站 → aud
@@ -47,7 +61,8 @@ t('aud 不是本站 → 擋', $id3 === null && $why === 'aud', (string) $why);
 
 // 5 同一人再登入：不重複建、暱稱更新、頭像非 https 不存
 $_SESSION['sso_pending_until'] = $now + 600;
-$id4 = member_handle_callback($mk($claims(['Name' => '改名了', 'Avatar' => 'javascript:alert(1)', 'n' => 3])), 7, $now, $why, $pub);
+member_handle_callback($mk($claims(['Name' => '改名了', 'Avatar' => 'javascript:alert(1)', 'n' => 3])), 7, $now, $why, $pub);
+$id4 = member_confirm_login((string) ($_SESSION['sso_confirm']['nonce'] ?? ''), $now);
 $row = db()->query('SELECT COUNT(*) c, MAX(name) n, MAX(avatar_url) a FROM members WHERE sso_id = 900000001')->fetch();
 t('同一人不重複建、暱稱更新', $id4 === $id && (int) $row['c'] === 1 && $row['n'] === '改名了', json_encode($row, JSON_UNESCAPED_UNICODE));
 t('頭像不是 https 不存', $row['a'] === null);
@@ -56,6 +71,18 @@ t('頭像不是 https 不存', $row['a'] === null);
 $_SESSION['sso_pending_until'] = $now - 1;
 $id5 = member_handle_callback($mk($claims(['ID' => 900000002, 'n' => 4])), 7, $now, $why, $pub);
 t('登入進行中過期 → 擋', $id5 === null && $why === 'not-pending', (string) $why);
+
+// 6b 待確認放太久（5 分鐘）→ 不登入
+$_SESSION['sso_pending_until'] = $now + 600;
+member_handle_callback($mk($claims(['ID' => 900000003, 'n' => 5])), 7, $now, $why, $pub);
+$n3 = (string) ($_SESSION['sso_confirm']['nonce'] ?? '');
+t('待確認超過 5 分鐘 → 不登入', $n3 !== '' && member_confirm_login($n3, $now + 301) === null
+  && (int) db()->query('SELECT COUNT(*) FROM members WHERE sso_id = 900000003')->fetchColumn() === 0);
+
+// 6c ID 超過 INT UNSIGNED → 回呼擋下（不在 INSERT 拋例外變 500）（小布 12/15 建議 2）
+$_SESSION['sso_pending_until'] = $now + 600;
+$big = member_handle_callback($mk($claims(['ID' => 4294967296, 'n' => 6])), 7, $now, $why, $pub);
+t('ID 超過 4294967295 → 擋', $big === null && $why === 'id', (string) $why);
 
 // 7 回去的網址只收站內路徑
 t('safe_return 擋外站', member_safe_return('https://evil.example/') === '/' && member_safe_return('//evil.example') === '/' && member_safe_return('/\\evil') === '/' && member_safe_return('/me.php') === '/me.php');

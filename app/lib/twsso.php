@@ -7,7 +7,7 @@ declare(strict_types=1);
  * 不用官方 SDK：SDK 自己產 state、存在瀏覽器 localStorage，伺服器比對不到（登入 CSRF）。
  * 流程：login.php 在本站 session 記「登入進行中」（10 分鐘）→ 導到 init.php（client_id／back）→ 台灣聖經網登入 →
  *       回到 back?token=…&state=…（state 是台灣聖經網自己的，本站比對不到）→ 本站確認 session 有「登入進行中」、驗 token →
- *       登入 → 302 到乾淨網址（token 不留在網址）。back 不能帶 ?（auth.php 直接接 ?token=）。
+ *       記「待確認」→ 302 到 /login_confirm.php，本人按確認（POST＋隨機碼）才登入（token 不留在網址）。back 不能帶 ?（auth.php 直接接 ?token=）。
  *
  * 驗 token（全部在伺服器端，公鑰寫死、不從網路抓）：
  *   header alg 只收 ES256；簽章剛好 64 bytes（JOSE r||s）再轉 DER；iss=taiwanbible；exp 未過；
@@ -106,7 +106,7 @@ function twsso_verify(string $token, int $expect_aud, int $now, callable $seen, 
     if ($iat === false || $iat > $now + TWSSO_SKEW || $now - $iat > TWSSO_MAX_AGE) return ['ok' => false, 'why' => 'iat'];
     if (filter_var($p['aud'] ?? null, FILTER_VALIDATE_INT) !== $expect_aud) return ['ok' => false, 'why' => 'aud'];
     // 書目網用 SSO 的 ID 當會員鍵（熊叔叔 11/27 甲：只存編號、暱稱、頭像）
-    if (filter_var($p['ID'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) return ['ok' => false, 'why' => 'id'];
+    if (filter_var($p['ID'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]) === false) return ['ok' => false, 'why' => 'id'];   // members.sso_id 是 INT UNSIGNED（小布 12/15）
     // 防重放只對「被簽的範圍」算雜湊、不含簽章：同一張 token 換簽章寫法（DER／JOSE、(r, n-s)）也算同一張（小布 12/7）
     if (!$seen(hash('sha256', "$h64.$p64"), $exp)) return ['ok' => false, 'why' => 'replay'];
     return ['ok' => true, 'claims' => $p];
