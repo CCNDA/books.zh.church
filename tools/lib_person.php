@@ -87,6 +87,8 @@ const PN_ROLE_WORDS = [
     '圖'       => 'illustrator', '繪'   => 'illustrator', '繪圖' => 'illustrator',
     '插圖'     => 'illustrator', '插畫' => 'illustrator', '漫畫' => 'illustrator',
     '攝影'     => 'illustrator',
+    // Asana 1221191309610784:「繪者：」「原著：」「原文作者：」當標籤時沒被切/剝(原文作者後面是同一位作者的原文名,切成另一人)
+    '繪者'     => 'illustrator', '原著' => 'author',      '原文作者' => 'author',
 ];
 
 /**
@@ -218,6 +220,8 @@ function pn_cut_biblio_tail(string $s): ?array
     $res = [
         '/^(.+?)[\s\x{3000}]*(' . PN_BIBLIO_LABEL . '[\s\x{3000}]*[:\x{FF1A}]?[\s\x{3000}]*' . PN_ISBN13 . '.*)$/u',
         '/^(.+?)[\s\x{3000}]+(出版[\s\x{3000}]*[:\x{FF1A}].*)$/u',
+        // Asana 1221191309610784:「出版社：」是標籤,可能緊黏人名(「楊淑智出版社： 希望之聲」)
+        '/^(.+?)[\s\x{3000}]*(出版社[\s\x{3000}]*[:\x{FF1A}].*)$/u',
     ];
     foreach ($res as $re) {
         if (preg_match($re, $s, $m) && trim($m[1]) !== '') return [trim($m[1]), trim($m[2])];
@@ -710,7 +714,8 @@ function normalize_person_name(?string $raw): array
         return $out;
     }
     // (c) 整列就是角色詞 → clean 為空,代表「這一列不是人」
-    if (($r = person_is_role_word($orig)) !== null) {
+    //     Asana 1221191309610784:只有標籤沒有人名(「譯者：」)也算,先去掉結尾冒號再比
+    if (($r = person_is_role_word(preg_replace('/[:\x{FF1A}]$/u', '', $orig))) !== null) {
         $out['kind']     = 'role_word';
         $out['clean']    = '';
         $out['role']     = $r;
@@ -903,7 +908,8 @@ function pn_split_role_boundaries(string $s): array
 {
     // 角色詞前面允許的分隔符(2026-10-03 第二輪實測補上 `,` 與 `&`:
     //「文／避雨,圖／那羊」「文/安德蕾．普蘭&圖/馬帝歐．朗彭」)
-    $re = '/(?=(?:^|(?<=[;\x{FF1B}\x{3001}\\\\\/\x{FF0F}\s\x{3000},\x{FF0C}&\x{FF06}]))(?:' . pn_role_alt()
+    // Asana 1221191309610784 補右括號:「…(Kathy Keller)譯者： 楊淑智」
+    $re = '/(?=(?:^|(?<=[;\x{FF1B}\x{3001}\\\\\/\x{FF0F}\s\x{3000},\x{FF0C}&\x{FF06})\x{FF09}\]\x{FF3D}\x{3011}]))(?:' . pn_role_alt()
         . ')[:\x{FF1A}\/\x{FF0F}])/u';
     $parts = preg_split($re, $s, -1, PREG_SPLIT_NO_EMPTY);
     return $parts === false || !$parts ? [$s] : $parts;
@@ -912,8 +918,9 @@ function pn_split_role_boundaries(string $s): array
 /** 切出來的片段,頭尾的分隔符殘渣要去掉(「文:江淑文\」的那個反斜線) */
 function pn_trim_segment(string $s): string
 {
+    // Asana 1221191309610784 補直線 | ｜:「薄玉珍 | 譯者：肖濤」切完留「薄玉珍 |」
     return (string) preg_replace(
-        '/^[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}]+|[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}]+$/u',
+        '/^[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}|\x{FF5C}]+|[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}|\x{FF5C}]+$/u',
         '', $s);
 }
 

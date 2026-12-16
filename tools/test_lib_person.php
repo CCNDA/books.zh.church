@@ -1090,6 +1090,43 @@ foreach (['王大明;李小華&陳小明' => ['王大明', '李小華', '陳小�
     ok($got === $want, "（ef91e0e 半形分號）「{$in}」→ 照舊切", '[' . implode('｜', $got) . ']');
 }
 
+echo "\n== 角色標籤缺口（Asana 1221191309610784；小芯 12/5 實跑、正式站 12/16 盤點 67 筆） ==\n";
+// [原字串, 期望人名（依序）, 期望角色（依序，null＝不檢查）]
+$labelCases = [
+    // 1 「繪者：」在中間（全形空白後面）要切
+    ["寇紹恩\u{3000}繪者： Pingi（林立平）", ['寇紹恩', 'Pingi（林立平）'], [null, 'illustrator']],
+    // 2 開頭就是「繪者：」→ 剝掉，角色是繪者（正式站 5 筆被掛在 translator）
+    ['繪者：王小明', ['王小明'], ['illustrator']],
+    // 3 「原著：」當前綴要剝
+    ['原著：露意莎.梅.奧爾柯特', ['露意莎.梅.奧爾柯特'], ['author']],
+    // 4 切完不留直線符號
+    ['薄玉珍 | 譯者：肖濤', ['薄玉珍', '肖濤'], [null, 'translator']],
+];
+foreach ($labelCases as [$in, $wantNames, $wantRoles]) {
+    $got = pn_split_names($in);
+    $names = array_column($got, 'name');
+    ok($names === $wantNames, "切「{$in}」應得 [" . implode('｜', $wantNames) . ']', '[' . implode('｜', $names) . ']');
+    foreach ($wantRoles as $i => $r) {
+        if ($r === null) continue;
+        ok(($got[$i]['role'] ?? null) === $r, "「{$in}」第 " . ($i + 1) . " 人角色應為 {$r}", var_export($got[$i]['role'] ?? null, true));
+    }
+}
+// 5 「原文作者：」不能黏在人名裡；後面的譯者照切
+//   ★ 「吉姆．歌珥」與「James W. Goll」是同一人（原文名），要拆成兩人還是併成「吉姆．歌珥（James W. Goll）」，留待審查決定，這裡只測缺陷本身
+$got = pn_split_names("吉姆．歌珥\u{3000}原文作者： James W. Goll\u{3000}譯者： 劉如菁");
+ok(!array_filter(array_column($got, 'name'), fn($n) => mb_strpos($n, '原文作者') !== false),
+   '「原文作者：」不可留在人名裡', '[' . implode('｜', array_column($got, 'name')) . ']');
+ok(in_array(['劉如菁', 'translator'], array_map(fn($r) => [$r['name'], $r['role']], $got), true), '劉如菁 應為譯者');
+// 6 「出版社：」以後整段丟掉，前面的譯者照切
+$got = pn_split_names('提摩太‧凱勒&凱西‧凱勒 (Timothy Keller&Kathy Keller)譯者： 楊淑智出版社： 希望之聲');
+ok(!array_filter(array_column($got, 'name'), fn($n) => mb_strpos($n, '出版社') !== false),
+   '「出版社：」以後不可留在人名裡', '[' . implode('｜', array_column($got, 'name')) . ']');
+ok(in_array(['楊淑智', 'translator'], array_map(fn($r) => [$r['name'], $r['role']], $got), true), '楊淑智 應為譯者',
+   '[' . implode('｜', array_map(fn($r) => $r['name'] . '/' . var_export($r['role'], true), $got)) . ']');
+// 7 只有角色標籤、沒有人名 → 不建人（正式站 #53799「譯者：」）
+$got = pn_split_names('譯者：');
+ok($got === [], '「譯者：」不可建成人', '[' . implode('｜', array_column($got, 'name')) . ']');
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
