@@ -89,6 +89,16 @@ const PN_ROLE_WORDS = [
     '攝影'     => 'illustrator',
     // Asana 1221191309610784:「繪者：」「原著：」「原文作者：」當標籤時沒被切/剝(原文作者後面是同一位作者的原文名,切成另一人)
     '繪者'     => 'illustrator', '原著' => 'author',      '原文作者' => 'author',
+    // Asana 1221191309610784 第二輪:「中文版主編：李耀全」(換行後接,48943)
+    '中文版主編' => 'editor',
+];
+
+/**
+ * 一個詞就代表**兩個角色**的標籤(Asana 1221191309610784 第二輪:「作繪者:潔西莎.貝格利」= 作者兼繪者)。
+ * 只在 pn_label_roles() 與 person_is_role_word() 用,效果同「文、圖:王小明」;不進 PN_ROLE_WORDS(那張表一詞一角色)。
+ */
+const PN_ROLE_COMBOS = [
+    '作繪者' => ['author', 'illustrator'],
 ];
 
 /**
@@ -310,7 +320,8 @@ function person_entity_fragment(?string $s): ?string
 function person_is_role_word(?string $s): ?string
 {
     $s = (string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', (string) $s);
-    return PN_ROLE_WORDS[$s] ?? null;
+    // Asana 1221191309610784 第二輪:「作繪者:」整列只有標籤也不是人(回第一個角色)
+    return PN_ROLE_WORDS[$s] ?? PN_ROLE_COMBOS[$s][0] ?? null;
 }
 
 /**
@@ -343,6 +354,8 @@ function pn_label_roles(string $label): ?array
     if (!$parts) return null;
     $roles = [];
     foreach ($parts as $p) {
+        // Asana 1221191309610784 第二輪:「作繪者」一詞兩角色
+        if (isset(PN_ROLE_COMBOS[$p])) { array_push($roles, ...PN_ROLE_COMBOS[$p]); continue; }
         if (!isset(PN_ROLE_WORDS[$p])) return null;   // 有一段不是角色詞 → 整個不算
         $roles[] = PN_ROLE_WORDS[$p];
     }
@@ -909,8 +922,14 @@ function pn_split_role_boundaries(string $s): array
     // 角色詞前面允許的分隔符(2026-10-03 第二輪實測補上 `,` 與 `&`:
     //「文／避雨,圖／那羊」「文/安德蕾．普蘭&圖/馬帝歐．朗彭」)
     // Asana 1221191309610784 補右括號:「…(Kathy Keller)譯者： 楊淑智」
-    $re = '/(?=(?:^|(?<=[;\x{FF1B}\x{3001}\\\\\/\x{FF0F}\s\x{3000},\x{FF0C}&\x{FF06})\x{FF09}\]\x{FF3D}\x{3011}]))(?:' . pn_role_alt()
-        . ')[:\x{FF1A}\/\x{FF0F}])/u';
+    // Asana 1221191309610784 第二輪補直線 | ｜(「拿添．勒沙｜譯者：區可茵」);
+    //   前面是拉丁字母也可切(「Ed Silvoso譯者： 連皓晴」),但只限「角色詞+冒號」,斜線不算
+    // Asana 1221191309610784 第二輪:括號裡整段是「角色詞+冒號+人名」(「黃安榮（編者：李芷晴）」)
+    //   → 去掉外層括號、前面補空白當切點。括號裡沒有冒號的(「吳國傑（主編）」「王小明（Wang）」)不動
+    $s = (string) preg_replace('/[(\x{FF08}\[\x{FF3B}\x{3010}][\s\x{3000}]*((?:' . pn_role_alt()
+        . ')[:\x{FF1A}][^()\x{FF08}\x{FF09}\[\]\x{FF3B}\x{FF3D}\x{3010}\x{3011}]+?)[\s\x{3000}]*[)\x{FF09}\]\x{FF3D}\x{3011}]/u', ' $1', $s);
+    $re = '/(?=(?:^|(?<=[;\x{FF1B}\x{3001}\\\\\/\x{FF0F}\s\x{3000},\x{FF0C}&\x{FF06})\x{FF09}\]\x{FF3D}\x{3011}|\x{FF5C}]))(?:' . pn_role_alt()
+        . ')[:\x{FF1A}\/\x{FF0F}]|(?<=[A-Za-z])(?:' . pn_role_alt() . ')[:\x{FF1A}])/u';
     $parts = preg_split($re, $s, -1, PREG_SPLIT_NO_EMPTY);
     return $parts === false || !$parts ? [$s] : $parts;
 }

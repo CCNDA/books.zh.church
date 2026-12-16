@@ -1127,6 +1127,40 @@ ok(in_array(['楊淑智', 'translator'], array_map(fn($r) => [$r['name'], $r['ro
 $got = pn_split_names('譯者：');
 ok($got === [], '「譯者：」不可建成人', '[' . implode('｜', array_column($got, 'name')) . ']');
 
+echo "\n== 角色標籤缺口 第二輪（正式站 70 筆實跑後剩下的形狀） ==\n";
+$labelCases2 = [
+    // 8 標籤緊黏英文字母（正式站 43417、43457）
+    ['Ed Silvoso譯者： 連皓晴', ['Ed Silvoso', '連皓晴'], [null, 'translator']],
+    // 9 全形直線當分隔（48214）
+    ['拿添．勒沙｜譯者：區可茵', ['拿添．勒沙', '區可茵'], [null, 'translator']],
+    // 10 標籤包在括號裡（53210、49075）
+    ['黃安榮（編者：李芷晴）', ['黃安榮', '李芷晴'], [null, 'editor']],
+    ["溫慧汶\n（繪圖：吳景霖）", ['溫慧汶', '吳景霖'], [null, 'illustrator']],
+    // 11 換行後接「中文版主編：」（48943）
+    ["蒙加里（Gary Moon）\n中文版主編：李耀全", ['蒙加里（Gary Moon）', '李耀全'], [null, 'editor']],
+];
+foreach ($labelCases2 as [$in, $wantNames, $wantRoles]) {
+    $got = pn_split_names($in);
+    $names = array_column($got, 'name');
+    ok($names === $wantNames, "切「{$in}」應得 [" . implode('｜', $wantNames) . ']', '[' . implode('｜', $names) . ']');
+    foreach ($wantRoles as $i => $r) {
+        if ($r === null) continue;
+        ok(($got[$i]['role'] ?? null) === $r, "「{$in}」第 " . ($i + 1) . " 人角色應為 {$r}", var_export($got[$i]['role'] ?? null, true));
+    }
+}
+// 12 「作繪者:」＝作者兼繪者，同一人掛兩個角色（45523）
+$got = pn_split_names('作繪者:潔西莎.貝格利');
+ok(array_values(array_unique(array_column($got, 'name'))) === ['潔西莎.貝格利'], '「作繪者:」只剩人名',
+   '[' . implode('｜', array_column($got, 'name')) . ']');
+$roles = array_column($got, 'role'); sort($roles);
+ok($roles === ['author', 'illustrator'], '「作繪者:」應掛作者＋繪者', '[' . implode('｜', array_map(fn($r) => var_export($r, true), $roles)) . ']');
+// 防誤傷：中間的直線／括號不是標籤時不能切
+// （括號裡沒有冒號＝不是標籤；中間的直線後面沒接角色詞＝不切。期望值是 12/16 修改前的實際行為）
+foreach (['王小明｜李四' => ['王小明｜李四'], '吳國傑（主編）' => ['吳國傑（主編）'], '王小明（Wang）' => ['王小明（Wang）']] as $in => $want) {
+    $names = array_column(pn_split_names($in), 'name');
+    ok($names === $want, "防誤傷：「{$in}」應維持 [" . implode('｜', $want) . ']', '[' . implode('｜', $names) . ']');
+}
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
