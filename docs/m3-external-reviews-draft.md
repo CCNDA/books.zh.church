@@ -39,8 +39,8 @@ ALTER TABLE reviews
 
 | 來源 | 用法 | 配額／成本 | 禮貌 |
 |---|---|---|---|
-| YouTube Data API v3 | `search.list`（q＝書名＋作者，type=video，regionCode=TW）→ `videos.list` 補頻道、發布日、長度 | 每天 10,000 單位；search 100、videos 1 → **一天最多約 90 本** | 官方 API，不爬網頁 |
-| Google 可程式搜尋（JSON API） | q＝「書名」＋作者＋（心得 OR 讀後感 OR 書評） | 免費每天 100 次 | 只取搜尋結果的標題、網址；**不抓原文頁面** |
+| YouTube Data API v3 | `search.list`（q＝書名＋作者，type=video，regionCode=TW）→ `videos.list` 補頻道、發布日、長度 | ~~每天 10,000 單位、一天最多約 90 本~~ → **更正（12/16 重查官方文件）：`search.list` 現在另有獨立額度，每天 100 次**，只能拿來補漏；主要改走白名單頻道 RSS＋`playlistItems.list`（1 單位）。API 資料最多存 30 天，要每天 `videos.list` 重查 | 官方 API，不爬網頁 |
+| Google 可程式搜尋（JSON API） | q＝「書名」＋作者＋（心得 OR 讀後感 OR 書評） | ~~免費每天 100 次~~ → **更正：已不收新客戶（舊客戶用到 2027-01-01），不能用**；部落格改讀白名單 feed、Podcast 讀 RSS | 只取搜尋結果的標題、網址；**不抓原文頁面** |
 
 - 每天一批、放在每日排程最後；**一天搜尋本數**要熊叔叔定（見第 6 節 ②）。
 - 排序：先搜「新書」「點擊多」「有 ISBN」的書；同一本書 90 天內不重搜。
@@ -72,7 +72,7 @@ ALTER TABLE reviews
 ## 6. 待熊叔叔決定
 
 1. 沿用 `reviews` 表擴充（建議）／另開新表
-2. 一天搜尋幾本：建議先 **30 本**（YouTube 約 3,000 單位、搜尋 API 30 次），審核量一天約 5～15 則
+2. 一天搜尋幾本：~~建議先 30 本（YouTube 約 3,000 單位、搜尋 API 30 次）~~ → 更正：改成白名單來源（feed／RSS／頻道）每天讀一次，搜尋只補漏、一天最多 100 次；收錄方式以 10-企劃「書目網_讀書心得與影片收錄方式」草稿為準
 3. YouTube API 金鑰用協會哪個 Google 帳號／專案（金鑰走 NAS 交付，不走 TG）
 4. 部落格名稱要不要顯示（建議顯示：給原作者應有的出處）
 5. 被作者要求移除時的聯絡窗口（建議用網站「聯絡我們」）
@@ -82,7 +82,7 @@ ALTER TABLE reviews
 | 步驟 | 內容 | 估時 |
 |---|---|---|
 | 1 | migration（擴充 reviews，冪等）＋開發庫試跑 | 0.5 天 |
-| 2 | `tools/find_external_reviews.php`：兩個 API、比對給分、寫 pending；配額記錄 | 1.5 天 |
+| 2 | `tools/find_external_reviews.php`：讀白名單 feed／RSS／頻道清單（Custom Search 已不能用）、比對給分、寫 pending；配額記錄 | 1.5 天 |
 | 3 | M2-4 後台審核頁（列表、通過要寫簡介、退回原因、下架） | 1 天 |
 | 4 | 書目頁顯示區＋影片延遲載入＋CSP | 1 天 |
 | 5 | 每日排程掛上、測試（比對規則單元測試、陰性對照）、兩面審查、小布複測 | 1 天 |
