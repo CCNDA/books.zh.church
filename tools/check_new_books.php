@@ -35,7 +35,15 @@ require_once __DIR__ . '/lib_newbook_match.php';   // 2026-12-16 四件修正：
 /* 2026-12-16（bappress ⑦，Asana 1220589757038674）：
  *   --live=https://books.zh.church  逐本實打站上書頁（不跟隨轉向），多一欄「站上實測」；預設不打。 */
 $opt    = getopt('', ['file:', 'source:', 'out::', 'min::', 'limit::', 'split::', 'live::']);
-$live   = isset($opt['live']) && $opt['live'] !== false ? rtrim((string) $opt['live'], '/') : '';
+$live   = '';
+if (array_key_exists('live', $opt)) {
+    // getopt 的 live:: 是選擇性值：「--live」或「--live https://…」（空白分開）都拿不到值，以前會安靜不打（小布 12/16 建議 3）
+    if (!is_string($opt['live']) || !preg_match('#^https?://#', $opt['live'])) {
+        fwrite(STDERR, "--live 要寫成 --live=https://books.zh.church（等號、http 開頭）\n");
+        exit(2);
+    }
+    $live = rtrim($opt['live'], '/');
+}
 $file   = $opt['file'] ?? null;
 $source = $opt['source'] ?? null;
 $out    = $opt['out'] ?? null;
@@ -44,7 +52,7 @@ $minLen = max(4, (int) ($opt['min'] ?? 6));
 $limit  = (int) ($opt['limit'] ?? 0);
 if (!$file || !$source) {
     exit("用法:php tools/check_new_books.php --file=xxx.jsonl --source=代碼 "
-       . "[--out=x.tsv] [--split=/tmp/前綴] [--min=6]\n");
+       . "[--out=x.tsv] [--split=/tmp/前綴] [--min=6] [--limit=N] [--live=https://books.zh.church]\n");
 }
 if (!is_file($file)) {
     exit("找不到檔案:$file\n");
@@ -76,7 +84,7 @@ $rows = $pdo->query(
 )->fetchAll(PDO::FETCH_ASSOC);
 
 $byIsbn = [];      // isbn13 → book_id（import.php 同定義：books.isbn13 ＋ identifiers ISBN13）
-$byKey  = [];      // 比對鍵 → book_id（2026-12-16：所有 identifiers＋books.isbn13／isbn10，ISBN10 轉 13）
+$byKey  = [];      // 比對鍵 → [book_id…]（2026-12-16：identifiers ISBN13／ISBN10／STORE＋books.isbn13／isbn10，ISBN10 轉 13；同號多本都留）
 $index  = [];      // 正規化書名 → [book_id, …]
 $books  = [];      // book_id → 列
 $published = [];   // book_id → is_published（存在性判斷用）
@@ -89,7 +97,7 @@ foreach ($rows as $r) {
     }
     foreach ([$r['isbn13'], $r['isbn10']] as $v) {
         foreach (nbm_id_keys($v) as $k) {
-            $byKey[$k] = $id;
+            $byKey[$k][$id] = $id;
         }
     }
     // ※ identifiers 那一段在迴圈外補,見下
@@ -124,9 +132,10 @@ printf("ISBN 索引:books.isbn13 %d 筆 + identifiers 補 %d 筆 = %d(與 import
  *   import 會建成新書 → 要擱置（hold）給人看，**不能放進 ok**，見下面 id_hit_ext。 */
 foreach ($pdo->query(
     "SELECT e.book_id, i.id_value FROM identifiers i
-       JOIN editions e ON e.edition_id = i.edition_id") as $r) {
+       JOIN editions e ON e.edition_id = i.edition_id
+      WHERE i.id_type IN ('ISBN13', 'ISBN10', 'STORE')") as $r) {   // 只收會放書號的三種（小布 12/16 建議 2）
     foreach (nbm_id_keys($r['id_value']) as $k) {
-        $byKey[$k] = (int) $r['book_id'];
+        $byKey[$k][(int) $r['book_id']] = (int) $r['book_id'];
     }
 }
 printf("號碼索引(所有 identifiers + books.isbn13/isbn10,ISBN10 轉 13):%d 個鍵\n", count($byKey));
@@ -208,7 +217,7 @@ function hit_row(array $raw, string $title, string $isbn, int $id, string $how):
     $st  = nbm_resolve_book($id, $published, $redirects);
     $cur = $st['current'];
     $b   = $books[$cur] ?? null;
-    $state = $st['state'] === '已合併' ? "已合併→#{$cur}" : $st['state'];
+    $state = nbm_state_text($st);
     $row = [
         $raw['pid'] ?? '', $title, (string) ($raw['authors_raw'] ?? ''), $isbn,
         $id, $b ? $b['title'] : '', $b ? (string) $b['author'] : '',
@@ -232,19 +241,16 @@ while (($line = fgets($fh)) !== false) {
     if (!is_array($raw)) {
         continue;
     }
-    $stat['read']++;
-    if ($limit && $stat['read'] > $limit) {
+    if ($limit && $stat['read'] >= $limit) {   // 先判再計（以前先 ++，--limit 搭 --split 讀入多算 1、自我檢查必失敗）
         break;
     }
+    $stat['read']++;
 
     $isbn = (string) ($raw['isbn'] ?? '');
-    $keys = nbm_record_keys($raw);          // ★ 不看 publisher(第 4 件)
-    // import.php 會合併的:合法 ISBN13 鍵(10 碼已轉 13)在 import 同定義的索引裡
-    $importHit = false;
-    foreach ($keys as $k) {
-        if (!str_starts_with($k, 'EAN:') && isset($byIsbn[$k])) { $importHit = true; break; }
-    }
-    if ($importHit || ($isbn !== '' && isset($byIsbn[$isbn]))) {
+    // 號碼這一段抽成 nbm_classify()（小布 12/16 必改 2）：import 會不會合併**只照 import.php 的 pick_isbn**
+    //   （isbn／isbn_meta、不一致用 isbn_meta、不看 barcode）；其他鍵比得上只算 ext → hold。★ 不看 publisher(第 4 件)
+    $cls = nbm_classify($raw, $byIsbn, $byKey);
+    if ($cls['class'] === 'import') {
         $stat['isbn_hit']++;     // ISBN 命中 → import 本來就會合併,不是新書
         if ($okFh) { fwrite($okFh, $line . "\n"); $stat['w_ok']++; }
         continue;
@@ -253,14 +259,10 @@ while (($line = fgets($fh)) !== false) {
     $title = (string) ($raw['title'] ?? '');
     // 2026-12-16:號碼在站上其他 identifiers 比得上(ISBN10、STORE 裡的條碼…),但 import 比不到
     //   → import 會建新書 → 擱置給人看,不放 ok
-    $extIds = [];
-    foreach ($keys as $k) {
-        if (isset($byKey[$k])) { $extIds[$byKey[$k]] = true; }
-    }
-    if ($extIds) {
+    if ($cls['class'] === 'ext') {
         $stat['id_hit_ext']++;
         if ($holdFh) { fwrite($holdFh, $line . "\n"); $stat['w_hold']++; }
-        foreach (array_slice(array_keys($extIds), 0, 3) as $id) {
+        foreach (array_slice($cls['ids'], 0, 3) as $id) {
             $hits[] = hit_row($raw, $title, $isbn, $id, '號碼相同(import 比不到:ISBN10／條碼)');
         }
         continue;
@@ -380,10 +382,7 @@ if ($split) {
 if ($out) {
     $f = fopen($out, 'w');
     fwrite($f, "\xEF\xBB\xBF");   // BOM:Excel 直接開得了
-    fputcsv($f, ['來源貨號', '來源書名', '來源作者', '來源ISBN',
-                 '站上book_id', '站上書名', '站上作者', '站上ISBN', '站上狀態', '比對方式',
-                 '來源出版社(參考,不當判準)', '站上出版社(參考)']
-                 + ($live !== '' ? ['站上實測(不跟隨轉向)'] : []), "\t");
+    fputcsv($f, nbm_table_header($live !== ''), "\t");
     foreach ($hits as $row) {
         fputcsv($f, $row, "\t");
     }

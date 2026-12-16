@@ -111,30 +111,110 @@ function nbm_record_keys(array $raw): array
 }
 
 /**
- * 站上 book_id 的現況，不跟隨轉向（第 1 件）。
+ * 站上 book_id 的現況，不跟隨轉向（第 1 件）。順序跟 public/book.php 一樣（小布 12/16 審查建議 1）：
+ *   上架 → 200；沒上架（含不在 books）但 book_redirects 有 → 301 到新號，新號再照同樣規則判；
+ *   都沒有 → 404（在 books 但下架＝「已下架」，不在 books＝「已刪除」）。
  * @param array<int,int> $published  book_id → is_published（books 表全部）
  * @param array<int,int> $redirects  old_book_id → new_book_id（book_redirects）
- * @return array{state:string, current:int}  state：上架／已下架／已合併／已刪除
- *   已合併時 current 是一路追到底的保留號；追到的那本不在 books 就算已刪除。
+ * @return array{state:string, current:int, landed:string}
+ *   state：上架／已下架／已合併／已刪除。已合併時 current 是一路追到的落點，
+ *   landed 是落點的狀態（上架／已下架）；合併到一本也已下架的書，對照表寫「已合併→#N(已下架)」。
+ *   追到的落點不在 books（站上 301 後 404 且書目也沒了）→ 已刪除。
  */
 function nbm_resolve_book(int $id, array $published, array $redirects): array
 {
-    if (isset($published[$id])) {
-        return ['state' => $published[$id] === 1 ? '上架' : '已下架', 'current' => $id];
-    }
-    $seen = [$id => true];
     $cur = $id;
-    while (isset($redirects[$cur])) {
+    $seen = [$id => true];
+    while (($published[$cur] ?? 0) !== 1 && isset($redirects[$cur]) && (int) $redirects[$cur] !== $cur) {
         $cur = (int) $redirects[$cur];
         if (isset($seen[$cur])) {           // 轉址繞圈：當刪除看，別無限迴圈
-            return ['state' => '已刪除', 'current' => $id];
+            return ['state' => '已刪除', 'current' => $id, 'landed' => '已刪除'];
         }
         $seen[$cur] = true;
-        if (isset($published[$cur])) {
-            return ['state' => '已合併', 'current' => $cur];
+    }
+    $landed = !isset($published[$cur]) ? '已刪除' : ($published[$cur] === 1 ? '上架' : '已下架');
+    if ($cur === $id) {
+        return ['state' => $landed, 'current' => $id, 'landed' => $landed];
+    }
+    if ($landed === '已刪除') {
+        return ['state' => '已刪除', 'current' => $id, 'landed' => '已刪除'];
+    }
+    return ['state' => '已合併', 'current' => $cur, 'landed' => $landed];
+}
+
+/** 對照表「站上狀態」那格的字。 */
+function nbm_state_text(array $st): string
+{
+    if ($st['state'] !== '已合併') {
+        return $st['state'];
+    }
+    return "已合併→#{$st['current']}" . ($st['landed'] !== '上架' ? "({$st['landed']})" : '');
+}
+
+/**
+ * import.php 實際拿來 ISBN 合併的那一個 13 碼（小布 12/16 審查必改 2）。
+ * **逐字照 tools/import.php 的 norm_isbn()＋isbn_pair()＋pick_isbn()**：
+ *   - 只看 isbn、isbn_meta 兩欄，**不看 barcode**
+ *   - 正規化只留數字與 X；97[89] 開頭 13 碼原樣（import 不驗檢查碼）；9 碼＋[數字或X] 轉 13
+ *   - 兩欄都有且轉 13 後不同 → 用 isbn_meta（校園 45997 那類，isbn 抓到相關商品的號）
+ * 這裡寬一點或嚴一點，ok／hold 的判斷就會跟 import 對不上；改 import.php 時這裡要一起改。
+ */
+function nbm_import_isbn13(array $raw): ?string
+{
+    $one = function ($v): ?string {
+        if ($v === null || $v === '' || $v === false) {
+            return null;
+        }
+        $s = strtoupper((string) preg_replace('/[^0-9Xx]/', '', (string) $v));
+        if (preg_match('/^97[89]\d{10}$/', $s)) {
+            return $s;
+        }
+        if (preg_match('/^\d{9}[\dX]$/', $s)) {
+            return nbm_isbn10_to_13($s);
+        }
+        return null;
+    };
+    $a = $one($raw['isbn'] ?? null);
+    $m = $one($raw['isbn_meta'] ?? null);
+    if ($a !== null && $m !== null && $a !== $m) {
+        return $m;
+    }
+    return $a ?? $m;
+}
+
+/**
+ * 一筆來源要放 ok 還是 hold（號碼這一段；書名比對在主程式）。
+ * @param array<string,int>        $byIsbn  import.php 同定義的 ISBN 索引（isbn13 → book_id）
+ * @param array<string,array<int>> $byKey   站上所有號碼鍵 → [book_id…]
+ * @return array{class:string, ids:array<int>}
+ *   import：import 會用 ISBN 合併 → ok
+ *   ext   ：號碼在站上比得上、但 import 比不到（ISBN10、STORE、barcode、isbn/isbn_meta 不一致…）→ hold 給人看
+ *   none  ：號碼都比不上 → 交給書名比對
+ */
+function nbm_classify(array $raw, array $byIsbn, array $byKey): array
+{
+    $k = nbm_import_isbn13($raw);
+    if ($k !== null && isset($byIsbn[$k])) {
+        return ['class' => 'import', 'ids' => [(int) $byIsbn[$k]]];
+    }
+    $ids = [];
+    foreach (nbm_record_keys($raw) as $key) {
+        foreach ($byKey[$key] ?? [] as $id) {
+            $ids[(int) $id] = true;
         }
     }
-    return ['state' => '已刪除', 'current' => $id];
+    return $ids ? ['class' => 'ext', 'ids' => array_keys($ids)] : ['class' => 'none', 'ids' => []];
+}
+
+/** 對照表表頭（必改 1：多一欄要用 array_merge，陣列 + 是聯集會把那欄丟掉）。 */
+function nbm_table_header(bool $live): array
+{
+    return array_merge(
+        ['來源貨號', '來源書名', '來源作者', '來源ISBN',
+         '站上book_id', '站上書名', '站上作者', '站上ISBN', '站上狀態', '比對方式',
+         '來源出版社(參考,不當判準)', '站上出版社(參考)'],
+        $live ? ['站上實測(不跟隨轉向)'] : []
+    );
 }
 
 /** 「/book/123」或「https://站/book/123」→ 123；不是書頁回 0。 */
