@@ -86,7 +86,8 @@ require_once __DIR__ . '/lib_dupmatch.php';   // 書名＋出版社比對規則(
 // 人名正規化規則(entity 解碼、角色詞、字尾註記、分隔符與括號定義)。
 // 與 tools/check_person_names.php、tools/fix_person_names.php **共用同一份**。
 require_once __DIR__ . '/lib_person.php';
-require_once __DIR__ . '/lib_pubdate.php';   // parse_date()：出版日期（民國年、假日期）
+require_once __DIR__ . '/lib_pubdate.php';
+require_once __DIR__ . '/lib_restock.php';   // 重匯時更新書名庫存備註寫的 availability（Asana 1221265923846737）   // parse_date()：出版日期（民國年、假日期）
 
 /**
  * 來源 → 幣別對映(2026-09-01 決議 A,海外五站前置)。
@@ -409,6 +410,7 @@ function map_record(string $source, array $r): array
         //   第 6 步寫進這個版本的 formats_prices.availability（Asana 1221191350167065）。
         'title'          => cap($ts['clean'], 255),
         'stock'          => $ts['stock'],
+        'stock_hold'     => (bool) $ts['hold'],   // 判不出來 → 重匯時 availability 維持原值
         'original_title' => cap(tidy($r['title_en'] ?? null), 255),
         'authors'        => $names($r['authors_raw'] ?? null),
         'translators'    => $names($r['translators_raw'] ?? null),
@@ -538,9 +540,19 @@ foreach ($pdo->query("SELECT subject_id, scheme, code, label FROM subjects") as 
 echo "預載:editions " . count($doneUrls) . "、isbn " . count($isbnMap)
    . "、fuzzy " . count($fuzzyMap) . "、persons " . count($personMap) . "\n";
 
+// 重匯（已匯入的版本）時要看的價格列：source_url → 版本的價格列（Asana 1221265923846737）
+$stRestock = $pdo->prepare(
+    "SELECT fp.format_id, fp.media_type, fp.availability
+       FROM editions e JOIN formats_prices fp ON fp.edition_id = e.edition_id
+      WHERE e.source_url = :u");
+$stRestockUpd = $pdo->prepare(
+    "UPDATE formats_prices SET availability = :new
+      WHERE format_id = :f AND availability <=> :old");
+$restockSamples = [];
+
 // ── 匯入主迴圈 ───────────────────────────────────────────
 
-$stats = ['read' => 0, 'skip_done' => 0, 'skip_bad' => 0, 'new_book' => 0, 'merged' => 0, 'edition' => 0,
+$stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'new_book' => 0, 'merged' => 0, 'edition' => 0,
           // dry-run 合併明細(8/21 起):合併率異常高時要能當場分辨
           // 「ISBN 命中」與「書名+第一作者模糊比對」,後者才是誤併風險所在。
           'merge_isbn' => 0, 'merge_fuzzy' => 0, 'merge_infile' => 0, 'merge_titlepub' => 0,
@@ -563,7 +575,31 @@ while (($line = fgets($fh)) !== false) {
 
     $m = map_record($source, $raw);
     if ($m['skip'] || !$m['source_url']) { $stats['skip_bad']++; continue; }
-    if (isset($doneUrls[$m['source_url']])) { $stats['skip_done']++; continue; }
+    if (isset($doneUrls[$m['source_url']])) {
+        $stats['skip_done']++;
+        // ★ 2026-12-18：已匯入的版本也要跟著書名庫存備註更新 availability（小布 12/18 三題）：
+        //   工具管的來源（AVAIL_TOOL_SOURCES）不動、hold 不動、電子書不動；備註拿掉改回 NULL。
+        //   UPDATE 帶舊值條件（<=>），跑的當下被別人改過就不蓋。
+        if (!in_array($source, AVAIL_TOOL_SOURCES, true) && !$m['stock_hold']) {
+            $stRestock->execute([':u' => $m['source_url']]);
+            $fmts = [];
+            foreach ($stRestock->fetchAll() as $f) $fmts[(int) $f['format_id']] = $f;
+            $ebook = in_array($source, ['grace', 'wdbook'], true) && !empty($raw['is_ebook']);
+            foreach (restock_ops($source, $m['stock'], $m['stock_hold'], $ebook, $fmts) as $op) {
+                if ($dry) {
+                    $stats['restock']++;
+                } else {
+                    $stRestockUpd->execute([':new' => $op['new'], ':f' => $op['format_id'], ':old' => $op['old']]);
+                    $stats['restock'] += $stRestockUpd->rowCount();
+                }
+                if (count($restockSamples) < 30) {
+                    $restockSamples[] = "    價格列 {$op['format_id']}：" . ($op['old'] ?? 'NULL') . ' → ' . ($op['new'] ?? 'NULL')
+                                      . "「{$m['title']}」{$m['source_url']}";
+                }
+            }
+        }
+        continue;
+    }
 
     // 電子書(8/6 天恩決議;8/9 微讀沿用):價格記 ebook、放寬同名合併。
     // 購書連結:天恩電子書標「(電子書)」;微讀全站皆電子書故不加尾綴,
@@ -915,7 +951,10 @@ fclose($fh);
 
 echo ($dry ? "[dry-run 模擬] " : "") . "完成:讀 {$stats['read']}、新書 {$stats['new_book']}、"
    . "合併 {$stats['merged']}、版本 {$stats['edition']}、已存在跳過 {$stats['skip_done']}、"
-   . "無效跳過 {$stats['skip_bad']}\n";
+   . "無效跳過 {$stats['skip_bad']}、庫存狀態更新 {$stats['restock']}\n";
+if ($restockSamples) {
+    echo "  庫存狀態更新明細（前 " . count($restockSamples) . " 筆）:\n" . implode("\n", $restockSamples) . "\n";
+}
 
 // dry-run 合併明細:ISBN 命中是硬證據,模糊比對(書名+第一作者)才需要人眼把關。
 // 沿 8/19 橄欖華宣慣例——合併率偏高時,先確認高的是 ISBN 那一段再正式匯入。

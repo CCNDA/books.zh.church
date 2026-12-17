@@ -50,7 +50,8 @@ foreach ($books as $b) {
     $marked = 0;
     foreach ($edSt->fetchAll() as $e) {
         $srcTitle = $extra[$e['source']]['title'] ?? null;
-        $sr = strip_title_stock(is_string($srcTitle) ? $srcTitle : null);
+        // 小布 12/8 審 PR #39 ④：跟 import.php map_record 同順序，先剝促銷詞再判庫存備註
+        $sr = strip_title_stock(is_string($srcTitle) ? strip_title_promo($srcTitle)["clean"] : null);
         if ($sr['stock'] !== $r['stock']) {
             continue;                                  // 這個書房的原始書名沒寫同一個庫存備註 → 不動
         }
