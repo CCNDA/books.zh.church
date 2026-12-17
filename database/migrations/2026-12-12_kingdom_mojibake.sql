@@ -247,8 +247,8 @@ ON DUPLICATE KEY UPDATE note = VALUES(note);
 
 SELECT @n AS rows_changed;
 -- 改完應該 0 筆：這幾本書與人名、出版社還有沒有亂碼（西里爾字母、框線字）
-SELECT 'left_books' t, COUNT(*) n FROM books WHERE book_id IN (41373,46727,58895,59078,61087,65351,66387) AND CONCAT_WS(' ', title, author, publisher, keywords) REGEXP '[\\x{0400}-\\x{04FF}\\x{2550}-\\x{256C}]';
+SELECT 'left_books' t, COUNT(*) n FROM books WHERE book_id IN (41373,46727,58895,59078,61087,65351,66387) AND CONCAT_WS(' ', title, author, publisher, keywords) REGEXP '[Ѐ-ӿ═-╬]';
 SELECT 'left_prefix' t, COUNT(*) n FROM books WHERE title LIKE '基道 BOOKFINDER%';
--- 守門：第一次跑（開發庫副本 books_prod1210 實測）應改 78 列（欄位 68＋版本改掛 5＋刪出版社 5）；
+-- 守門：第一次跑（開發庫副本 books_prod1210 實測；12/18 副本 books_prod1218 重驗同為 78、套用→反向→再套用相同）應改 78 列（欄位 68＋版本改掛 5＋刪出版社 5）；
 --       已經跑過再跑一次是 0 列，guard 會擋（不用再 --commit）
 SELECT IF(@n = 78, 'OK', (SELECT 1 UNION SELECT 2)) AS guard;
