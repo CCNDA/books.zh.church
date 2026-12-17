@@ -15,11 +15,15 @@ declare(strict_types=1);
  *       書名相同            (去空白標點、轉小寫後相同)                         → 高
  *       冊次或套書不同      (上中下冊、卷N、第N冊、全N冊、套書、vol N…兩邊不同)→ 人看
  *       去括號後相同        (再拿掉各種括號和括號裡的字)                       → 高
+ *       一方多副標或叢書名  (一方包含另一方,且長的是「短的＋冒號／破折號＋字」
+ *                            或短的在冒號／破折號後面)                         → 人看
  *       一方包含另一方      (正規化或去括號後,短的 ≥ 4 字且 ≥ 長的一半)        → 高
  *       書名不同                                                               → 人看
  *     冊次那條擋在「去括號」「包含」前面(小布 12/17 必改 1:括號最常放上冊／下冊／全七冊,
  *     去括號會把「系統神學（上冊）」「系統神學（下冊）」當成同一本);
- *     包含改成 4 字＋一半(必改 2:「聖經｜聖經研讀本」「神學｜新約神學」2 字泛稱太寬)。
+ *     包含改成 4 字＋一半(必改 2:「聖經｜聖經研讀本」「神學｜新約神學」2 字泛稱太寬);
+ *     副標／叢書名形狀一律人看(複審必改:「曉風四書｜曉風四書：安全感」叢書對單冊,
+ *     跟「誠心所求｜誠心所求：…」書名對副標字面同形,不放寬)。
  *   - 判定欄:高 → 預填「併入」;人看 → 留白(--pairs 只認「併入」)
  */
 
@@ -110,12 +114,40 @@ function isbndup_title_match(?string $a, ?string $b): array
     if ($sa !== '' && $sa === $sb) return ['高', '去括號後相同'];
     foreach ([[$na, $nb], [$sa, $sb]] as [$x, $y]) {
         if ($x === '' || $y === '') continue;
-        $short = mb_strlen($x) <= mb_strlen($y) ? $x : $y;
-        $long  = $short === $x ? $y : $x;
+        $xShort = mb_strlen($x) <= mb_strlen($y);
+        $short = $xShort ? $x : $y;
+        $long  = $xShort ? $y : $x;
+        if (mb_strpos($long, $short) === false) continue;
+        // 必改(小布 12/17 複審):長的是「短的＋冒號／破折號＋其他字」或短的在冒號後面 → 人看。
+        // 叢書名對單冊(曉風四書｜曉風四書：安全感)和書名對副標(誠心所求｜誠心所求：…)字面同形,程式分不出來。
+        if (isbndup_subtitle_shape($xShort ? (string) $a : (string) $b, $xShort ? (string) $b : (string) $a)) {
+            return ['人看', '一方多副標或叢書名'];
+        }
         $ls = mb_strlen($short);
-        if ($ls >= 4 && $ls * 2 >= mb_strlen($long) && mb_strpos($long, $short) !== false) return ['高', '一方包含另一方'];
+        if ($ls >= 4 && $ls * 2 >= mb_strlen($long)) return ['高', '一方包含另一方'];
     }
     return ['人看', '書名不同'];
+}
+
+/** 冒號／破折號類分隔(全形半形冒號、各種破折號與連字號、波浪號) */
+const ISBNDUP_SEP_RE = '/[：:—―‒–\-－─━~～]+/u';
+
+/**
+ * 長書名用冒號／破折號切開後,有一段(去括號前或後)跟短書名一樣 → true。
+ * 「曉風四書：安全感」對「曉風四書」、對「安全感」都是 true。
+ */
+function isbndup_subtitle_shape(string $short, string $long): bool
+{
+    $parts = preg_split(ISBNDUP_SEP_RE, $long, -1, PREG_SPLIT_NO_EMPTY);
+    if (!is_array($parts) || count($parts) < 2) return false;
+    $ns = dm_norm($short);
+    $ss = isbndup_strip_brackets($short);
+    foreach ($parts as $p) {
+        $np = dm_norm($p);
+        if ($np === '') continue;
+        if ($np === $ns || ($ss !== '' && isbndup_strip_brackets($p) === $ss)) return true;
+    }
+    return false;
 }
 
 /**
@@ -125,7 +157,7 @@ function isbndup_title_match(?string $a, ?string $b): array
  *   rows:每一本重複書一列(欄位順序同 TSV,見 isbndup_header())
  *   stat:groups 撞號組、g2/g3plus 組大小、same_source 同來源組(整組降人看)、same_source_books 同來源組的書、
  *        same_source_rows 同來源降人看的列、cross 跨來源組、
- *        書名相同／冊次或套書不同／去括號後相同／一方包含另一方／書名不同／組內有同來源 逐筆、高／人看 逐筆
+ *        書名相同／冊次或套書不同／去括號後相同／一方多副標或叢書名／一方包含另一方／書名不同／組內有同來源 逐筆、高／人看 逐筆
  */
 function isbndup_build(array $books): array
 {
@@ -136,7 +168,7 @@ function isbndup_build(array $books): array
         $by[$isbn][] = $b;
     }
     $stat = ['groups' => 0, 'g2' => 0, 'g3plus' => 0, 'same_source' => 0, 'same_source_books' => 0, 'same_source_rows' => 0, 'cross' => 0,
-             '書名相同' => 0, '冊次或套書不同' => 0, '去括號後相同' => 0, '一方包含另一方' => 0, '書名不同' => 0, '組內有同來源' => 0,
+             '書名相同' => 0, '冊次或套書不同' => 0, '去括號後相同' => 0, '一方多副標或叢書名' => 0, '一方包含另一方' => 0, '書名不同' => 0, '組內有同來源' => 0,
              '高' => 0, '人看' => 0];
     $rows = [];
     ksort($by, SORT_STRING);
