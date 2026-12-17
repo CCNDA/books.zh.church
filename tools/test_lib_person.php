@@ -772,6 +772,80 @@ foreach ([
     ok($got === $want, "「{$in}」應得 [" . implode('｜', $want) . ']', '[' . implode('｜', $got) . ']');
 }
 
+
+echo "\n== 28. O／D／H 決定（小薇 2026-12-17 信 1a28444329d24e96） ==\n";
+$odh = [
+    ['41799', '山口升譯 (Higuchi, Masakatsu)', [['山口升', null, 'translator']]],
+    ['41823', '通口雅一著 (Higuchi, Masakatsu)', [['通口雅一', null, 'author']]],
+    ['41852', '桶口雃一著 (Higuchi, Masakatsu)', [['桶口雃一', null, 'author']]],
+    ['47732', '葛登麥克林著 (C. Wynanda)', [['葛登麥克林', null, 'author']]],
+    ['42995', '彭培剛法政牧師 (Stephen Cottrell, Sue May)', [['彭培剛', null, null]]],
+    ['48404', '王昭華/台語翻譯', [['王昭華', null, 'translator']]],
+    ['47738', '戴夫韓特.麥克馬宏著 (Dave Hunt & T. A. McMahon)', [['戴夫韓特', 'Dave Hunt', 'author'], ['麥克馬宏', 'T. A. McMahon', 'author']]],
+    ['45333', '古倫神父&吳信如合著 (Anselm Grün)', [['古倫', 'Anselm Grün', 'author'], ['吳信如', null, 'author']]],
+    ['44252', 'Matthew Linn , Dennis Linn & Sh Matthew Linn , Dennis Linn & Sheila Fabricant◎合著', [['Matthew Linn', null, null], ['Dennis Linn', null, null], ['Sheila Fabricant', null, null]]],
+    ['49375', 'Daniel W. Bloesch, James H. Burtness (trans.)', [['Daniel W. Bloesch', null, null], ['James H. Burtness', null, null]]],
+    ['49604', 'Paul Tillich, Carl E. Braaten (Edited)', [['Paul Tillich', null, null], ['Carl E. Braaten', null, null]]],
+    ['49723', 'L. Gregory Jones (Ed), Reinhard Hutter (Ed)', [['L. Gregory Jones', null, null], ['Reinhard Hutter', null, null]]],
+    ['50002', 'Tremper Longman III, Scot McKnight (general eds.)', [['Tremper Longman III', null, null], ['Scot McKnight', null, null]]],
+    ['50336', 'Jay P. Green, Sr. (Editor, Translator)', [['Jay P. Green, Sr.', null, null]]],
+    ['50466', 'Tremper Longman III,Scot McKnight(General Editors)', [['Tremper Longman III', null, null], ['Scot McKnight', null, null]]],
+    ['50803', 'Karl Elliger (Editor), Wilhelm Rudolph (Editor)', [['Karl Elliger', null, null], ['Wilhelm Rudolph', null, null]]],
+    ['50808', 'Sally Lloyd-Jones (Author), Jago (Illustrator)', [['Sally Lloyd-Jones', null, 'author'], ['Jago', null, 'illustrator']]],
+    ['50813', 'Robert K. Brown, Phiip W. Comfort (trans)', [['Robert K. Brown', null, null], ['Phiip W. Comfort', null, null]]],
+    ['51638', 'Chirs Freeman, Sandra Koop Harder 原著', [['Chirs Freeman', null, null], ['Sandra Koop Harder', null, null]]],
+    ['21815', '黃葉仲萍教授/陳達醫生/Christine Lummis', [['黃葉仲萍', null, null], ['陳達', null, null], ['Christine Lummis', null, null]]],
+    ['43260', '原文作者： Shaunti Feldhahn　譯者： 李明芝', [['Shaunti Feldhahn', null, 'author'], ['李明芝', null, 'translator']]],
+    ['45377', '王礽福/文 hong@home_bread/圖', [['王礽福', null, 'author'], ['hong@home_bread', null, 'illustrator']]],
+    ['42181', '蓋瑞·查普曼 (Gary Chapman) & 保羅·懷特 (Paul White) & 哈羅德·邁拉（Harold Myra）著', [['蓋瑞．查普曼', 'Gary Chapman', null], ['保羅．懷特', 'Paul White', null], ['哈羅德．邁拉', 'Harold Myra', null]]],
+    ['43253', '施如柏；原文作者：Robert L. Saucy Th.D.', [['施如柏', 'Robert L. Saucy', null]]],
+    ['44153', '亨利．墨瑞斯著 Dr. Henry M.Morris', [['亨利．墨瑞斯', 'Henry M. Morris', 'author']]],
+    ['44400', '韓力生 & 傑克森 合著 Walter Henrichsen & Gayle Jackson', [['韓力生', 'Walter Henrichsen', 'author'], ['傑克森', 'Gayle Jackson', 'author']]],
+    ['47743', '潘淑文. 崔薏萍\\譯 (Marcia B. Cherney & Susan A. Tynan)', [['潘淑文', null, 'translator'], ['崔薏萍', null, 'translator']]],
+    ['43146', '約翰．湯森德 Henry Cloud&John Townsend', [['Henry Cloud', null, null], ['約翰．湯森德', 'John Townsend', null]]],
+    ['44114', '昆布蘭 Philip D. Yancey & Brenda Quinn', [['Philip D. Yancey', null, null], ['昆布蘭', 'Brenda Quinn', null]]],
+    ['44307', '哈默絲 Richard J. Foster & Kathryn A. Helmers', [['Richard J. Foster', null, null], ['哈默絲', 'Kathryn A. Helmers', null]]],
+    ['44311', '邁可‧格林 R.Poul Srerens & Michoel Green', [['R. Paul Stevens', null, null], ['邁可．格林', null, null]]],
+    ['48303', '萊斯特．魯思Swee Hong Lim & Lester Ruth', [['Swee Hong Lim', null, null], ['萊斯特．魯思', 'Lester Ruth', null]]],
+    ['44309', '葛馬丁夫婦 Martin & Elizabeth Goldsmith', [['葛馬丁夫婦', 'Martin & Elizabeth Goldsmith', null]]],
+    ['44317', '麥格納夫婦 Francis ＆ Judith MacNutt', [['麥格納夫婦', 'Francis & Judith MacNutt', null]]],
+    ['42984', '甘路易·江妮安 (Louis A. Gamino/Ann Taylor Cooney)', [['甘路易', 'Louis A. Gamino', null], ['江妮安', 'Ann Taylor Cooney', null]]],
+];
+foreach ($odh as [$pid, $in, $want]) {
+    $got = array_map(fn($x) => [$x['name'], $x['name_en'], $x['role']], pn_split_names($in));
+    ok($got === $want, "{$pid} 小薇 12/17 決定", json_encode($got, JSON_UNESCAPED_UNICODE));
+}
+foreach ([
+    ['39666', '亨利‧墨瑞斯博士（Dr. Henry M. Morris）', '亨利．墨瑞斯', 'Henry M. Morris'],
+    ['35660', '麥喬治牧師(Rev George H Malkmus)', '麥喬治', 'George H Malkmus'],
+    ['34666', '關俊棠神父(Father Thomas Kwan Tsun-tong)', '關俊棠', 'Thomas Kwan Tsun-tong'],
+    ['48094', '陳宏文著 (Rev. Hong-Wen Chen)', '陳宏文', 'Hong-Wen Chen'],
+    ['39744', '惠特‧柯里斯威爾等（Whit Criswell et al.）', '惠特．柯里斯威爾', 'Whit Criswell'],
+    ['49002', '帕齊‧克萊蒙特等（Patsy Clairmont, et al.）', '帕齊．克萊蒙特', 'Patsy Clairmont'],
+    ['42852', '愛德華．韋爾契等 (Edward T. Welch etc.)', '愛德華．韋爾契', 'Edward T. Welch'],
+    ['43447', '馬有藻著 (DENNY Y.C.MA TH.D.)', '馬有藻', 'DENNY Y.C.MA'],
+    ['44796', '羅素．漢弗萊斯博士 (D.Russell Humphreys, PH.D)', '羅素．漢弗萊斯', 'D.Russell Humphreys'],
+    ['48100', '考門夫人著( Mrs. Charles E. Cowman)', '考門夫人', 'Mrs. Charles E. Cowman'],
+    ['42574', '黃慧貞編 (Wong Wai Ching, Angela)', '黃慧貞', 'Wong Wai Ching, Angela'],
+    ['47855', '偉爾曼等著 (David R. Veerman, M.Div. / James C.Galvin, Ed.D. /James C.Wilhoit, Ph.D. / Dary J. Lucas / Richard O)', '偉爾曼', null],
+    ['48366', '比爾．強生等著 (Pastor Beni Johnson & Bill Johnson)', '比爾．強生', null],
+    ['48374', '金科德合著 (Blackaby, King, Claude V.)', '金科德', null],
+    ['53061', '鄂爾等 (Robert D. Orr, David Schi)', '鄂爾', null],
+] as [$pid, $in, $wn, $we]) {
+    $got = pn_split_names($in);
+    ok(count($got) === 1 && $got[0]['name'] === $wn && $got[0]['name_en'] === $we, "{$pid} 原文名整理", json_encode(array_map(fn($x) => [$x['name'], $x['name_en']], $got), JSON_UNESCAPED_UNICODE));
+}
+foreach ([null => null, 'Dr. Rev. John Smith' => 'John Smith', 'Francis Chan' => 'Francis Chan', 'Drew Dyck' => 'Drew Dyck', 'Fred Craddock' => 'Fred Craddock', 'Jane Doe, Ph.D.' => 'Jane Doe', 'Thomas H. Green, S.J.' => 'Thomas H. Green', 'Fr. Leo Thomas, O. P.' => 'Leo Thomas', 'Dr. med. Michael Nehls' => 'Michael Nehls', 'Charles D. Myers Jr.' => 'Charles D. Myers Jr.', 'Gary Ezzo, Robert Bucknam' => null, 'Bishop Knop' => 'Bishop Knop', 'John Bishop' => 'John Bishop', 'Joseph' => 'Joseph', 'Michael Kennedy ， S.J.' => 'Michael Kennedy', 'Gary Chapman,PhD' => 'Gary Chapman', 'Wong Wai Ching, Angela' => 'Wong Wai Ching, Angela', 'A B / C D' => null] as $in => $want) {
+    $in = $in === '' ? null : $in;
+    ok(pn_b2_clean_en($in) === $want, 'pn_b2_clean_en(' . var_export($in, true) . ')', var_export(pn_b2_clean_en($in), true));
+}
+
+// 夫婦一列（小薇 H-d）：中文名是「某某夫婦」時，兩人的原文名照存
+$cp = pn_split_names('王大明夫婦 (John & Mary Wang)');
+ok(count($cp) === 1 && $cp[0]['name'] === '王大明夫婦' && $cp[0]['name_en'] === 'John & Mary Wang', '夫婦一列 name_en 照存', json_encode($cp, JSON_UNESCAPED_UNICODE));
+$cp = pn_split_names('王大明 (John & Mary Wang)');
+ok(count($cp) === 1 && $cp[0]['name_en'] === null, '不是夫婦、原文名是兩人 → 不存', json_encode($cp, JSON_UNESCAPED_UNICODE));
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);

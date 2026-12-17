@@ -1041,6 +1041,42 @@ const PN_NAME_OVERRIDES = [
     '慈聲編輯'         => ['慈聲'],           // 46690 出版社編輯部（keep_org）
     '本社編輯'         => [],                 // 53345 沒有出處名稱，不是人名（delete）
     '蔡寶瓊.胡露茜.阮美賢.麥明儀.未圓小組合編' => ['蔡寶瓊.胡露茜.阮美賢.麥明儀.未圓小組'], // 19204 小組名（keep_org），原樣保留
+    // ── 2026-12-17 小薇 O／D／H 決定（信 1a28444329d24e96，Asana 1219127514854892）：值可以是 [名字, name_en, role] ──
+    '山口升譯 (Higuchi, Masakatsu)' => [['山口升', null, 'translator']],   // 41799 O Higuchi：各自剝，name_en 不存、不合併
+    '通口雅一著 (Higuchi, Masakatsu)' => [['通口雅一', null, 'author']],   // 41823 O Higuchi：各自剝，name_en 不存、不合併
+    '桶口雃一著 (Higuchi, Masakatsu)' => [['桶口雃一', null, 'author']],   // 41852 O Higuchi：各自剝，name_en 不存、不合併
+    '葛登麥克林著 (C. Wynanda)' => [['葛登麥克林', null, 'author']],   // 47732 O 中英對不上：剝「著」，name_en 不存
+    '彭培剛法政牧師 (Stephen Cottrell, Sue May)' => [['彭培剛', null, null]],   // 42995 O 兩邊都不對：「法政牧師」是職稱
+    '王昭華/台語翻譯' => [['王昭華', null, 'translator']],   // 48404 O 兩邊都不對：「台語翻譯」是角色
+    '戴夫韓特.麥克馬宏著 (Dave Hunt & T. A. McMahon)' => [['戴夫韓特', 'Dave Hunt', 'author'], ['麥克馬宏', 'T. A. McMahon', 'author']],   // 47738 O 兩邊都不對：是兩個人
+    '古倫神父&吳信如合著 (Anselm Grün)' => [['古倫', 'Anselm Grün', 'author'], ['吳信如', null, 'author']],   // 45333 O 照 lib；原文名是古倫的、不是吳信如的
+    'Matthew Linn , Dennis Linn & Sh Matthew Linn , Dennis Linn & Sheila Fabricant◎合著' => [['Matthew Linn', null, null], ['Dennis Linn', null, null], ['Sheila Fabricant', null, null]],   // 44252 D 來源重複貼了一次，去重成三人
+    'Daniel W. Bloesch, James H. Burtness (trans.)' => [['Daniel W. Bloesch', null, null], ['James H. Burtness', null, null]],   // 49375 D 英文多人
+    'Paul Tillich, Carl E. Braaten (Edited)' => [['Paul Tillich', null, null], ['Carl E. Braaten', null, null]],   // 49604 D 英文多人
+    'L. Gregory Jones (Ed), Reinhard Hutter (Ed)' => [['L. Gregory Jones', null, null], ['Reinhard Hutter', null, null]],   // 49723 D 英文多人
+    'Tremper Longman III, Scot McKnight (general eds.)' => [['Tremper Longman III', null, null], ['Scot McKnight', null, null]],   // 50002 D 英文多人
+    'Jay P. Green, Sr. (Editor, Translator)' => [['Jay P. Green, Sr.', null, null]],   // 50336 D 一個人（Sr. 是稱謂）
+    'Tremper Longman III,Scot McKnight(General Editors)' => [['Tremper Longman III', null, null], ['Scot McKnight', null, null]],   // 50466 D 英文多人
+    'Karl Elliger (Editor), Wilhelm Rudolph (Editor)' => [['Karl Elliger', null, null], ['Wilhelm Rudolph', null, null]],   // 50803 D 英文多人
+    'Sally Lloyd-Jones (Author), Jago (Illustrator)' => [['Sally Lloyd-Jones', null, 'author'], ['Jago', null, 'illustrator']],   // 50808 D 英文多人（Jago 單字也是人）
+    'Robert K. Brown, Phiip W. Comfort (trans)' => [['Robert K. Brown', null, null], ['Phiip W. Comfort', null, null]],   // 50813 D 英文多人
+    'Chirs Freeman, Sandra Koop Harder 原著' => [['Chirs Freeman', null, null], ['Sandra Koop Harder', null, null]],   // 51638 D 英文多人
+    '黃葉仲萍教授/陳達醫生/Christine Lummis' => [['黃葉仲萍', null, null], ['陳達', null, null], ['Christine Lummis', null, null]],   // 21815 H-b 英文的人也建
+    '原文作者： Shaunti Feldhahn　譯者： 李明芝' => [['Shaunti Feldhahn', null, 'author'], ['李明芝', null, 'translator']],   // 43260 H-b 英文的人也建
+    '王礽福/文 hong@home_bread/圖' => [['王礽福', null, 'author'], ['hong@home_bread', null, 'illustrator']],   // 45377 H-b 英文的人也建
+    '蓋瑞·查普曼 (Gary Chapman) & 保羅·懷特 (Paul White) & 哈羅德·邁拉（Harold Myra）著' => [['蓋瑞．查普曼', 'Gary Chapman', null], ['保羅．懷特', 'Paul White', null], ['哈羅德．邁拉', 'Harold Myra', null]],   // 42181 H-a 存 name_en
+    '施如柏；原文作者：Robert L. Saucy Th.D.' => [['施如柏', 'Robert L. Saucy', null]],   // 43253 H-a 存 name_en
+    '亨利．墨瑞斯著 Dr. Henry M.Morris' => [['亨利．墨瑞斯', 'Henry M. Morris', 'author']],   // 44153 H-a 存 name_en
+    '韓力生 & 傑克森 合著 Walter Henrichsen & Gayle Jackson' => [['韓力生', 'Walter Henrichsen', 'author'], ['傑克森', 'Gayle Jackson', 'author']],   // 44400 H-a 存 name_en
+    '潘淑文. 崔薏萍\\譯 (Marcia B. Cherney & Susan A. Tynan)' => [['潘淑文', null, 'translator'], ['崔薏萍', null, 'translator']],   // 47743 H-a 照建議：兩位譯者（英文是原作者另兩人，不建）
+    '約翰．湯森德 Henry Cloud&John Townsend' => [['Henry Cloud', null, null], ['約翰．湯森德', 'John Townsend', null]],   // 43146 H-c 第一作者用英文名建
+    '昆布蘭 Philip D. Yancey & Brenda Quinn' => [['Philip D. Yancey', null, null], ['昆布蘭', 'Brenda Quinn', null]],   // 44114 H-c 第一作者用英文名建
+    '哈默絲 Richard J. Foster & Kathryn A. Helmers' => [['Richard J. Foster', null, null], ['哈默絲', 'Kathryn A. Helmers', null]],   // 44307 H-c 第一作者用英文名建
+    '邁可‧格林 R.Poul Srerens & Michoel Green' => [['R. Paul Stevens', null, null], ['邁可．格林', null, null]],   // 44311 H-c 第一作者用英文名建（更正原文錯字 R. Paul Stevens）；格林原文拼錯，name_en 不存
+    '萊斯特．魯思Swee Hong Lim & Lester Ruth' => [['Swee Hong Lim', null, null], ['萊斯特．魯思', 'Lester Ruth', null]],   // 48303 H-c 第一作者用英文名建
+    '葛馬丁夫婦 Martin & Elizabeth Goldsmith' => [['葛馬丁夫婦', 'Martin & Elizabeth Goldsmith', null]],   // 44309 H-d 夫婦留一列
+    '麥格納夫婦 Francis ＆ Judith MacNutt' => [['麥格納夫婦', 'Francis & Judith MacNutt', null]],   // 44317 H-d 夫婦留一列
+    '甘路易·江妮安 (Louis A. Gamino/Ann Taylor Cooney)' => [['甘路易', 'Louis A. Gamino', null], ['江妮安', 'Ann Taylor Cooney', null]],   // 42984 拆兩人、name_en 各存
 ];
 
 /** 一組片段是不是「每段都是常見姓氏開頭的 2-3 字中文」（至少兩段） */
@@ -1134,6 +1170,36 @@ function pn_b2_alias(string $s): array
         return [$m[1], trim($m[2])];
     }
     return [$s, null];
+}
+
+/**
+ * 原文名整理（小薇 2026-12-17：對不上就不存，寧缺）→ 乾淨的一個人名，或 null
+ *   - 前面的稱謂 Dr.／Rev.／Pastor／Father／Fr.／Prof. 剝掉（Mrs. 留著：「考門夫人」就是 Mrs. Charles E. Cowman）
+ *   - 後面的 et al.／etc.、學位 Ph.D.／Th.D.／D.Min.／M.Div.／Ed.D.、修會 S.J.／O.P.／O.S.B. 剝掉（Jr.／Sr.／III 是名字的一部分，留著）
+ *   - 剝完還看得出好幾個人（/ & ＆ and、三段以上逗號、逗號兩邊各兩個字以上）→ null
+ *     「Wong Wai Ching, Angela」「Higuchi, Masakatsu」是姓, 名 → 留著
+ *   - 中文名是「某某夫婦」→ 不做多人判斷（name_en 本來就是兩人，例 Martin & Elizabeth Goldsmith）
+ *   ★ 只在**輸出時**整理；判斷「帶原文名的譯名是一個人」照用原始 name_en，不然點會被拿去切人
+ */
+function pn_b2_clean_en(?string $en, string $cn = ''): ?string
+{
+    if ($en === null) return null;
+    $s = trim($en);
+    $s = preg_replace('/^(?:(?:Dr|Rev|Pastor|Father|Fr|Prof|med)\.?\s+)+/i', '', $s);
+    do {
+        $prev = $s;
+        $s = preg_replace('/[\s,\x{FF0C}]+(?:et\s+al\.?|etc\.?)$/iu', '', $s);
+        $s = preg_replace('/[\s,\x{FF0C}]+(?:Ph\.?\s?D\.?|Th\.?\s?D\.?|D\.?\s?Min\.?|M\.?\s?Div\.?|Ed\.?\s?D\.?|S\.?\s?J\.?|O\.?\s?P\.?|O\.?\s?S\.?\s?B\.?)$/iu', '', $s);
+        $s = trim(preg_replace('/[\s\x{3000},\x{FF0C}]+$/u', '', $s));
+    } while ($s !== $prev);
+    if ($s === '') return null;
+    // 夫婦一列（小薇 H-d：留「某某夫婦」、name_en 存原文）→ 兩人的寫法照存
+    if (preg_match('/\x{592B}[\x{5A66}\x{5987}]$/u', $cn)) return $s;
+    if (preg_match('/[\/&\x{FF06}]|\sand\s/iu', $s)) return null;
+    $parts = array_map('trim', explode(',', $s));
+    if (count($parts) >= 3) return null;
+    if (count($parts) === 2 && str_word_count($parts[0]) >= 2 && str_word_count($parts[1]) >= 2) return null;
+    return $s;
 }
 
 /**
@@ -1331,7 +1397,9 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
     if ($raw !== null && array_key_exists($k = trim(decode_person_entities($raw)), PN_NAME_OVERRIDES)) {
         $out = [];
         foreach (PN_NAME_OVERRIDES[$k] as $nm) {
-            $out[] = ['name' => $nm, 'credit' => $k, 'role' => null, 'kind' => 'override', 'hold' => [], 'name_en' => null];
+            // 2026-12-17：值可以是字串（只有名字），或 [名字, name_en, role]（role null = 沿用欄位本身的角色）
+            [$n0, $en0, $ro0] = is_array($nm) ? $nm + [null, null, null] : [$nm, null, null];
+            $out[] = ['name' => $n0, 'credit' => $k, 'role' => $ro0, 'kind' => 'override', 'hold' => [], 'name_en' => $en0];
         }
         return $out;
     }
@@ -1373,7 +1441,7 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
                 'role'    => $role,
                 'kind'    => $n['kind'],
                 'hold'    => $n['hold'],
-                'name_en' => $nameEn,             // 2026-12-16：原文名（呼叫端新建 persons 時寫 name_en）；沒有就 null
+                'name_en' => pn_b2_clean_en($nameEn, $name),   // 2026-12-16：原文名（新建 persons 時寫 name_en）；2026-12-17 起整理過、多人不存
             ];
         }
     }
