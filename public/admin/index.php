@@ -20,6 +20,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/app/lib/db.php';
 require dirname(__DIR__, 2) . '/app/lib/cf_access.php';
 require dirname(__DIR__, 2) . '/app/lib/release.php';
+require dirname(__DIR__, 2) . '/app/lib/admin_nav.php';
 
 header('Cache-Control: no-store');
 header('X-Frame-Options: DENY');
@@ -33,7 +34,7 @@ const SOURCE_LABELS = ['campus' => '校園書房', 'logos' => '基道', 'elim' =
                        'wdbook' => '微讀書城', 'methodist' => '衛理書房', 'osb' => '格子外面', 'taosheng' => '道聲',
                        'cclm' => '橄欖華宣', 'cosmiccare' => '宇宙光', 'mezu' => '真哪噠', 'twgbr' => '福音書房',
                        'pctpress' => '教會公報社', 'tiendao' => '天道書樓', 'btproduct' => '突破機構',
-                       'bappress' => '浸信會出版社', 'akow' => '麥種傳道會', 'ustiendao' => '天道北美'];
+                       'bappress' => '浸信會出版社', 'akow' => '麥種傳道會', 'ustiendao' => '天道北美', 'tecman' => 'Tecman'];
 const PAGE_SIZE = 30;
 
 function e(mixed $s): string
@@ -160,8 +161,10 @@ function set_published(PDO $pdo, int $bookId, string $decision, string $reason, 
 function deny_page(int $code, string $msg): never
 {
     http_response_code($code);
-    echo '<!DOCTYPE html><meta charset="utf-8"><title>後台</title><p style="font:16px sans-serif;margin:2em">'
-        . e($msg) . '</p>';
+    // 無障礙驗收（M2-4）：補 lang、main、h1，讀屏才知道語言與這頁在說什麼
+    echo '<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>後台</title>'
+        . '<main style="font:16px sans-serif;margin:2em"><h1 style="font-size:1.25em">屬靈共同書目後台</h1><p>'
+        . e($msg) . '</p></main>';
     exit;
 }
 
@@ -422,7 +425,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
 <header>
   <div class="hd-inner">
     <h1 class="hd-title serif"><a href="/admin/"><img class="brand-logo" src="/assets/logo-books.svg" alt="" aria-hidden="true">屬靈共同書目 <small>後台</small></a></h1>
-    <nav class="hd-nav" aria-label="後台頁面"><a href="/admin/dup.php">重複書複核</a> ・ <a href="/admin/editions.php">簡繁對照確認</a> ・ <a href="/" target="_blank" rel="noopener">回前台 ↗</a> ・ <?= e($me) ?></nav>
+    <?= admin_nav('index', $me, $pdo) ?>
   </div>
 </header>
 <main id="main">

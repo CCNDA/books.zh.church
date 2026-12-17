@@ -30,6 +30,64 @@
 - 測試：tools/test_lib_person.php 第 28～32 節；舊測試 4 條改成新行為（& 現在會切）
 - 括號裡的原文名依序配回每個人：「斯托得 & 康納利 （John Stott & Douglas Connelly）」→「斯托得 （John Stott）」「康納利 （Douglas Connelly）」；括號外 N 人、括號裡剛好 N 個英文全名才配（認 ( （ [ ［ 【）；「、」切法配不上維持現狀，& 與逗號配不上**整串不切**交人工（「古倫神父&吳信如合著 (Anselm Grün)」）；括號裡 N 個不同姓的英文名時，中文看起來像夫妻同姓也照切（測試第 29、30 節）
 
+### 會員登入（M2-1；Asana 1218124736678630）
+- 新增：用台灣聖經網帳號登入（SSO）、「我的帳號」頁（/me.php）、刪除帳號；每頁右上角「會員登入」
+- 只存台灣聖經網會員編號、暱稱、頭像、登入時間；不存 Email、密碼
+- 安全：簽章 DER／JOSE 都收但只收標準編碼；同一張 token 只收一次（sso_seen）；回呼網址不進 access log
+- 安全：從台灣聖經網回來後先顯示「要用〈暱稱＋頭像〉登入嗎？」，本人按確認（POST 帶本站隨機碼）才登入，防登入 CSRF（/login_confirm.php；小布 12/15 審查）
+- 上線要：先跑 database/migrations/2026-11-28_members.sql；正式機 nginx 設定要手動加回呼那段（見 PR 說明）
+
+## [1.28.1] - 2026-12-14
+
+### 搜尋：關鍵字裡的 % _ \ 當一般字元、只打連字號不再配到全部書（PR #36、#38；Asana 1221187200651286、1221216228609436）
+- public/api/index.php：LIKE 比對前跳脫 % _ \（ESCAPE），q=% 從配到全部 53,036 本變成只配真的含 % 的書
+- 關鍵字只有連字號（「-」「--」）時照字面比對，不再因為正規化後變空字串而回全部書；帶連字號的 ISBN 照樣找得到
+- tests/test_search_api_dev.sh：開發庫唯讀實測 6 項
+
+### 書名尾巴的「缺貨／絕版」剝掉，改寫成版本的庫存狀態（PR #39；Asana 1221191350167065）
+- tools/lib_title.php strip_title_stock()：缺貨／售完 → OutOfStock，絕版／斷版 → Discontinued；只剝四種位置，不確定一律 hold
+- tools/import.php：新版本寫 formats_prices 時一併寫 availability
+- tools/title_stock_fix.php：既有資料產 fix.sql／revert.sql／報表；正式庫照 ccnda-db-run 試跑再 --commit
+- tests/test_title_stock.php
+
+
+### 購書管道：新加坡 Tecman 書房（只補 13 本中文書的購書連結；Asana 1220591860639661）
+- 熊叔叔 12/11「乙 只替幾十本中文書補購書連結」：不做完整 Tecman 爬蟲。Tecman 全站 1,420 件、中文 66 件（書 13、其餘聖經與禮品），只有 5 件寫 ISBN；用 ISBN／聖經貨號／書名＋作者人工對好 13 本一對一的（tools/tecman_links.tsv）
+- tools/tecman_links.php 讀清單產 SQL（新增 source=tecman 的 edition＋購書連結＋新幣價格＋ISBN13；冪等），正式庫照 ccnda-db-run 試跑再 --commit
+- 書目頁、API、後台登錄來源名稱「Tecman 書房(新加坡)」、地區「新加坡」，排在天道北美之後
+- 另有 7 本（書目網重複書、要挑簡繁版本、可能對錯）先不接，交小霏挑
+
+
+## [1.28.0] - 2026-12-08
+
+### 每日新品：浸信會出版社併入每日排程（Asana 1219037200315460）
+
+9/25 收錄的第十八個來源（shop.bappress.org）一直不在每日排程裡，站上那批書從那天起沒有再更新過，而且 cron、log 都看不出來。
+
+- crawler/new_arrivals.py 加 `--source bappress`（collect_bappress）：掃所有分類的第 1 頁收貨號 → 跟 master 比 → 只抓新貨號的商品頁。不用 bappress_crawler.collect_new()（它會把第 1 頁上一千多個貨號各抓一次商品頁，約 1 小時）
+  - 分類清單存快取 crawler/data/bappress_cats.json，7 天重探一次（探一次要試 250 個編號，約 10 分鐘）；重探結果比舊的少兩成以上就沿用舊的
+  - 這些都算失敗（結束碼 2），不當成「沒新書」：master 是空的、拿不到分類清單、一個貨號都沒讀到、過半分類抓不到、新貨號超過 150 個（`--max-pages` 可以臨時調高）
+  - 新書的分類用數字 id（第 1 頁歸屬＋商品頁分類欄對回 id）；重複建檔（-D 貨號）與同 ISBN 版本標註沿用 bappress_crawler.mark_dup_and_variants，只標在新的那一筆上
+- crawler/daily_new.sh：
+  - `run_source bappress`、`apply_map 浸信會出版社`
+  - **匯入前守門**（guard_delta／import_delta）：列在 `GUARD_SOURCES`（預設只有 bappress）的來源，delta 先過 tools/check_new_books.php `--split`，書名在站上找得到的切到 `_guard_hold.jsonl`（不匯入，另出 `_guard_hold.tsv` 對照表），其餘才匯入。有擱置時摘要記 `guard:dup:bappress` fail（會進警報信）；守門工具不在或執行失敗＝不匯入、delta 保留。逾時後匯入那條路也一樣先過守門。其他來源的行為不變
+- 測試：tools/test_bappress_daily.py 32 項（不連網，已加進 CI）；tests/test_daily_new.sh 加第 10 段 17 項（守門：擱置、工具壞掉、工具不在、逾時、全部擱置）
+
+#### 已知限制
+
+- 「掃第 1 頁」抓得到最近出版的新書（離線檢定：master 裡 2026-07 以後出版的 9 本都在某個分類第 1 頁），但新上架的舊書若排在分類深處看不到；12/5 留了第 1 頁快照，上線一週後再比一次
+- 新商品讓既有商品的標記該改時（例如新上了另一個顏色的版本），既有那筆的購書連結標註不會自動補，log 會印 `[需人工看]`
+- 站方有兩個分類同名（「讀經/研經」）：新書若屬於其中一個、又沒排在那個分類的第 1 頁，就對不回 id，少掛那一個分類（12/5 開發機試跑 3 本裡有 1 本這樣；其餘分類與 10/21 全量結果相同）
+- 商品頁一直解析不到書名的貨號，每天會重抓一次（沒有接 ParseSkip）
+- 被守門擱置的書已經寫進 master，隔天不會再出現；`_guard_hold.tsv` 是唯一的紀錄，要人看過再決定要不要手動匯入
+
+#### 部署（主機）
+
+沒有資料庫變更。主機 crawler/data/bappress_books.jsonl 是 9/22 的檔（3,833 筆），比開發機 10/21 重抓的少 MB006、MB007 兩個貨號，所以上線後第一輪會把這兩本當新貨號送進守門。第一輪也會重探分類清單（多約 10 分鐘）。
+
+### 匯入與找重複（PR #40）
+- 沒有 ISBN 的書比書名時，「修訂版／增訂版／二版…」放的位置不同也比得上（例：「氧OXYGEN-靈修系列10(修訂版)」與「《氧Oxygen》靈修系列修訂版10」）。只改位置、不刪版次詞，初版和修訂版仍然分開。
+
 
 ## [1.27.3] - 2026-12-06
 

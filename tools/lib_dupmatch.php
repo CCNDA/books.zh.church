@@ -16,6 +16,32 @@ function dm_norm(?string $s): string
     return mb_strtolower(preg_replace('/[\s\p{P}\p{S}]+/u', '', (string) $s), 'UTF-8');
 }
 
+/** 書名裡的版次詞(2026-12-07,Asana 1221227925748198)。長的寫在前面:「全新修訂版」不能先被「新版」吃掉。 */
+const DM_EDITION_RE = '/(?:全新修訂版|增訂新版|修訂新版|修訂版|增訂版|修訂本|增訂本|新版|再版|二版|三版|典藏版|紀念版|第[一二三四五六七八九十0-9]+版)/u';
+
+/** 版次詞抽出來排到書名最後(只改位置,不刪):
+ *  「氧OXYGEN-靈修系列10(修訂版)」與「《氧Oxygen》靈修系列修訂版10」、
+ *  「新約導論：…(增訂版)」與「新約導論(增訂版)--…」才比得上。
+ *  ★ 不刪掉版次詞:books_dev 試過刪掉,會多併 349 對,其中 167 對兩邊 ISBN 不同(初版併進修訂版)。
+ *  只改位置多併 13 對,逐一看過都是同一本(評估:NAS DD-code\books.zh.church\review\20261207-title-edition-norm)。 */
+function dm_title_edition_last(?string $s): string
+{
+    $s = (string) $s;
+    if (!preg_match_all(DM_EDITION_RE, $s, $m)) {
+        return $s;
+    }
+    $eds = $m[0];
+    sort($eds, SORT_STRING);
+    return preg_replace(DM_EDITION_RE, '', $s) . implode('', $eds);
+}
+
+/** 書名比對鍵:先去空白標點、轉小寫,再把版次詞移到最後
+ *  (順序不能反:「修 訂版」中間有空白時,先移會比不到,原本相同的兩個鍵反而變不同——小布 12/7 審查) */
+function dm_title_key(?string $s): string
+{
+    return dm_title_edition_last(dm_norm($s));
+}
+
 /** 第一作者(分隔符與 merge_duplicate_books.php first_author() 相同) */
 function dm_first_author(?string $raw): string
 {

@@ -282,7 +282,7 @@ function fuzzy_key(?string $title, ?string $firstAuthor): ?string
     // 2026-12-07:第一作者先去掉括號內容(原文名「(Gordon D.Fee)」、國籍「(美)」)再比,見 lib_person.php pn_fuzzy_author()
     $firstAuthor = pn_fuzzy_author($firstAuthor);
     $n = fn($s) => mb_strtolower(preg_replace('/[\s\p{P}\p{S}]+/u', '', $s), 'UTF-8');
-    return $n($title) . '|' . $n($firstAuthor);
+    return dm_title_key($title) . '|' . $n($firstAuthor);   // 2026-12-07:書名的版次詞移到最後(lib_dupmatch)
 }
 
 /** 去掉書名尾端的簡繁標記,讓「基督徒的信仰／简」與「基督徒的信仰」可比字數 */
@@ -400,13 +400,17 @@ function map_record(string $source, array $r): array
     // 僅 elim 適用,避免影響其他來源既有行為。原始字串仍完整保留於 *_raw 與 extra。
     $names = fn(?string $s): array => split_names(
         $source === 'elim' && $s !== null ? str_replace('/', '、', $s) : $s);
+    $ts = strip_title_stock(strip_title_promo(tidy($r['title'] ?? null))['clean']);
     $m = [
         // ★ 2026-09-29:剝掉站方寫進商品名稱的促銷詞(（新書79折）、(特價)、【瑕疵…】…)。
         //   書名是 fuzzy_key() 的輸入,促銷尾註會讓跨站比對比不中 → 站上長出重複書
         //   (已實測:79674↔45452↔83271、79675↔102456、88945↔62842)。
         //   規則不確定時 strip_title_promo() 回 hold 並退回原值,**絕不半套**。
         //   站方原始書名不必另存:$extraRec = $raw 整筆進 books.extra[來源],原值一直在。
-        'title'          => cap(strip_title_promo(tidy($r['title'] ?? null))['clean'], 255),
+        // ★ 2026-12-06:再剝書名尾巴的庫存備註（--缺貨、(絕版)…），剝下來的詞放 stock，
+        //   第 6 步寫進這個版本的 formats_prices.availability（Asana 1221191350167065）。
+        'title'          => cap($ts['clean'], 255),
+        'stock'          => $ts['stock'],
         'original_title' => cap(tidy($r['title_en'] ?? null), 255),
         'authors'        => $names($r['authors_raw'] ?? null),
         'translators'    => $names($r['translators_raw'] ?? null),
@@ -504,7 +508,7 @@ foreach ($pdo->query(
        LEFT JOIN publishers p ON p.publisher_id = e.publisher_id
       WHERE b.is_published = 1
       GROUP BY b.book_id") as $r) {
-    $t = dm_norm($r['title']);
+    $t = dm_title_key($r['title']);
     if ($t === '') continue;
     foreach (array_filter(explode(',', (string) $r['pubs'])) as $g) {
         $tpMap["$t|$g"][] = [(int) $r['book_id'], $r['author'], $r['isbn13'] ?: null, explode(',', (string) $r['srcs'])];
@@ -517,7 +521,7 @@ foreach ($pdo->query(
  */
 function title_publisher_match(array $tpMap, array $pubGroup, array $m, string $source, bool $isEbook): ?int
 {
-    $t = dm_norm($m['title'] ?? '');
+    $t = dm_title_key($m['title'] ?? '');
     $g = $pubGroup[$m['publisher'] ?? ''] ?? null;
     if ($t === '' || $g === null) return null;
     $hits = [];
@@ -740,8 +744,8 @@ while (($line = fgets($fh)) !== false) {
         $fk = fuzzy_key($m['title'], $m['authors'][0]['name'] ?? null);
         if ($fk) { $fuzzyMap[$fk] = $bookId; $fuzzyWho[$fk] = $m['authors'][0]['name'] ?? null; }
         $tpg = $pubGroup[$m['publisher'] ?? ''] ?? null;
-        if ($tpg !== null && dm_norm($m['title']) !== '') {
-            $tpMap[dm_norm($m['title']) . "|$tpg"][] = [$bookId, $m['authors_raw'], $m['isbn13'] ?: null, [$source]];
+        if ($tpg !== null && dm_title_key($m['title']) !== '') {
+            $tpMap[dm_title_key($m['title']) . "|$tpg"][] = [$bookId, $m['authors_raw'], $m['isbn13'] ?: null, [$source]];
         }
     } else {
         // 合併:只補空欄,不覆蓋;extra 增鍵;buy_links 追加
@@ -857,10 +861,12 @@ while (($line = fgets($fh)) !== false) {
     // 6. 價格(各站幣別;電子書記 ebook)
     if ($m['price'] !== null && is_numeric($m['price'])) {
         $st = $pdo->prepare(
-            "INSERT INTO formats_prices (edition_id, media_type, price, currency)
-             VALUES (:e, :mt, :p, :c)");
+            "INSERT INTO formats_prices (edition_id, media_type, price, currency, availability)
+             VALUES (:e, :mt, :p, :c, :av)");
         $st->execute([':e' => $editionId, ':mt' => $isEbook ? 'ebook' : 'print',
-                      ':p' => $m['price'], ':c' => $m['currency']]);
+                      ':p' => $m['price'], ':c' => $m['currency'],
+                      // 小布 12/8 審 PR #39 ②：書名備註寫的是紙本庫存，電子書不跟著標缺貨／絕版
+                      ':av' => $isEbook ? null : $m['stock']]);
     }
 
     // 7. 來源連結(版本層;天恩電子書標示「天恩出版社(電子書)」)
