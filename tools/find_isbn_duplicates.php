@@ -10,7 +10,7 @@ declare(strict_types=1);
  * 小霏抽樣 80 組約一半要靠 ISBN 分組(R-faye-1215-01)。合併工具本身不改:
  * 這支產 --pairs 吃的 TSV,人看過再交 --pairs 合併(併的時候照樣寫 book_redirects 轉址)。
  *
- * ═══ 規則 ═══ 見 tools/lib_isbndup.php(同來源整組排除;高信心預填「併入」;書名不同留白給人看)
+ * ═══ 規則 ═══ 見 tools/lib_isbndup.php(同來源整組降人看;冊次／套書不同降人看;高信心預填「併入」;其餘留白給人看)
  *
  * ═══ 輸出 ═══
  * crawler/data/isbn_dup_review.tsv(UTF-8 with BOM,Excel 可直開),前 7 欄與 --pairs 相容。
@@ -56,8 +56,8 @@ foreach ($rows as $r) {
 fclose($fh);
 
 echo "ISBN 撞號:{$s['groups']} 組(2 本 {$s['g2']}、3 本以上 {$s['g3plus']})\n";
-echo "同來源排除:{$s['same_source']} 組({$s['same_source_books']} 本,不併)；跨來源:{$s['cross']} 組\n";
-echo "逐筆:書名相同 {$s['書名相同']}、去括號後相同 {$s['去括號後相同']}、一方包含另一方 {$s['一方包含另一方']}、書名不同 {$s['書名不同']}\n";
+echo "同來源:{$s['same_source']} 組({$s['same_source_books']} 本)整組降人看 {$s['same_source_rows']} 列；跨來源:{$s['cross']} 組\n";
+echo "逐筆:書名相同 {$s['書名相同']}、冊次或套書不同 {$s['冊次或套書不同']}、去括號後相同 {$s['去括號後相同']}、一方包含另一方 {$s['一方包含另一方']}、書名不同 {$s['書名不同']}、組內有同來源 {$s['組內有同來源']}\n";
 echo "高(預填併入){$s['高']}、人看(留白){$s['人看']}；清單 " . count($rows) . " 列\n";
 echo "清單:{$out}\n";
 echo "人看過後:php tools/merge_duplicate_books.php --pairs={$out} --dry-run\n";
