@@ -18,6 +18,7 @@
 - 只存台灣聖經網會員編號、暱稱、頭像、登入時間；不存 Email、密碼
 - 安全：簽章 DER／JOSE 都收但只收標準編碼；同一張 token 只收一次（sso_seen）；回呼網址不進 access log
 - 安全：從台灣聖經網回來後先顯示「要用〈暱稱＋頭像〉登入嗎？」，本人按確認（POST 帶本站隨機碼）才登入，防登入 CSRF（/login_confirm.php；小布 12/15 審查）
+- 確認頁自己送 CSP frame-ancestors 'none'＋X-Frame-Options: DENY（不只靠 nginx 全站標頭）；確認頁加「如果你剛才沒有按「會員登入」，請按「不是我」」；測試補登入換 session id、CSRF 輪替、登出沒帶／帶錯 CSRF 回 400（小布 12/16 複審建議）
 - 上線要：先跑 database/migrations/2026-11-28_members.sql；正式機 nginx 設定要手動加回呼那段（見 PR 說明）
 
 ## [1.28.1] - 2026-12-14

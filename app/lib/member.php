@@ -83,10 +83,9 @@ function member_clean_avatar($u): ?string
 }
 
 /**
- * 處理台灣聖經網回呼：成功回 member_id；失敗回 null，$why 寫原因（只進 log）。
- * $pubkey 只給測試用（正式一律用寫死的公鑰）。
+ * 回呼：驗 token，成功只記「待確認」（不登入、不寫會員表），回傳要顯示的暱稱、頭像；
+ * 失敗回 null，$why 寫原因（只進 log）。$pubkey 只給測試用（正式一律用寫死的公鑰）。
  */
-/** 回呼：驗 token，成功只記「待確認」（不登入、不寫會員表），回傳要顯示的暱稱、頭像；失敗回 null */
 function member_handle_callback(string $token, int $clientId, int $now, ?string &$why = null, string $pubkey = TWSSO_PUBLIC_KEY): ?array
 {
     $pending = (int) ($_SESSION['sso_pending_until'] ?? 0);
