@@ -86,8 +86,8 @@ require_once __DIR__ . '/lib_dupmatch.php';   // 書名＋出版社比對規則(
 // 人名正規化規則(entity 解碼、角色詞、字尾註記、分隔符與括號定義)。
 // 與 tools/check_person_names.php、tools/fix_person_names.php **共用同一份**。
 require_once __DIR__ . '/lib_person.php';
-require_once __DIR__ . '/lib_pubdate.php';
-require_once __DIR__ . '/lib_restock.php';   // 重匯時更新書名庫存備註寫的 availability（Asana 1221265923846737）   // parse_date()：出版日期（民國年、假日期）
+require_once __DIR__ . '/lib_pubdate.php';   // parse_date()：出版日期（民國年、假日期）
+require_once __DIR__ . '/lib_restock.php';   // 重匯時更新書名庫存備註寫的 availability（Asana 1221265923846737）
 
 /**
  * 來源 → 幣別對映(2026-09-01 決議 A,海外五站前置)。
