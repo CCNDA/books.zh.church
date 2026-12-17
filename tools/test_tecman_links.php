@@ -41,5 +41,9 @@ ok('價格幣別 SGD、平台名稱', str_contains(implode(' ', $s), "'SGD'") &&
 $s2 = tecman_sql(['book_id' => 7, 'isbn13' => '', 'price' => '9.9', 'how' => 'x', 'url' => $U, 'name' => 'n'], $q);
 ok('沒 ISBN：3 句 INSERT', count(array_filter($s2, fn($x) => str_starts_with($x, 'INSERT'))) === 3);
 
+// 共用 sql_str 與三支工具不再用 PDO::quote（Asana 1221501602963336）；放這裡跑，CI 不用改 checks.yml
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/test_lib_sql.php'), $rcSql);
+ok('test_lib_sql.php 全過', $rcSql === 0);
+
 echo $fails ? "$fails 項失敗\n" : "全部通過\n";
 exit($fails ? 1 : 0);

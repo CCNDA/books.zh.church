@@ -11,6 +11,7 @@ declare(strict_types=1);
  */
 require __DIR__ . '/../app/lib/db.php';
 require __DIR__ . '/lib_ustd_writeback.php';
+require_once __DIR__ . '/lib_sql.php';
 
 [$_, $reportPath, $sqlPath] = $argv + [null, null, null];
 $reviewPath = $argv[3] ?? ($sqlPath ? preg_replace('/\.sql$/', '', $sqlPath) . '_review.tsv' : null);
@@ -53,7 +54,7 @@ if ($reviewPath) {
 }
 
 // SQL（只 UPDATE 有變的列；每句都帶舊值條件，跑第二次就是 0 列）
-$q = fn($v) => $v === null ? 'NULL' : $pdo->quote((string) $v);
+$q = fn($v) => sql_str($v === null ? null : (string) $v);   // 不用 PDO::quote：網址含 ' \ 會產生反斜線，ccnda-db-run 擋
 $eq = fn($col, $v) => $v === null ? "$col IS NULL" : "$col = " . $q($v);
 $sql = ["-- 天道北美全量對照寫回（報告 " . basename($reportPath) . "，checked_at " . ($report['checked_at'] ?? '?') . "）",
         "-- 產生：tools/ustiendao_writeback.php；Asana 1220919560670331；冪等（帶舊值條件）",

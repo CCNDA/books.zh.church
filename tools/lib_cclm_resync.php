@@ -157,5 +157,6 @@ function cclm_plan(array $news, array $editions, array $books, array $expect = [
  */
 function cclm_sql_str(?string $v): string
 {
-    return $v === null ? 'NULL' : "CONVERT(X'" . strtoupper(bin2hex($v)) . "' USING utf8mb4)";
+    require_once __DIR__ . '/lib_sql.php';   // 12/18 搬到共用 lib（Asana 1221501602963336），這裡留轉呼叫
+    return sql_str($v);
 }
