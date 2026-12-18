@@ -1161,6 +1161,28 @@ foreach (['王小明｜李四' => ['王小明｜李四'], '吳國傑（主編）
     ok($names === $want, "防誤傷：「{$in}」應維持 [" . implode('｜', $want) . ']', '[' . implode('｜', $names) . ']');
 }
 
+echo "\n== 33. 小布 12/18 審查（PR #63 aa5fb93）：原文作者併入前一位作者、作繪者在中間也要切 ==\n";
+// 擋項 1：「原文作者：」後面的原文名併進前一位作者，寫成「中文名（原文名）」（同「蒙加里（Gary Moon）」）
+$rows = fn($in) => array_map(fn($r) => [$r['name'], $r['role']], pn_split_names($in));
+$names = fn($in) => array_column(pn_split_names($in), 'name');
+$got = $names("吉姆．歌珥\u{3000}原文作者： James W. Goll\u{3000}譯者： 劉如菁");
+ok($got === ['吉姆．歌珥（James W. Goll）', '劉如菁'], '原文作者併入前一位作者（全形空白寫法）', '[' . implode('｜', $got) . ']');
+ok(in_array(['劉如菁', 'translator'], $rows("吉姆．歌珥\u{3000}原文作者： James W. Goll\u{3000}譯者： 劉如菁"), true), '併完後面的譯者照舊是 translator');
+$got = $names('黃安榮（原文作者：James W. Goll）');
+ok($got === ['黃安榮（James W. Goll）'], '原文作者併入前一位作者（括號寫法）', '[' . implode('｜', $got) . ']');
+//   前面沒有可併的人 → 單獨成列、角色 author
+$got = $rows('原文作者：James W. Goll');
+ok($got === [['James W. Goll', 'author']], '前面沒有人 → 原文名單獨成列', json_encode($got, JSON_UNESCAPED_UNICODE));
+//   前面是譯者（不是作者）→ 不可以併到譯者身上
+$got = $names("譯者：李四\u{3000}原文作者： James W. Goll");
+ok($got === ['李四', 'James W. Goll'], '前面是譯者 → 不併、原文名單獨成列', '[' . implode('｜', $got) . ']');
+// 擋項 2：「作繪者」在字串中間也要切，而且兩個角色都要掛上
+foreach (["王小明\u{3000}作繪者:李四", '王小明、作繪者：李四'] as $in) {
+    $got = $rows($in);
+    ok($got === [['王小明', null], ['李四', 'author'], ['李四', 'illustrator']], "「{$in}」→ 李四作者兼繪者",
+       json_encode($got, JSON_UNESCAPED_UNICODE));
+}
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
