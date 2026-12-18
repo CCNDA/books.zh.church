@@ -7,8 +7,12 @@
 --    （底稿是 2026-08-03_publisher_canonical_v2.sql，跟 12/18 正式庫備份的檢視表定義逐欄對過）。
 -- 加完欄位全部是 0，畫面不會變；要等另一支資料 SQL（ccnda-db-run 跑）把要隱藏的列設成 1。
 -- 回滾：先 UPDATE book_persons SET display_hidden = 0;（畫面就回原樣）
---       要整個拿掉：重跑 2026-08-03_publisher_canonical_v2.sql 第 2 段的檢視表，再
+--       要整個拿掉：先把 app/lib/book_detail.php、entity_detail.php 的 display_hidden 條件改回去並部署
+--       （不然書籍頁、人名頁會報錯），再重跑 2026-08-03_publisher_canonical_v2.sql 第 2 段的檢視表，最後
 --       ALTER TABLE book_persons DROP COLUMN display_hidden;
+-- 事後檢查（persons 清理後也要跑，應回 0 筆；有就把該位置最早一列 display_hidden 改回 0）：
+--   SELECT book_id, role_order FROM book_persons WHERE role = 'author'
+--    GROUP BY book_id, role_order HAVING SUM(display_hidden = 0) = 0;
 
 ALTER TABLE book_persons
   ADD COLUMN IF NOT EXISTS display_hidden TINYINT(1) NOT NULL DEFAULT 0

@@ -4,15 +4,17 @@ Asana 1221186469359288；熊叔叔 2026-12-18 TG 按鈕「甲 顯示層只留一
 用法：python3 tools/author_round2_hide_sql.py <plan.tsv> <資料庫> <輸出 .sql> <輸出還原 .sql>
   <資料庫> 要是產 plan.tsv 的同一份正式庫副本（當天的備份還原），指紋從它算。
 
-產出的兩支 SQL 只能用 sudo ccnda-db-run 跑（先試跑、guard OK 才 --commit）；沒有 DDL、沒有交易控制、沒有反斜線、
-沒有字串常數（只比數字和 CRC32），所以不受正式庫 10.11 定序影響。
+產出的兩支 SQL 只能用 sudo ccnda-db-run 跑（先試跑、guard OK 才 --commit）；沒有 DDL、沒有交易控制、沒有反斜線。
+字串只有兩處：role = 'author'（欄位跟常數比，欄位定序優先）和 CONCAT(person_id, ':', name) 算 CRC32（不比較字串）。
+cora-lab 是 MariaDB 12.3、正式庫是 10.11，定序行為可能不同（#41／#59 踩過）：上線前一定要在正式庫用 ccnda-db-run
+不帶 --commit 試跑一次，pre_guard 和 guard 都回 OK 才算驗過定序。
 前提：2026-12-18_author_display_hidden.sql（加欄位＋檢視表）已經由熊叔叔跑過。
 
 開頭守門（任何一項對不上就整支中止，一列都不改）：
   ① 要動到的每一列 book_persons（保留的＋要隱藏的）book_id／person_id／role／role_order 跟副本一模一樣、而且現在都還沒隱藏
   ② 這些列的 persons 名字跟副本一模一樣（SUM(CRC32(person_id:name))）
   ③ 每個位置保留的那一列不在隱藏名單裡
-結尾 guard：實際改的列數 = 名單列數。"""
+結尾 guard：實際改的列數 = 名單列數，而且全庫沒有「整個位置都被隱藏」的作者位置（CHECK_ALL_HIDDEN）。"""
 import collections
 import re
 import subprocess
@@ -20,6 +22,11 @@ import sys
 import zlib
 
 CHUNK = 400
+# 事後檢查（小布 12/18 建議）：某個作者位置的列全部被隱藏，畫面會安靜退回 books.author 平面欄位。應回 0 筆。
+# persons 清理（刪 persons 會連帶刪 book_persons）之後也要跑；有就把該位置最早一列 display_hidden 改回 0。
+CHECK_ALL_HIDDEN = ("SELECT book_id, role_order FROM book_persons WHERE role = 'author' "
+                    "GROUP BY book_id, role_order HAVING SUM(display_hidden = 0) = 0")
+CHECK_ALL_HIDDEN_COUNT = f"SELECT COUNT(*) FROM ({CHECK_ALL_HIDDEN}) AS x"
 OTHER_RE = re.compile(r'(?:^| ｜ )(\d+):(\d+):')
 
 
@@ -103,7 +110,7 @@ def build(plan, rows, names):
         ap.append(f"UPDATE book_persons SET display_hidden = 1 WHERE display_hidden = 0 AND role = 'author'"
                   f" AND book_person_id IN ({','.join(map(str, ch))});")
         ap.append('SET @n = @n + ROW_COUNT();')
-    ap.append(f"SELECT IF(@n = {len(hide_ids)}, 'OK', {fail}) AS guard;")
+    ap.append(f"SELECT IF(@n = {len(hide_ids)} AND ({CHECK_ALL_HIDDEN_COUNT}) = 0, 'OK', {fail}) AS guard;")
 
     un = [head + '-- 還原：把這支隱藏的列設回顯示（只動這份名單裡、目前是隱藏的列）。', 'SET @n = 0;',
           f"SELECT IF((SELECT COUNT(*) FROM book_persons WHERE book_person_id IN ({','.join(map(str, hide_ids))})"
