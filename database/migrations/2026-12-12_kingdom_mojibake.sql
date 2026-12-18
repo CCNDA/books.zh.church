@@ -7,7 +7,6 @@
 -- 內容：欄位還原 68 格；出版社 5 列改掛到同名正確列（版本 5 筆）後刪掉亂碼列；
 --       出版社 2 列原地改名；人名原地改名。
 -- 改完要跑：php tools/build_search_text.php 不需要（三個搜尋欄本檔已一起改好）。
-SET NAMES utf8mb4;
 SET @n = 0;
 
 -- book_persons.credit_text #53037 → 蘿拉．馬克罕

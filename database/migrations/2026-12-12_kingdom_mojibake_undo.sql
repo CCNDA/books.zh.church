@@ -1,7 +1,6 @@
 -- 書目網：基道來源亂碼修正的反向（Asana 1221434568133045，2026-12-12 小芯產生，產生器 gen_fix.py）
 -- ★ 把 2026-12-12_kingdom_mojibake.sql 改過的值改回去（舊值整串寫在這裡）。冪等：每句帶「新值的 SHA2」條件。
 -- ★ 只能用 sudo ccnda-db-run 跑（先試跑、guard 是 OK 才 --commit）。
-SET NAMES utf8mb4;
 SET @n = 0;
 
 -- book_persons.credit_text #53037 ← иҳҝжӢүпјҺйҰ¬е…ӢзҪ•
