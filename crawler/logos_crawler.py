@@ -42,7 +42,7 @@ from html import unescape as _unescape
 
 from bs4 import BeautifulSoup
 
-from common import JsonlWriter, make_session, polite_fetch
+from common import JsonlWriter, make_session, polite_fetch, unmojibake
 
 BASE = "https://www.logos.com.hk"
 SEARCH = BASE + "/bf/acms/content.asp?site=logosbf&op=search&type=product&match=like"
@@ -216,6 +216,15 @@ def parse_product(code: str, retried: bool = False) -> dict | None:
     # 去站名前綴「基道 BOOKFINDER - 」(7/12 probe 證實 og:title 帶前綴)
     if rec.get("title"):
         rec["title"] = re.sub(r"^基道\s*BOOKFINDER\s*[-–—|]\s*", "", rec["title"]).strip() or None
+    # 亂碼頁(2026-12-12,Asana 1221434568133045):整頁被解成 cp866／ptcp154 時,站名前綴也是亂碼、
+    # 上面去不掉,書名就留著「…BOOKFINDER - 」。快取裡可能還存著舊的亂碼頁 → 重抓一次;重抓還是亂碼就略過,
+    # 不寫進資料(寫進去就是上架亂碼)。
+    if rec.get("title") and ("BOOKFINDER" in rec["title"].upper()
+                             or any(unmojibake(rec.get(k) or "") for k in ("title", "authors_raw", "keywords"))):
+        if not retried:
+            return parse_product(code, retried=True)
+        print(f"  [略過] {code} 頁面編碼錯(亂碼)或書名帶站名前綴:{rec['title'][:40]!r}")
+        return None
     if not rec.get("title"):
         if not retried:  # 可能是快取到的空殼頁 → force 重抓一次
             return parse_product(code, retried=True)
