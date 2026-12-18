@@ -124,7 +124,15 @@ other2 = {('馬文布克比', 'melvinblackaby'): {'40824', '50000'}}
 d = P.decide('60000', mk('Melvin D.Blackaby', '馬文布克比'), other2)
 check(d[1] == '自動留一個' and d[3]['name'] == '馬文布克比', f'守門④ 驗證過、最早匯入是英文也要留中文名，實際 {d[1]}')
 pb = P.build_pair_books({('39386', '0'): mk('小賈斯特Arthur A. Just Jr'), ('12345', '0'): mk('小賈斯特', 'Arthur Just Jr')})
-check(pb.get(('小賈斯特', 'arthurjust')) == {'39386', '12345'}, f'build_pair_books 要收同一列中英與跨列中英，實際 {pb.get(("小賈斯特", "arthurjust"))}')
+check(pb.get(('小賈斯特', 'arthurjust')) == {'39386'}, f'build_pair_books 只收同一列中英、不收跨列配對，實際 {pb.get(("小賈斯特", "arthurjust"))}')
+d = P.decide('12345', mk('小賈斯特', 'Arthur Just Jr'), pb)
+check(d[1] == '自動留一個', f'守門④ 別本書同一列有中英當證據要自動，實際 {d[1]} {d[2]}')
+# 小布 12/18 反例：兩本書都是「王大明」一列＋「Grace Lin」一列（其實兩個人），不能互相驗證
+ab = {('70001', '0'): mk('王大明', 'Grace Lin'), ('70002', '0'): mk('王大明', 'Grace Lin', start=11)}
+pb2 = P.build_pair_books(ab)
+for bid, rows2 in ab.items():
+    d = P.decide(bid[0], rows2, pb2)
+    check(d[1] == '人工審' and '守門④沒跨書驗證' in d[2], f'守門④ 兩本書跨列互證不算、{bid[0]} 要人工審，實際 {d[1]} {d[2]}')
 
 # ---- 一般規則 ----
 d = P.decide('1', mk('布克比', '亨利．布克比'), NOPAIR)

@@ -195,17 +195,13 @@ def is_cn_multi(name):
 
 # ---- 守門④ 中文名對英文名要跨書驗證 ----
 def pairs_in_position(rows):
-    """一個位置裡出現的（中文基底, 英文鍵）對：同一列同時有中英，或不同列一中一英"""
+    """一個位置裡可以當證據的（中文基底, 英文鍵）對：只收「同一列同時有中英」（同一筆 person 的 name 帶英文或有 name_en）。
+    不同列一中一英的交叉配對不算（小布 12/18 審查：兩本書犯同一種錯會互相驗證，例：叢書譯者＋英文作者）"""
     out = set()
     for r in rows:
         if len(r['zh']) >= 2:
             for e in r['en']:
                 out.add((r['zh'], e))
-    zs = [r['zh'] for r in rows if len(r['zh']) >= 2]
-    es = [e for r in rows for e in r['en']]
-    for z in zs:
-        for e in es:
-            out.add((z, e))
     return out
 
 
