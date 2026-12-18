@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/lib_sql.php';
 /**
  * Tecman（新加坡）中文書購書連結：讀 tools/tecman_links.tsv，產一支 SQL 檔（本程式不寫庫）
  * Asana 1220591860639661；熊叔叔 12/11 21:57 TG 按「乙 只替幾十本中文書補購書連結」（不做完整 Tecman 爬蟲）
@@ -79,7 +80,7 @@ if ($rows) {
     printf("TSV %d 列；資料庫現有 tecman edition %d 個\n", count($rows), $have);
 }
 if ($errs) { echo "🔴 檢查不過，不產 SQL：\n  - " . implode("\n  - ", $errs) . "\n"; exit(3); }
-$q = fn($v) => $pdo->quote((string) $v);
+$q = fn($v) => sql_str((string) $v);   // 不用 PDO::quote：會產生反斜線，ccnda-db-run 擋（Asana 1221501602963336）
 $sql = ['-- Tecman（新加坡）中文書購書連結；產生：tools/tecman_links.php；Asana 1220591860639661；冪等（NOT EXISTS）',
         '-- 先 sudo ccnda-db-run 試跑看筆數，對了再加 --commit'];
 foreach ($rows as $r) array_push($sql, ...tecman_sql($r, $q));

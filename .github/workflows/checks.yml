@@ -16,7 +16,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'      # 正式站是 8.3，語法以它為準
-          extensions: mbstring, pdo_mysql
+          extensions: mbstring, pdo_mysql, intl   # intl：test_lib_person 重算簡體姓氏表比對
           coverage: none
       - name: PHP 語法（php -l）
         run: git ls-files -z '*.php' | xargs -0 -r -n1 php -l > /dev/null
@@ -39,8 +39,14 @@ jobs:
         run: python3 tools/test_logos_mojibake.py
       - name: 浸信會每日新品(不連網路)
         run: python3 tools/test_bappress_daily.py
+      - name: 重匯更新庫存狀態規則（不連資料庫）
+        run: php tools/test_restock.php
       - name: Tecman 購書連結 SQL 產生器（不連資料庫）
         run: php tools/test_tecman_links.php
+      - name: 通吃版對帳規則（不連資料庫、不連網路）
+        run: |
+          php tools/test_reconcile_source.php
+          python3 tools/test_source_list.py
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）

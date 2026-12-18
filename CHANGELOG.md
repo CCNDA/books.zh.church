@@ -13,6 +13,45 @@
 
 ## [Unreleased]
 
+### 作者欄：& ／＆ 與半形逗號有條件切人（Asana 1221230407641116）
+
+- 現象：「屈偉豪&屈黎懿堅」「傅子萱, 林少軒」「G. K. Beale, Mitchell Kim」整串被當成一個人；books_dev 含 & 或半形逗號的 persons 1,678 列（含合譯 12 列）
+- 改法：tools/lib_person.php 新增 pn_split_amp_comma()，在括號外的 & ＆ , 切開，**每一段都像完整人名才切**；機構名、縮寫（T&T）、英文「姓, 名」、夫妻同姓（「David & Claudia Arp」「史蒂文&亞里斯.肯瑞克」）、中英對照、一段文字一律照舊不切
+  - 「, Jr.」「, O.P.」黏回前一段；「and others」「et al.」「(Eds.)」「(trans.)」不當人名
+  - 角色給每一個人：開頭角色標籤（「主編:甲&乙」）、結尾角色字（「甲&乙 主編」「甲、乙 譯」「甲&乙等著」，前面都沒有角色時）、整串的「(Editors)」「(trans.)」「(譯)」
+  - 沒有間隔點的中文段要以常見姓氏開頭才切（PN_SURNAMES_*）：「桑蒂&傑夫」「天恩&橄欖」「華神&校友會」「榮鳳,保羅合編著」不切；不以姓氏開頭的音譯名（加爾文、約翰派博…）與韓日名改為不切，跟 main 一樣
+  - 姓氏表只寫繁體，簡體寫法用 PHP intl Transliterator（Traditional-Simplified）轉出來貼成常數（pn_gen_simp_surnames()，測試會重算比對；CI 加裝 intl），補上原本手寫漏掉的许韩万庄纪华时齐；「闫」轉換表轉不到，另列一個字的異體小表
+  - 機構簡稱：任一段整段就是常見機構簡稱（PN_ORG_SHORT：宣道、高點、華神、文藝…）→ 整串不切，不論其他段多長（「華神&李小華」不切、「高明&文杰」照切）；頓號串（「王大明、華神、李小華」）同樣不切；簡體版由繁體表轉出（「华神&李小华」不切）；機構詞補「宣道會」「浸信會」「福音會」「聖經會」「文藝社」
+  - 開頭的國籍／朝代標籤「(美)」「[英]」「〔韓〕」「【宋】」先拿掉再做括號人數檢查與原文名配對、配完接回去；括號後面接「合著」這類字尾註記也照樣檢查人數（原本這兩種都會跳過檢查，「(美)王大年&李小華 (John Smith & Mary Jones)」被切成「(美)王大年｜李小華 (John Smith & Mary Jones)」）
+  - 順手修：「合譯」原本只剝「譯」（「黃淑惠合譯」→「黃淑惠合」）
+- books_dev 唯讀重跑：1,024 列切法改變（1,104 個書目關聯）；資料庫還沒動，要另跑 fix_person_names.php
+- 跨站比對：import.php 的 fuzzy_key() 先用 pn_fuzzy_author() 去掉第一作者的括號內容（( ) （ ） [ ] ［ ］ 【 】）再比，「戈登．費依 (Gordon D.Fee)」對得上「戈登．費依」；整個名字都在括號裡、或去掉後剩不到兩個字／只剩角色字（「編者 (John Smith)」）時照原值；兩邊括號裡都有英文名而且不是同一人（「約翰 (John Piper)」vs「約翰 (John Stott)」）時不自動合併。同一人逐字比（pn_latin_same_person()）：先洗掉頭銜（Dr. Rev. Prof. Mr. Mrs. Ms. Fr. Sir…）、角色字（editor、ed.、eds.、edited by、trans.、translated by）、et al.、不帶逗號的 Jr./Sr./II/III/IV，洗完還黏著 and／with／& 就判不同人；「姓, 名」先轉成「名 姓」，姓（最後一字）要完全一樣、名一樣或一方是縮寫；同位置兩邊都是完整中間名而且不同就是不同人（John Henry Smith≠John Paul Smith），有縮寫就不看，只有「EugenePeterson」這種連寫才整串字母比 —— John Smith≠John Smithson、Chen Ming≠Chen Mingyang、(Jo)≠(John Owen)，「Peterson, Eugene」=「Eugene Peterson」、「Eugene H. Peterson」=「EugenePeterson」（pn_fuzzy_paren_conflict()）。books_dev（main 對本版、同一個 key 算法）：794 本第一作者改變、新增合併機會 265 組（233 組是括號原文名／國籍去掉後對上，如 wdbook「萊特（Christopher J. H. Wright）」↔ campus「萊特」）、拆開既有配對 1 組（傅堂恩.傅凱蒂）；去括號太短／角色字、英文名衝突兩條在 books_dev 都是 0 組，數字不變；只影響之後的匯入，既有書不會自動合併
+- tools/check_fuzzy_impact.php：新 key 照新版 fuzzy_key 去括號、英文名衝突的組不算合併機會（rev 2026-12-07.2）
+- 測試：tools/test_lib_person.php 第 28～32 節；舊測試 4 條改成新行為（& 現在會切）
+- 括號裡的原文名依序配回每個人：「斯托得 & 康納利 （John Stott & Douglas Connelly）」→「斯托得 （John Stott）」「康納利 （Douglas Connelly）」；括號外 N 人、括號裡剛好 N 個英文全名才配（認 ( （ [ ［ 【）；「、」切法配不上維持現狀，& 與逗號配不上**整串不切**交人工（「古倫神父&吳信如合著 (Anselm Grün)」）；括號裡 N 個不同姓的英文名時，中文看起來像夫妻同姓也照切（測試第 29、30 節）
+
+### 會員登入（M2-1；Asana 1218124736678630）
+- 新增：用台灣聖經網帳號登入（SSO）、「我的帳號」頁（/me.php）、刪除帳號；每頁右上角「會員登入」
+- 只存台灣聖經網會員編號、暱稱、頭像、登入時間；不存 Email、密碼
+- 安全：簽章 DER／JOSE 都收但只收標準編碼；同一張 token 只收一次（sso_seen）；回呼網址不進 access log
+- 安全：從台灣聖經網回來後先顯示「要用〈暱稱＋頭像〉登入嗎？」，本人按確認（POST 帶本站隨機碼）才登入，防登入 CSRF（/login_confirm.php；小布 12/15 審查）
+- 確認頁自己送 CSP frame-ancestors 'none'＋X-Frame-Options: DENY（不只靠 nginx 全站標頭）；確認頁加「如果你剛才沒有按「會員登入」，請按「不是我」」；測試補登入換 session id、CSRF 輪替、登出沒帶／帶錯 CSRF 回 400（小布 12/16 複審建議）
+- 上線要：先跑 database/migrations/2026-11-28_members.sql；正式機 nginx 設定要手動加回呼那段（見 PR 說明）
+
+## [1.28.1] - 2026-12-14
+
+### 搜尋：關鍵字裡的 % _ \ 當一般字元、只打連字號不再配到全部書（PR #36、#38；Asana 1221187200651286、1221216228609436）
+- public/api/index.php：LIKE 比對前跳脫 % _ \（ESCAPE），q=% 從配到全部 53,036 本變成只配真的含 % 的書
+- 關鍵字只有連字號（「-」「--」）時照字面比對，不再因為正規化後變空字串而回全部書；帶連字號的 ISBN 照樣找得到
+- tests/test_search_api_dev.sh：開發庫唯讀實測 6 項
+
+### 書名尾巴的「缺貨／絕版」剝掉，改寫成版本的庫存狀態（PR #39；Asana 1221191350167065）
+- tools/lib_title.php strip_title_stock()：缺貨／售完 → OutOfStock，絕版／斷版 → Discontinued；只剝四種位置，不確定一律 hold
+- tools/import.php：新版本寫 formats_prices 時一併寫 availability
+- tools/title_stock_fix.php：既有資料產 fix.sql／revert.sql／報表；正式庫照 ccnda-db-run 試跑再 --commit
+- tests/test_title_stock.php
+
+
 ### 購書管道：新加坡 Tecman 書房（只補 13 本中文書的購書連結；Asana 1220591860639661）
 - 熊叔叔 12/11「乙 只替幾十本中文書補購書連結」：不做完整 Tecman 爬蟲。Tecman 全站 1,420 件、中文 66 件（書 13、其餘聖經與禮品），只有 5 件寫 ISBN；用 ISBN／聖經貨號／書名＋作者人工對好 13 本一對一的（tools/tecman_links.tsv）
 - tools/tecman_links.php 讀清單產 SQL（新增 source=tecman 的 edition＋購書連結＋新幣價格＋ISBN13；冪等），正式庫照 ccnda-db-run 試跑再 --commit
