@@ -16,7 +16,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'      # 正式站是 8.3，語法以它為準
-          extensions: mbstring, pdo_mysql
+          extensions: mbstring, pdo_mysql, intl   # intl：test_lib_person 重算簡體姓氏表比對
           coverage: none
       - name: PHP 語法（php -l）
         run: git ls-files -z '*.php' | xargs -0 -r -n1 php -l > /dev/null
