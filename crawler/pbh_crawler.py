@@ -22,9 +22,8 @@ Asana 1221582731865589。12/19 偵察結論(小霏實測):
 用法(需在 crawler/ 目錄執行以取用 common.py):
   python3 pbh_crawler.py --probe            # 抓 id 55 一筆看欄位
   nohup python3 pbh_crawler.py > logs/pbh.log 2>&1 &
-  python3 pbh_crawler.py --max-id 700       # 上限可調;連續 --gap 個不存在就提早停
+  python3 pbh_crawler.py --gap 80           # 最後一筆有書後連續 80 個不存在就停
 
-⚠️ 待小芯定:SOURCE 代號與顯示名稱(暫用 pbh／「人人書樓（馬來西亞）」)。
 ★ 不用 common.polite_fetch:它把 404 當連線錯誤重試 5 次(每個約 37 秒),
    這站 1–600 有 104 個不存在 id ⇒ 每輪多約 64 分鐘。小芯 12/19 定:不改 common.py(30 處在用),
    照 bappress_crawler._probe_category 自寫 fetch_product():404 不重試、429/5xx 退避、
@@ -53,7 +52,7 @@ HERE = Path(__file__).parent
 CACHE = HERE / "cache" / "pbh"
 DATA = HERE / "data"
 THROTTLE = (2.0, 3.0)
-SOURCE = "pbh"   # 暫定,待小芯確認
+SOURCE = "pbh"   # 小芯 12/19 定;顯示名稱「人人書樓（馬來西亞）」
 
 try:
     from opencc import OpenCC
@@ -80,14 +79,24 @@ def looks_hans(text: str) -> bool:
 
 
 def isbn13(raw: str | None) -> str | None:
+    """書號轉 13 碼。★ 10 碼、13 碼都先驗檢查碼,不合格回 None(原值留 isbn_raw)。
+    小芯 12/19 審查:不驗的話 ISBN-10 檢查碼錯也會被轉成「看起來合法」的 13 碼,
+    匯入端用 ISBN 配對既有書,錯的書號可能把書併到別本上。"""
     d = re.sub(r"[^0-9Xx]", "", raw or "").upper()
-    if len(d) == 13 and d[:3] in ("978", "979"):
-        return d
-    if len(d) == 10:
+    if len(d) == 13 and d[:3] in ("978", "979") and d.isdigit():
+        chk = (10 - sum(int(x) * (1 if i % 2 == 0 else 3) for i, x in enumerate(d[:12])) % 10) % 10
+        return d if chk == int(d[12]) else None
+    if len(d) == 10 and d[:9].isdigit() and (d[9].isdigit() or d[9] == "X"):   # X 只能在最後一位
+        total = sum((10 - i) * int(x) for i, x in enumerate(d[:9])) + (10 if d[9] == "X" else int(d[9]))
+        if total % 11:
+            return None
         body = "978" + d[:9]
         chk = (10 - sum(int(x) * (1 if i % 2 == 0 else 3) for i, x in enumerate(body)) % 10) % 10
         return body + str(chk)
     return None
+
+
+FORBIDDEN = "__403__"   # fetch_product 遇 403 回這個;連續幾次算被擋由 crawl() 判斷
 
 
 def fetch_product(pid: int, session=session, cache_dir: Path = CACHE, max_retries: int = 3) -> str | None:
@@ -110,6 +119,9 @@ def fetch_product(pid: int, session=session, cache_dir: Path = CACHE, max_retrie
             print(f"    [{r.status_code}] id={pid} 主機忙碌,退避重試 {attempt}/{max_retries}", flush=True)
             time.sleep(30 * attempt)
             continue
+        if r.status_code == 403:
+            print(f"    [HTTP 403] id={pid}", flush=True)
+            return FORBIDDEN                 # 單次當不存在;連續 403 多半是被擋(Cloudflare),由 crawl() 停
         if r.status_code != 200:
             print(f"    [HTTP {r.status_code}] id={pid},視為不存在", flush=True)
             return None
@@ -182,11 +194,48 @@ def parse(pid: int, page: str) -> dict | None:
     return rec
 
 
+def crawl(fetch, parse, write, max_id: int = 5000, gap: int = 80,
+          forbid_limit: int = 5, parse_fail_limit: int = 20) -> dict:
+    """逐號抓。回統計;遇到下列狀況 raise 讓整輪停,不當成「抓完了、只是書少」:
+    ・連續 forbid_limit 個 403(多半被擋)
+    ・連續 parse_fail_limit 個「200 但解析不了」(多半網站改版)
+    小芯 12/19 審查:兩者原本都算進「不存在」,被擋或改版時會照 gap 安靜停掉、看起來正常。"""
+    st = {"written": 0, "missing": 0, "forbidden": 0, "parse_fail": 0, "stopped_at": None}
+    last_hit = run403 = run_pf = 0
+    for pid in range(1, max_id + 1):
+        page = fetch(pid)
+        if page == FORBIDDEN:
+            st["forbidden"] += 1
+            run403 += 1
+            if run403 >= forbid_limit:
+                raise RuntimeError(f"連續 {run403} 個 403(到 id={pid}),多半被擋,停止本輪")
+            continue
+        run403 = 0
+        if page is None:
+            st["missing"] += 1
+            if last_hit and pid - last_hit > gap:
+                st["stopped_at"] = pid
+                break
+            continue
+        rec = parse(pid, page)
+        if rec is None:
+            st["parse_fail"] += 1
+            run_pf += 1
+            if run_pf >= parse_fail_limit:
+                raise RuntimeError(f"連續 {run_pf} 個 200 頁解析不了(到 id={pid}),網站可能改版,停止本輪")
+            continue
+        run_pf = 0
+        last_hit = pid
+        write(rec)
+        st["written"] += 1
+    return st
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", action="store_true")
-    ap.add_argument("--max-id", type=int, default=700)
-    ap.add_argument("--gap", type=int, default=80, help="最大已知 id 之後連續這麼多個不存在就停")
+    ap.add_argument("--max-id", type=int, default=5000, help="上限;實際靠 --gap 提早停(12/19 最大 id 約 554)")
+    ap.add_argument("--gap", type=int, default=80, help="最後一筆有書之後連續這麼多個不存在就停")
     args = ap.parse_args()
 
     if args.probe:
@@ -195,21 +244,14 @@ def main():
 
     DATA.mkdir(exist_ok=True)
     writer = JsonlWriter(DATA / f"{SOURCE}_books.jsonl", key_field="pid")
-    done = missing = last_hit = 0
-    for pid in range(1, args.max_id + 1):
-        page = fetch_product(pid)
-        rec = parse(pid, page) if page else None
-        if rec is None:
-            missing += 1
-            if last_hit and pid - last_hit > args.gap:
-                print(f"連續 {args.gap} 個 id 不存在,停在 {pid}", flush=True)
-                break
-            continue
-        last_hit = pid
+
+    def write(rec):
         if rec["pid"] not in writer.seen:
             writer.write(rec)
-            done += 1
-    print(f"完成:本次入檔 {done}、不存在 {missing}(檔案累計 {len(writer.seen)})", flush=True)
+
+    st = crawl(fetch_product, parse, write, max_id=args.max_id, gap=args.gap)
+    print(f"完成:入檔 {st['written']}、不存在 {st['missing']}、403 {st['forbidden']}、"
+          f"200 但解析不了 {st['parse_fail']}、停在 id={st['stopped_at']}(檔案累計 {len(writer.seen)})", flush=True)
 
 
 if __name__ == "__main__":
