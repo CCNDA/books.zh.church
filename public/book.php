@@ -368,7 +368,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
   }
   $edItems = '';
   foreach ($b['editions'] ?? [] as $ed) {
-      $bits = implode('・', array_map('e', array_filter([$ed['publisher_name'], $ed['publish_date'], $ed['edition_statement'], $ed['binding'], $ed['page_count'] ? $ed['page_count'] . ' 頁' : null])));
+      $bits = implode('・', array_map('e', edition_main_bits($ed)));   // 全空時顯示來源名稱(Asana 1221429119431127)
       $ids = implode('、', array_map(static fn($i) => e($i['type']) . ' ' . e($i['value']), $ed['identifiers'] ?? []));
       $fps = implode('、', array_map(static fn($f) => implode(' ', array_map('e', array_filter([$f['media_type'], $f['price'] !== null ? trim(($f['currency'] ?? '') . ' ' . $f['price']) : null]))), $ed['formats'] ?? []));
       $edItems .= '<li>' . $bits . ($ids !== '' ? '<span class="note">' . $ids . '</span>' : '') . ($fps !== '' ? '<span class="note">' . $fps . '</span>' : '') . '</li>';
@@ -526,8 +526,10 @@ function render(b){
 
   // 版本資訊
   const eds = (b.editions || []).map(ed => {
-    const bits = [ed.publisher_name, ed.publish_date, ed.edition_statement, ed.binding,
-      ed.page_count ? ed.page_count + " 頁" : null].filter(Boolean).map(esc).join("・");
+    let parts = [ed.publisher_name, ed.publish_date, ed.edition_statement, ed.binding,
+      ed.page_count ? ed.page_count + " 頁" : null].filter(Boolean);
+    if (!parts.length && (ed.source_label || ed.source)) parts = [ed.source_label || ed.source]; // 購書管道版本主文字全空 → 顯示來源名稱
+    const bits = parts.map(esc).join("・");
     const ids = (ed.identifiers || []).map(i => `${esc(i.type)} ${esc(i.value)}`).join("、");
     const fps = (ed.formats || []).map(f =>
       [f.media_type, f.price !== null && f.price !== undefined ? (f.currency || "") + " " + f.price : null]
