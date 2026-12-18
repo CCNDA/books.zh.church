@@ -19,6 +19,7 @@ declare(strict_types=1);
  */
 require __DIR__ . '/../app/lib/db.php';
 require_once __DIR__ . '/lib_title.php';
+require_once __DIR__ . '/lib_sql.php';
 
 $opt = getopt('', ['out:']);
 $out = rtrim($opt['out'] ?? '', '/');
@@ -32,7 +33,7 @@ $edSt = $pdo->prepare("SELECT e.edition_id, e.source, fp.format_id, fp.media_typ
                        FROM editions e LEFT JOIN formats_prices fp ON fp.edition_id = e.edition_id
                        WHERE e.book_id = ? ORDER BY e.edition_id, fp.format_id");
 
-$q = static fn (?string $s): string => $s === null ? 'NULL' : $pdo->quote($s);
+$q = static fn (?string $s): string => sql_str($s);   // 不用 PDO::quote：書名含 ' " \ 會產生反斜線，ccnda-db-run 擋
 $fix = $rev = $rep = $ids = [];
 $n = ['books' => 0, 'formats' => 0, 'hold' => 0, 'conflict' => 0, 'no_price' => 0, 'no_source_edition' => 0, 'ebook_skip' => 0];
 $rep[] = "book_id\t結果\tstock\t原書名\t新書名\t說明";
@@ -50,7 +51,8 @@ foreach ($books as $b) {
     $marked = 0;
     foreach ($edSt->fetchAll() as $e) {
         $srcTitle = $extra[$e['source']]['title'] ?? null;
-        $sr = strip_title_stock(is_string($srcTitle) ? $srcTitle : null);
+        // 小布 12/8 審 PR #39 ④：跟 import.php map_record 同順序，先剝促銷詞再判庫存備註
+        $sr = strip_title_stock(is_string($srcTitle) ? strip_title_promo($srcTitle)["clean"] : null);
         if ($sr['stock'] !== $r['stock']) {
             continue;                                  // 這個書房的原始書名沒寫同一個庫存備註 → 不動
         }

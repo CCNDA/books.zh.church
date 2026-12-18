@@ -5,6 +5,9 @@ require dirname(__DIR__) . '/app/lib/member.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex');
+// 自己送防框架標頭，不只靠 nginx 全站標頭（location 一加 add_header 就會悄悄失效；小布 12/16 建議 2）
+header("Content-Security-Policy: default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+header('X-Frame-Options: DENY');
 member_session();
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
@@ -49,7 +52,7 @@ if (!is_array($p) || (int) ($p['exp'] ?? 0) < time()) {
 <?php if (!empty($p['avatar'])): ?><img src="<?= member_e((string) $p['avatar']) ?>" alt=""><?php endif; ?>
 <b><?= member_e((string) $p['name']) ?></b>
 </div>
-<p>如果這不是你的帳號，請按「不是我」。</p>
+<p>如果這不是你的帳號，或你剛才沒有按「會員登入」，請按「不是我」。</p>
 <form method="post" action="/login_confirm.php"><input type="hidden" name="nonce" value="<?= member_e((string) $p['nonce']) ?>"><input type="hidden" name="act" value="confirm"><button type="submit" class="ok">確認登入</button></form>
 <form method="post" action="/login_confirm.php"><input type="hidden" name="act" value="cancel"><button type="submit" class="no">不是我</button></form>
 <?php endif; ?>
