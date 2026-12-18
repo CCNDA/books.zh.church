@@ -94,7 +94,7 @@ function book_detail(int $id): ?array
     $stmt = db()->prepare(
         'SELECT bp.role, bp.role_order, bp.credit_text, p.person_id, p.name, p.name_en
          FROM book_persons bp JOIN persons p ON p.person_id = bp.person_id
-         WHERE bp.book_id = :id
+         WHERE bp.book_id = :id AND bp.display_hidden = 0   -- 同一位置的其他寫法不顯示（2026-12-18 甲案，Asana 1221186469359288）
          ORDER BY FIELD(bp.role, \'author\',\'editor\',\'translator\',\'illustrator\',
                         \'foreword\',\'advisor\',\'proofreader\',\'contributor\'), bp.role_order'
     );
