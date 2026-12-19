@@ -70,7 +70,7 @@ function ssr_contributor_rows(array $b): string
         foreach ($b['contributors'] as $role => $ps) {
             $names = array_map(static function (array $p): string {
                 $label = e($p['name']) . (($p['credit_text'] ?? '') !== '' && $p['credit_text'] !== $p['name'] ? '(' . e($p['credit_text']) . ')' : '');
-                return $p['person_id'] ? '<a href="/?person=' . rawurlencode((string) $p['person_id']) . '">' . $label . '</a>' : $label;
+                return $p['person_id'] ? '<a href="/person/' . (int) $p['person_id'] . '">' . $label . '</a>' : $label;
             }, $ps);
             $out .= ssr_meta_row(SSR_ROLE_NAMES[$role] ?? $role, implode('、', $names), true);
         }
@@ -106,7 +106,7 @@ function ssr_publisher_links(array $b): string
     if ($seen) {
         $out = [];
         foreach ($seen as $pid => $name) {
-            $out[] = '<a href="/?publisher=' . rawurlencode((string) $pid) . '">' . e($name) . '</a>';
+            $out[] = '<a href="/publisher/' . (int) $pid . '">' . e($name) . '</a>';
         }
         return implode('、', $out);
     }
@@ -154,7 +154,7 @@ function ssr_jsonld(array $b, string $url): string
 
     $crumbs = [['@type' => 'ListItem', 'position' => 1, 'name' => '書目', 'item' => 'https://books.zh.church/']];
     if (!empty($b['category_name'])) {
-        $crumbs[] = ['@type' => 'ListItem', 'position' => 2, 'name' => $b['category_name'], 'item' => 'https://books.zh.church/?category=' . $b['category_id']];
+        $crumbs[] = ['@type' => 'ListItem', 'position' => 2, 'name' => $b['category_name'], 'item' => 'https://books.zh.church/category/' . (int) $b['category_id']];
     }
     $crumbs[] = ['@type' => 'ListItem', 'position' => count($crumbs) + 1, 'name' => $b['title'], 'item' => $url];
 
@@ -321,7 +321,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 
 <main id="main">
 <?php if ($book): $b = $book; ?>
-<nav class="crumb" id="crumb" aria-label="麵包屑"><a href="/">書目</a> › <?php if ($b['category_name']): ?><a href="/?category=<?= (int) $b['category_id'] ?>"><?= e($b['category_name']) ?></a> › <?php endif; ?><?= e($b['title']) ?></nav>
+<nav class="crumb" id="crumb" aria-label="麵包屑"><a href="/">書目</a> › <?php if ($b['category_name']): ?><a href="/category/<?= (int) $b['category_id'] ?>"><?= e($b['category_name']) ?></a> › <?php endif; ?><?= e($b['title']) ?></nav>
 <article class="wrap" id="wrap">
   <div class="cover" id="cover"><?php if ($b['cover_url']): ?><img src="<?= e($b['cover_url']) ?>" alt="<?= e($b['title']) ?> 封面" data-ph="<?= e(mb_substr($b['title'], 0, 1, 'UTF-8')) ?>" onerror="var d=document.createElement('div');d.className='ph';d.textContent=this.dataset.ph;this.replaceWith(d)"><?php else: ?><div class="ph"><?= e(mb_substr($b['title'], 0, 1, 'UTF-8')) ?></div><?php endif; ?></div>
   <div class="info">
@@ -341,7 +341,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
       . ssr_meta_row('另有版本', ssr_related_editions($b), true)
     ?></dl>
     <div class="tagrow" id="bTags"><?php
-      if ($b['category_name']) { echo '<a class="tag" href="/?category=' . (int) $b['category_id'] . '">' . e($b['category_name']) . '</a>'; }
+      if ($b['category_name']) { echo '<a class="tag" href="/category/' . (int) $b['category_id'] . '">' . e($b['category_name']) . '</a>'; }
       foreach ($b['subjects'] ?? [] as $su) { echo '<span class="tag">' . e($su['label'] ?: $su['code']) . '</span>'; }
     ?></div>
     <div class="btns" id="bBtns"><?php
@@ -437,7 +437,7 @@ function contributorRows(b){
       metaRow(ROLE_NAMES[role] || role,
         ps.map(p => {
           const label = esc(p.name) + (p.credit_text && p.credit_text !== p.name ? "(" + esc(p.credit_text) + ")" : "");
-          return p.person_id ? `<a${attr("href", "/?person=" + encodeURIComponent(p.person_id))}>${label}</a>` : label;
+          return p.person_id ? `<a${attr("href", "/person/" + Number(p.person_id))}>${label}</a>` : label;
         }).join("、"),
         true)  // html:名稱已逐一 esc
     ).join("");
@@ -460,14 +460,14 @@ function publisherLinks(b){
   }
   if (seen.size)
     return [...seen].map(([pid, name]) =>
-      `<a${attr("href", "/?publisher=" + encodeURIComponent(pid))}>${esc(name)}</a>`).join("、");
+      `<a${attr("href", "/publisher/" + Number(pid))}>${esc(name)}</a>`).join("、");
   return b.publisher ? esc(b.publisher) : "";
 }
 
 function render(b){
   document.title = b.title + "|屬靈共同書目";
   $("crumb").innerHTML = `<a href="/">書目</a> › ` +
-    (b.category_name ? `<a${attr("href", "/?category=" + b.category_id)}>${esc(b.category_name)}</a> › ` : "") +
+    (b.category_name ? `<a${attr("href", "/category/" + Number(b.category_id))}>${esc(b.category_name)}</a> › ` : "") +
     esc(b.title);
   show("crumb", true);
 
@@ -496,7 +496,7 @@ function render(b){
     metaRow("另有版本", relatedEditions(b), true);
 
   const tags = [];
-  if (b.category_name) tags.push(`<a class="tag"${attr("href", "/?category=" + b.category_id)}>${esc(b.category_name)}</a>`);
+  if (b.category_name) tags.push(`<a class="tag"${attr("href", "/category/" + Number(b.category_id))}>${esc(b.category_name)}</a>`);
   for (const su of (b.subjects || [])) tags.push(`<span class="tag">${esc(su.label || su.code)}</span>`);
   $("bTags").innerHTML = tags.join("");
 
