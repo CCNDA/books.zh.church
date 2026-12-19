@@ -5,6 +5,7 @@ import sys, pathlib, tempfile, json
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "crawler"))
 import ccsg_crawler as c
 from common import JsonlWriter
+REAL_WALK_API = c.walk_api
 
 fail = 0
 def check(what, got, want):
@@ -106,6 +107,25 @@ check("  抓不到的不記 skipped（下次補抓）", any(r["pid"] in ("18", "
 setup({18: ("x1", "子書"), 19: ("x2", "丑書")}, ["x1"], broken=("x1",))
 w = writer(); got = c.collect_new(w); w.close()
 check("部分抓不到 → 回抓到的那本", [r["title"] for r in got], ["丑書"])
+
+print("真的 walk_api：第 1 頁滿、第 2 頁失敗 → 整輪 None（不能只用第 1 頁繼續）")
+c.PER_PAGE = 2
+seen_force = []
+def api_fetch(url, force=False):
+    seen_force.append((url, force))
+    if "page=1" in url:
+        return json.dumps([prod(21, "p1", "頁一書"), prod(22, "p2", "頁二書")])
+    if "page=2" in url:
+        raise RuntimeError("HTTP 502")
+    return PAGE.format(t="書頁")
+c.fetch = api_fetch
+c.walk_api = REAL_WALK_API
+c.walk_sitemap = lambda: [f"{B}/product/p1/", f"{B}/product/p3/"]
+w = writer(); check("回 None", c.collect_new(w), None); w.close()
+check("  API 每頁都 force 重抓", all(f for u, f in seen_force if "wp-json" in u), True)
+check("  沒有去抓書頁", [u for u, f in seen_force if "wp-json" not in u], [])
+print("真的 walk_api 非 strict（全量 main 用）：第 2 頁失敗照舊回第 1 頁")
+check("回 2 件", len(REAL_WALK_API()), 2)
 
 print("全過" if not fail else f"✗ {fail} 項失敗")
 sys.exit(1 if fail else 0)
