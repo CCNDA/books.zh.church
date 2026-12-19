@@ -122,14 +122,18 @@ def norm_url(u: str) -> str:
     return unquote(u).replace("/zh/", "/").rstrip("/").lower()
 
 
-def walk_api() -> dict[str, dict]:
+def walk_api(force: bool = False, strict: bool = False) -> dict[str, dict]:
+    """strict=True(每日新品用):任何一頁失敗就丟 RuntimeError。
+    API 沒走完時,後面頁的書會被當成「只在 sitemap」、pid 改用網址 → 同一本書在主檔出現兩筆。"""
     out: dict[str, dict] = {}
     page = 1
     while True:
         try:
-            data = json.loads(fetch(f"{API_PRODUCTS}?per_page={PER_PAGE}&page={page}"))
+            data = json.loads(fetch(f"{API_PRODUCTS}?per_page={PER_PAGE}&page={page}", force=force))
         except (RuntimeError, json.JSONDecodeError) as e:
             print(f"[API] 第 {page} 頁失敗,停止(已收 {len(out)}):{e}", flush=True)
+            if strict:
+                raise RuntimeError(f"API 第 {page} 頁失敗") from e
             break
         if not data:
             break
@@ -274,6 +278,69 @@ def build(url: str, prod: dict | None) -> dict | None:
         rec["categories"] = [{"code": str(c["id"]), "path": s2t(c["name"])} for c in prod.get("categories") or []]
     to_tw(rec)
     return rec
+
+
+def pid_of(url: str, prod: dict | None) -> str:
+    """和 build() 的 pid 同一套:API 有的用商品 id,只在 sitemap 的用正規化網址。"""
+    return str((prod or {}).get("id") or norm_url(url))
+
+
+def collect_new(writer, cap: int = 300, dry_run: bool = False) -> list[dict] | None:
+    """每日新品(new_arrivals.py --source ccsg 呼叫):重抓商品 API 與 sitemap,只做主檔和 skipped 都沒見過的書。
+
+    - 一輪最多 cap 本(其餘下一輪接著做);第一次全量先在主機另外跑 `python3 ccsg_crawler.py`。
+    - 商品 API 任何一頁失敗 → 回 None(沒走完會把 API 的書當成只在 sitemap、換 pid 重複入檔)。
+    - sitemap 0 頁 → 回 None(站方改版或被擋,不能當成「沒新書」)。
+    - 非書(skip_reason)記進 skipped,不然每天重抓。
+    - 這輪每一本都抓不到 → 回 None(不能記成「成功、0 本」)。
+    """
+    try:
+        api = walk_api(force=True, strict=True)
+        urls = walk_sitemap()
+    except RuntimeError as e:
+        print(f"[ccsg] 商品 API／sitemap 抓不到,視為失敗:{e}", flush=True)
+        return None
+    if not urls:
+        print("[ccsg] sitemap 0 頁 —— 站方可能改版或擋了,視為失敗", flush=True)
+        return None
+    sk = JsonlWriter(DATA / f"{SOURCE}_skipped.jsonl", key_field="pid")
+    fresh: list[dict] = []
+    tried = errors = 0
+    try:
+        only_sm = [u for u in urls if norm_url(u) not in api]
+        allp = [(p["permalink"], p) for p in api.values()] + [(u, None) for u in only_sm]
+        todo = [(u, p) for u, p in allp if not writer.has(pid_of(u, p)) and not sk.has(pid_of(u, p))]
+        print(f"[ccsg] API {len(api)}、只在 sitemap {len(only_sm)}、還沒看過 {len(todo)}、這輪做 {min(cap, len(todo))}", flush=True)
+        for u, p in todo[:cap]:
+            tried += 1
+            try:
+                fetch(u)          # 先抓一次分出「抓不到」;build() 再讀同一份快取
+            except RuntimeError as e:
+                print(f"  [跳過,下次補抓] {u}:{e}", flush=True)
+                errors += 1
+                continue
+            rec = build(u, p)
+            if not rec:
+                # 抓得到但沒有書名(不是書頁)→ 也記 skipped,不然每天重抓
+                if not dry_run:
+                    sk.write({"pid": pid_of(u, p), "source_url": u, "title": None, "reason": "no_title"})
+                continue
+            why = skip_reason(rec)
+            if why:
+                if not dry_run:
+                    sk.write({"pid": rec["pid"], "source_url": rec["source_url"],
+                              "title": rec["title"], "reason": why})
+                continue
+            if dry_run:
+                fresh.append(rec)
+            elif writer.write(rec):
+                fresh.append(rec)
+    finally:
+        sk.close()
+    if tried and errors == tried and not fresh:
+        print(f"[ccsg] 這輪 {tried} 本全部抓不到,視為失敗", flush=True)
+        return None
+    return fresh
 
 
 def main():

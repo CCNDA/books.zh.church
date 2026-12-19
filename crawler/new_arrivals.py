@@ -69,6 +69,7 @@ import btproduct_crawler as btproduct
 import akow_crawler as akow
 import bappress_crawler as bap
 import ustiendao_crawler as ust
+import ccsg_crawler as ccsg
 import osb_crawler as osb
 import taosheng_crawler as taosheng
 import wdbook_crawler as wdbook
@@ -968,7 +969,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True, choices=["campus", "logos", "elim", "grace", "wdbook", "methodist", "osb",
                              "taosheng", "cclm", "cosmiccare", "mezu", "twgbr", "pctpress",
-                             "tiendao", "btproduct", "akow", "ustiendao", "bappress"])
+                             "tiendao", "btproduct", "akow", "ustiendao", "bappress", "ccsg"])
     ap.add_argument("--year", type=int, default=2021,
                     help="基道年份錨(檢索該年以後,日期倒序);校園忽略。預設 2021")
     ap.add_argument("--max-pages", type=int, default=0, help="列表頁處理上限(0=自動,依站方宣稱頁數)")
@@ -1073,6 +1074,13 @@ def main():
         # 天道北美(北美購書管道,2026-11):sitemap 差集,一輪最多 300 頁;匯入照一般流程(新書也收)
         writer = _writer("ustiendao_books.jsonl", "product_id")
         fresh = ust.collect_new(writer, cap=args.max_pages or 300, dry_run=args.dry_run)
+        if fresh is None:
+            writer.close()
+            sys.exit(2)
+    elif args.source == "ccsg":
+        # 新加坡證主(2026-12):商品 API＋sitemap 差集,一輪最多 300 本;API 沒走完或 sitemap 0 頁算失敗
+        writer = _writer("ccsg_books.jsonl", "pid")
+        fresh = ccsg.collect_new(writer, cap=args.max_pages or 300, dry_run=args.dry_run)
         if fresh is None:
             writer.close()
             sys.exit(2)
