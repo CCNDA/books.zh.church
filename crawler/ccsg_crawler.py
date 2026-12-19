@@ -52,7 +52,7 @@ _T2S = None
 if _CC:
     _T2S = OpenCC("t2s")
 
-_NAME_SEP = "、,，/／;；&＆ 　"
+_NAME_SEP = "、丶,，/／;；&＆ 　‧·・．.。("  # 人名分隔符＋譯名間隔號(「罗伯特‧范诺伊」「柯克.范土沃」,這站也用「。」)
 
 
 def looks_hans(s: str | None) -> bool:

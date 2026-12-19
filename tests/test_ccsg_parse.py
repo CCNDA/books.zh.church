@@ -33,6 +33,10 @@ check("作者 范格恩 → 范格恩（不是範）", r["authors_raw"], "范格
 check("  轉完和原文一樣 → 不存 hans", r.get("hans"), None)
 check("書名 模范爸爸 → 模範爸爸（書名不套姓氏規則）", conv(title="模范爸爸 SO EASY")["title"], "模範爸爸 SO EASY")
 check("作者 钟志邦 → 鍾志邦（其他姓照轉）", conv(authors_raw="钟志邦")["authors_raw"], "鍾志邦")
+check("譯名間隔號後的范 → 范（罗伯特‧范诺伊）", conv(authors_raw="罗伯特‧范诺伊 (J. Robert Vannoy)")["authors_raw"], "羅伯特‧范諾伊 (J. Robert Vannoy)")
+check("英文句點後的范 → 范（柯克.范土沃）", conv(authors_raw="柯克.范土沃 (Kirk E. Farnsworth)")["authors_raw"], "柯克.范土沃 (Kirk E. Farnsworth)")
+check("這站「。」當間隔號 → 范", conv(authors_raw="约翰。范德")["authors_raw"], "約翰。范德")
+check("「丶」當頓號 → 范（巴刻丶范胡撒）", conv(authors_raw="巴刻丶范胡撒")["authors_raw"], "巴刻丶范胡撒")
 check("作者 范格恩、钟志邦 → 兩人都對", conv(authors_raw="范格恩、钟志邦")["authors_raw"], "范格恩、鍾志邦")
 
 print("is_hans")
