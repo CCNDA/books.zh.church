@@ -199,18 +199,24 @@ _CJK = re.compile(r"[\u3400-\u9fff]")
 # 非書:沒有 ISBN 且書名是這些品項(12/18 抓的 578 件實查:紅包封、木十字架、佳節禮品各 1)
 # ★「十架」不算(「擁抱十架」是書),要「十字架」
 _NONBOOK = re.compile(r"红包封|紅包封|十字架|礼品|禮品")
+# 期刊:沒有 ISBN 且書名寫雜誌／期刊／季刊／月刊／週刊,或「第 N 期」(12/19 實查 578 件:新桥杂志 第28期、新桥-第九期)
+# ★ 只有刊名沒期數的「新桥之友」不擋(分類是宣教／布道,不確定是雜誌)
+_PERIODICAL = re.compile(r"杂志|雜誌|期刊|季刊|月刊|周刊|週刊|第\s*[0-9一二三四五六七八九十百]+\s*期")
 
 
 def skip_reason(rec: dict) -> str | None:
     """不收的原因,收就回 None。比照 ustiendao:記進 ccsg_skipped.jsonl,不進主檔。
     ・no_zh:書名沒有任何中文字 → 英文書(書目網是華文書目),有 ISBN 也不收
     ・not_book:沒有 ISBN 且書名是紅包封／十字架／禮品 → 非書
+    ・periodical:沒有 ISBN 且書名是雜誌／期刊或「第 N 期」→ 期刊(小芯 12/19 試匯入第二輪)
       (沒有 ISBN 的中文書 578 件裡有 433 件,多是真的書,所以不能只看 ISBN)"""
     title = rec.get("title") or ""
     if not _CJK.search(title):
         return "no_zh"
     if not rec.get("isbn") and _NONBOOK.search(title):
         return "not_book"
+    if not rec.get("isbn") and _PERIODICAL.search(title):
+        return "periodical"
     return None
 
 

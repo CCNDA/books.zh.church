@@ -84,6 +84,10 @@ check("禮品、無 ISBN → not_book", sk({"title": "佳節禮品＿NX-Gift (20
 check("書名有「十架」的書 → 收", sk({"title": "擁抱十架-鐵釘下的應許"}), None)
 check("無 ISBN 的一般中文書 → 收", sk({"title": "生命更新系列-活出智慧：箴言"}), None)
 check("中英並列書名 → 收", sk({"title": "簡約力 Simplify"}), None)
+check("雜誌、無 ISBN → periodical", sk({"title": "新橋雜誌 第28期"}), "periodical")
+check("「第N期」、無 ISBN → periodical", sk({"title": "新橋-第九期"}), "periodical")
+check("只有刊名沒寫期數 → 收（新橋之友 分類是宣教，不確定是雜誌）", sk({"title": "新橋之友"}), None)
+check("有 ISBN 的「第N期」→ 收（可能是叢書）", sk({"title": "教牧期刊 第3期", "isbn": "9789628998524"}), None)
 
 print("全過" if not fail else f"✗ {fail} 項失敗")
 sys.exit(1 if fail else 0)
