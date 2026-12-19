@@ -30,7 +30,7 @@ from urllib.parse import unquote
 
 from bs4 import BeautifulSoup
 
-from common import JsonlWriter, make_session, polite_fetch
+from common import JsonlWriter, _cache_path, make_session, polite_fetch
 
 BASE = "https://cc-sg.org"
 API_PRODUCTS = BASE + "/wp-json/wc/store/v1/products"
@@ -348,8 +348,10 @@ def collect_new(writer, cap: int = 300, dry_run: bool = False) -> list[dict] | N
                 continue
             postid = page_postid(html)
             if not postid:
-                # 200 但不是商品版面(維護頁、驗證頁、改版)→ 當抓不到,不記 skipped(記了就永遠不再抓)
-                print(f"  [跳過,下次補抓] {u}:頁面沒有商品版面(postid)", flush=True)
+                # 200 但不是商品版面(維護頁、驗證頁、改版)→ 當抓不到,不記 skipped(記了就永遠不再抓)。
+                # polite_fetch 200 就寫快取 → 要刪掉,不然下一輪讀到同一份維護頁、永遠補不到(小布 12/19 複審)
+                _cache_path(CACHE, u, None).unlink(missing_ok=True)
+                print(f"  [跳過,下次補抓] {u}:頁面沒有商品版面(postid),已刪快取", flush=True)
                 errors += 1
                 continue
             rec = build(u, p)

@@ -4,7 +4,7 @@
 import sys, pathlib, tempfile, json
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "crawler"))
 import ccsg_crawler as c
-from common import JsonlWriter
+from common import JsonlWriter, _cache_path
 REAL_WALK_API = c.walk_api
 
 fail = 0
@@ -28,9 +28,18 @@ MAINT = '<html><body class="page"><h1>網站維護中</h1></body></html>'   # 20
 calls = []
 
 def setup(api, sitemap, broken=(), no_title=(), maint=(), api_fail=False):
-    """api: {商品id: (slug, 名稱)}；sitemap: {slug: 頁面上的商品id}（API 有的 slug 也要列，id 照 API）"""
+    """api: {商品id: (slug, 名稱)}；sitemap: {slug: 頁面上的商品id}（API 有的 slug 也要列，id 照 API）
+    假 fetch 跟 polite_fetch 一樣：快取檔在就讀快取（calls 不記，因為沒發請求）、200 就寫快取"""
     calls.clear()
     def fake_fetch(url, force=False):
+        cp = _cache_path(c.CACHE, url, None)
+        if cp.exists() and not force:
+            return cp.read_text(encoding="utf-8")
+        html = _serve(url)
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        cp.write_text(html, encoding="utf-8")
+        return html
+    def _serve(url):
         calls.append(url)
         slug = url.rstrip("/").rsplit("/", 1)[-1]
         if slug in broken:
@@ -55,6 +64,7 @@ def setup(api, sitemap, broken=(), no_title=(), maint=(), api_fail=False):
 
 tmp = pathlib.Path(tempfile.mkdtemp())
 c.DATA = tmp
+c.CACHE = tmp / "cache"
 def writer():
     return JsonlWriter(tmp / "ccsg_books.jsonl", key_field="pid")
 def lines(name):
@@ -99,7 +109,7 @@ setup({11: ("book-a", "甲書"), 12: ("book-b", "乙書"), 13: ("gift", "紅色�
        14: ("book-c", "丙書"), 15: ("book-d", "丁書")}, SM3)
 w = writer(); got = c.collect_new(w, cap=1); w.close()
 check("只回 1 本", len(got), 1)
-check("書頁只抓 1 頁", len(set(calls)), 1)
+check("書頁只抓 1 頁", len(calls), 1)
 
 print("dry_run：回新書但不寫主檔、不寫 skipped")
 setup({16: ("book-e", "戊書"), 17: ("gift2", "佳節禮品＿NX-Gift (20)")}, {"book-e": 16, "gift2": 17})
@@ -124,9 +134,11 @@ setup({}, {"maint-1": 701, "good-1": 702}, maint=("maint-1",))
 w = writer(); got = c.collect_new(w); w.close()
 check("回抓到的那本", [r["pid"] for r in got], ["702"])
 check("沒記 skipped", any(r["source_url"].endswith("/maint-1/") for r in lines("ccsg_skipped.jsonl")), False)
+check("維護頁的快取刪掉了", _cache_path(c.CACHE, f"{B}/product/maint-1/", None).exists(), False)
 setup({}, {"maint-1": 701, "good-1": 702})
 w = writer(); got = c.collect_new(w); w.close()
-check("下一輪站方恢復 → 補抓到", [r["pid"] for r in got], ["701"])
+check("下一輪真的重新請求維護頁那一頁", calls, [f"{B}/product/maint-1/"])
+check("站方恢復 → 補抓到", [r["pid"] for r in got], ["701"])
 setup({}, {"m2": 801, "m3": 802}, maint=("m2", "m3"))
 w = writer(); check("這輪全是維護頁 → None（排程記失敗）", c.collect_new(w), None); w.close()
 

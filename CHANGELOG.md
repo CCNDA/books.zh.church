@@ -20,7 +20,7 @@
 - 每日新品：new_arrivals.py --source ccsg（collect_new），daily_new.sh 加 run_source ccsg；一輪最多 300 本（這個來源的 --max-pages 是「一輪最多幾本」，不是頁數，同 bappress）
   - pid 一律用商品 id：只在 sitemap 的書（多半缺貨）讀商品頁 <body> 的 postid-<id>（不用 data-product_id，那是相關商品）；缺貨↔補貨在 API 進出時 pid 不換、主檔不多一筆（小布 12/19 審查；cora-lab 快取 60 頁 postid＝API id 全符）
   - 只在 sitemap 的書抓頁前用網址判斷看過沒（主檔＋skipped 的 source_url；sitemap 與 API 網址字串相同）
-  - 200 但沒有商品版面（沒有 postid：維護頁、驗證頁、改版）當成抓不到、下次補抓，不記 skipped；商品頁沒書名才記 no_title。非書照舊記 skipped
+  - 200 但沒有商品版面（沒有 postid：維護頁、驗證頁、改版）當成抓不到、刪掉那頁快取（polite_fetch 200 就寫快取，不刪永遠補不到）、下次補抓，不記 skipped；商品頁沒書名才記 no_title。非書照舊記 skipped
   - 商品 API 每日強制重抓，任何一頁失敗整輪算失敗（沒走完的話，API 後面頁的書會被當成「只在 sitemap」、pid 改用網址，同一本書入檔兩次）
   - sitemap 0 頁、這輪全部抓不到 → 排程記失敗，不記成「成功、0 本」
 - 每日新品實跑 dry-run（12/19）：API 4 頁＋sitemap 1 次、這輪做 5 本，偵測到 5 本新書、沒寫檔
