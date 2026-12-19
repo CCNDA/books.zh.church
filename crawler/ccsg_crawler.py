@@ -9,9 +9,10 @@
     多數商品不寫 ISBN;ISBN 來源優先序:頁面「国际书号」> Store API
     global_unique_id > sku 本身是 978/979 13 碼。sku 多為自家代號(C060003)。
  3. 書名多為簡體,帶「(繁)／(繁体)／(简体中文/英文)」等版本標記;原樣入檔
-    (name_raw),title 去掉標記,簡繁轉換留給 importer／比對端。
+    (name_raw),title 去掉結尾標記(strip_script_mark),再逐欄簡轉繁(to_tw)。
  4. 出版社幾乎不寫(578 件只 1 件有「出版」),publisher 預設留空,不硬填證主。
- 5. 非書(紅包封、十字架等)照抓,匯入後再判下架。
+ 5. 英文書(書名無中文字)與非書(無 ISBN 的紅包封／十字架／禮品)不進主檔,
+    記進 data/ccsg_skipped.jsonl(skip_reason;小芯 12/19 試匯入,比照 ustiendao)。
 
 用法(仿 graceph_crawler.py,需在 crawler/ 目錄執行以取用 common.py):
   python3 ccsg_crawler.py --probe
@@ -178,6 +179,41 @@ def parse_desc_lines(html: str) -> dict:
     return out
 
 
+_SCRIPT_MARK = re.compile(
+    r"\s*[（(]\s*([^（）()]*?[简簡繁][^（）()]*?)\s*[）)]\s*$")
+_MARK_OK = re.compile(r"^(?:[简簡繁]|体|體|字|中文|英文|[中英]|版|精装|精裝|平装|平裝|[/／、，, ])+$")   # 含「(中简、英文)」「(简中/英)」
+
+
+def strip_script_mark(title: str) -> tuple[str, str | None]:
+    """去掉書名「結尾」的簡繁版本標記,回 (書名, 標記內文)。小芯 12/19 試匯入:
+    「進化論的聖像(簡)」「(不)可能的復和(簡體)」半形括號原本沒去乾淨。
+    ★ 只動結尾:「(不)可能」的「(不)」是書名本身;括號內只能是簡繁／體／中文／英文／精平裝這類字,
+      「(书+CD)」「（新版）」不動。半開全閉「(繁）」也認(這站常見)。"""
+    m = _SCRIPT_MARK.search(title or "")
+    if not m or not _MARK_OK.match(m.group(1)):
+        return title, None
+    return title[:m.start()].rstrip(), m.group(1)
+
+
+_CJK = re.compile(r"[\u3400-\u9fff]")
+# 非書:沒有 ISBN 且書名是這些品項(12/18 抓的 578 件實查:紅包封、木十字架、佳節禮品各 1)
+# ★「十架」不算(「擁抱十架」是書),要「十字架」
+_NONBOOK = re.compile(r"红包封|紅包封|十字架|礼品|禮品")
+
+
+def skip_reason(rec: dict) -> str | None:
+    """不收的原因,收就回 None。比照 ustiendao:記進 ccsg_skipped.jsonl,不進主檔。
+    ・no_zh:書名沒有任何中文字 → 英文書(書目網是華文書目),有 ISBN 也不收
+    ・not_book:沒有 ISBN 且書名是紅包封／十字架／禮品 → 非書
+      (沒有 ISBN 的中文書 578 件裡有 433 件,多是真的書,所以不能只看 ISBN)"""
+    title = rec.get("title") or ""
+    if not _CJK.search(title):
+        return "no_zh"
+    if not rec.get("isbn") and _NONBOOK.search(title):
+        return "not_book"
+    return None
+
+
 def isbn_of(*cands: str) -> str | None:
     for c in cands:
         s = re.sub(r"[^0-9Xx]", "", c or "").upper()
@@ -204,7 +240,7 @@ def build(url: str, prod: dict | None) -> dict | None:
         "item_no": sku or None,
         "source": SOURCE,
         "source_url": url,
-        "title": name.strip(" 《》"),   # 「(繁)」等標記保留,import.php 比對時自己去尾(小芯 12/18)
+        "title": strip_script_mark(name.strip(" 《》"))[0],   # 結尾簡繁標記去掉,原樣留 name_raw(小芯 12/19)
         "name_raw": name,
         "in_store_api": prod is not None,
         "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -255,11 +291,20 @@ def main():
 
     DATA.mkdir(exist_ok=True)
     writer = JsonlWriter(DATA / f"{SOURCE}_books.jsonl", key_field="pid")
+    skipped = JsonlWriter(DATA / f"{SOURCE}_skipped.jsonl", key_field="pid")
     todo = [(p["permalink"], p) for p in api.values()] + [(u, None) for u in only_sm]
     done = 0
     for u, p in todo:
         rec = build(u, p)
-        if rec and rec["pid"] not in writer.seen:
+        if not rec:
+            continue
+        why = skip_reason(rec)
+        if why:
+            if rec["pid"] not in skipped.seen:
+                skipped.write({"pid": rec["pid"], "source_url": rec["source_url"],
+                               "title": rec["title"], "reason": why})
+            continue
+        if rec["pid"] not in writer.seen:
             writer.write(rec)
             done += 1
         if args.limit and done >= args.limit:
