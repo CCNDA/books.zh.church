@@ -234,6 +234,17 @@ def isbn_of(*cands: str) -> str | None:
     return None
 
 
+_POSTID = re.compile(r"<body[^>]*\bclass=\"[^\"]*\bpostid-(\d+)")
+
+
+def page_postid(html: str) -> str | None:
+    """商品頁 <body class="... postid-57049 ..."> 就是 API 的商品 id(小布 12/19 實查)。
+    ⚠️ 不能用 data-product_id:同一頁有好幾個,是「相關商品」的 id。
+    沒有 → 不是商品頁(維護頁、驗證頁、改版)。"""
+    m = _POSTID.search(html)
+    return m.group(1) if m else None
+
+
 def build(url: str, prod: dict | None) -> dict | None:
     try:
         html = fetch(url)
@@ -246,7 +257,8 @@ def build(url: str, prod: dict | None) -> dict | None:
         return None
     sku = ((prod or {}).get("sku") or f.get("_sku") or "").strip()
     rec: dict = {
-        "pid": str((prod or {}).get("id") or norm_url(url)),
+        # 只在 sitemap 的書也用商品 id(頁面 postid):缺貨→補貨回到 API 時 pid 不會換(小布 12/19 審查)
+        "pid": str((prod or {}).get("id") or page_postid(html) or norm_url(url)),
         "item_no": sku or None,
         "source": SOURCE,
         "source_url": url,
@@ -280,9 +292,21 @@ def build(url: str, prod: dict | None) -> dict | None:
     return rec
 
 
-def pid_of(url: str, prod: dict | None) -> str:
-    """和 build() 的 pid 同一套:API 有的用商品 id,只在 sitemap 的用正規化網址。"""
-    return str((prod or {}).get("id") or norm_url(url))
+def _seen_urls(*paths: Path) -> set[str]:
+    """主檔＋skipped 裡已經有的 source_url(正規化)。只在 sitemap 的書抓頁面前不知道商品 id,先用網址判斷看過沒。"""
+    out: set[str] = set()
+    for path in paths:
+        if not path.exists():
+            continue
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    u = json.loads(line).get("source_url")
+                except json.JSONDecodeError:
+                    continue
+                if u:
+                    out.add(norm_url(u))
+    return out
 
 
 def collect_new(writer, cap: int = 300, dry_run: bool = False) -> list[dict] | None:
@@ -308,22 +332,32 @@ def collect_new(writer, cap: int = 300, dry_run: bool = False) -> list[dict] | N
     tried = errors = 0
     try:
         only_sm = [u for u in urls if norm_url(u) not in api]
-        allp = [(p["permalink"], p) for p in api.values()] + [(u, None) for u in only_sm]
-        todo = [(u, p) for u, p in allp if not writer.has(pid_of(u, p)) and not sk.has(pid_of(u, p))]
+        seen_u = _seen_urls(writer.path, sk.path)
+        # API 的書看商品 id;只在 sitemap 的看網址(sitemap 與 API 網址字串相同,小布實查 578 筆)
+        todo = [(p["permalink"], p) for p in api.values()
+                if not writer.has(str(p["id"])) and not sk.has(str(p["id"]))]
+        todo += [(u, None) for u in only_sm if norm_url(u) not in seen_u]
         print(f"[ccsg] API {len(api)}、只在 sitemap {len(only_sm)}、還沒看過 {len(todo)}、這輪做 {min(cap, len(todo))}", flush=True)
         for u, p in todo[:cap]:
             tried += 1
             try:
-                fetch(u)          # 先抓一次分出「抓不到」;build() 再讀同一份快取
+                html = fetch(u)   # 先抓一次分出「抓不到」;build() 再讀同一份快取
             except RuntimeError as e:
                 print(f"  [跳過,下次補抓] {u}:{e}", flush=True)
                 errors += 1
                 continue
+            postid = page_postid(html)
+            if not postid:
+                # 200 但不是商品版面(維護頁、驗證頁、改版)→ 當抓不到,不記 skipped(記了就永遠不再抓)
+                print(f"  [跳過,下次補抓] {u}:頁面沒有商品版面(postid)", flush=True)
+                errors += 1
+                continue
             rec = build(u, p)
             if not rec:
-                # 抓得到但沒有書名(不是書頁)→ 也記 skipped,不然每天重抓
+                # 商品頁卻沒書名 → 記 skipped,不然每天重抓
                 if not dry_run:
-                    sk.write({"pid": pid_of(u, p), "source_url": u, "title": None, "reason": "no_title"})
+                    sk.write({"pid": str((p or {}).get("id") or postid), "source_url": u,
+                              "title": None, "reason": "no_title"})
                 continue
             why = skip_reason(rec)
             if why:
