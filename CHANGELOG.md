@@ -13,6 +13,18 @@
 
 ## [Unreleased]
 
+### 新來源：新加坡證主（ccsg，cc-sg.org）
+
+- 爬蟲 crawler/ccsg_crawler.py（小霏）：商品 API（WooCommerce Store API）＋sitemap；簡體欄位轉台灣字形、原文存 hans；英文書（no_zh）、紅包封／十字架／禮品（not_book）、沒有 ISBN 的期刊（periodical）不進主檔，記 data/ccsg_skipped.jsonl
+- 登記成來源：書目頁顯示「新加坡證主」（排序 21）、匯入幣別 SGD、後台簡稱「證主」、API 地區「新加坡」、封面搬 R2、關於本站加新加坡一列
+- 每日新品：new_arrivals.py --source ccsg（collect_new），daily_new.sh 加 run_source ccsg；一輪最多 300 本，非書與沒有書名的頁也記 skipped，不每天重抓
+  - 商品 API 每日強制重抓，任何一頁失敗整輪算失敗（沒走完的話，API 後面頁的書會被當成「只在 sitemap」、pid 改用網址，同一本書入檔兩次）
+  - sitemap 0 頁、這輪全部抓不到 → 排程記失敗，不記成「成功、0 本」
+- 每日新品實跑 dry-run（12/19）：API 4 頁＋sitemap 1 次、這輪做 5 本，偵測到 5 本新書、沒寫檔
+- books_dev 試匯入（--limit 60、--dry-run --fuzzy-all）：新書 16、合併 44；「同心同行」↔ #79447、「堅定不移的信心」↔ #105368 是書名相近、要人看的候選
+- 第一次全量要先在主機另外跑 `python3 crawler/ccsg_crawler.py`（12/19 實測 578 件：商品 API 364＋只在 sitemap 214），之後才交給每日排程
+- 測試：tests/test_ccsg_parse.py、tests/test_ccsg_collect.py（不連網）、tests/test_daily_new.sh 第 8b 節
+
 ### 作者欄：& ／＆ 與半形逗號有條件切人（Asana 1221230407641116）
 
 - 現象：「屈偉豪&屈黎懿堅」「傅子萱, 林少軒」「G. K. Beale, Mitchell Kim」整串被當成一個人；books_dev 含 & 或半形逗號的 persons 1,678 列（含合譯 12 列）

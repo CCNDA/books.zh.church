@@ -243,7 +243,7 @@ run_source akow
 # 站方沒有分類 → 不跑 apply_map,由後面的 classify 關鍵字回填。第一次全量要先在主機另外跑。
 run_source ustiendao
 
-# 新加坡證主(2026-12;小霏爬蟲、小芯接每日):商品 API(約 1.8k)＋sitemap 差集,一輪最多 300 本。
+# 新加坡證主(2026-12;小霏爬蟲、小芯接每日):商品 API(12/19 實測 364 件、4 頁)＋只在 sitemap 的 214 件,一輪最多 300 本。
 # 每天固定請求 = API 頁數＋sitemap 1 次＋新書頁;第一次全量要先在主機另外跑 ccsg_crawler.py。
 run_source ccsg
 
