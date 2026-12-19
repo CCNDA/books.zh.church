@@ -1,0 +1,109 @@
+"""休士頓證主 cciusa_crawler（Asana 1221580746915272，小芯 12/20 R-faye-1219-01）
+用法：cd crawler && python3 ../tests/test_cciusa.py   全過 exit 0（需 opencc-python-reimplemented）
+不連網：HTTP 層用假的 session 依序回指定狀態碼；sleep 換成空函式。"""
+import sys, pathlib, tempfile, json
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "crawler"))
+import common
+import cciusa_crawler as c
+
+fail = 0
+def check(what, got, want):
+    global fail
+    ok = got == want
+    print(("  ✓ " if ok else "  ✗ ") + what + ("" if ok else f"：得到 {got!r}，應為 {want!r}"))
+    fail += not ok
+
+common.time.sleep = lambda s: None
+
+
+def prod(**kw):
+    """API 商品的最小樣子。"""
+    p = {"id": 1, "name": "書名", "sku": "", "permalink": "https://www.cc-us.org/shop/x/",
+         "short_description": "", "is_in_stock": True, "prices": {}, "images": [],
+         "categories": [], "brands": []}
+    p.update(kw)
+    return p
+
+
+print("short_description 解析")
+sd = "活出標竿人生<br>作者：華理克<br>出版社：基督使者協會<br>出版日期：2003-05<br>頁數：352頁<br>SKU：9789570491234"
+r = c.build(prod(name="活出標竿人生", sku="c9789570491234", short_description=sd))
+check("作者", r.get("authors_raw"), "華理克")
+check("出版社", r.get("publisher_raw"), "基督使者協會")
+check("出版日期", r.get("pub_date"), "2003-05")
+check("頁數只留數字", r.get("page_count"), "352")
+check("ISBN 從 sku 去掉 c", r.get("isbn"), "9789570491234")
+check("沒有出版社欄 → 用 brands", c.build(prod(brands=[{"name": "證主"}])).get("publisher_raw"), "證主")
+check("sku 不是 ISBN（c962…）→ 無 isbn", "isbn" in c.build(prod(sku="c9620001234")), False)
+
+print("簡轉繁（整筆是簡體才轉＋姓氏范，小芯 12/20）")
+r = c.build(prod(name="(简) 不一样的宣教", short_description="x<br>作者：范浩沙<br>出版社：福音证主协会"))
+check("書名轉繁、去掉開頭 (简)", r["title"], "不一樣的宣教")
+check("作者「范」是姓 → 不轉「範」", r["authors_raw"], "范浩沙")
+check("出版社轉繁", r["publisher_raw"], "福音證主協會")
+check("原文存 hans（書名含標記）", r["hans"]["title"], "(简) 不一样的宣教")
+check("is_hans", r["is_hans"], True)
+r = c.build(prod(name="婚姻與家庭", short_description="x<br>作者：范德恩夫婦"))
+check("繁體筆（范德恩夫婦）→ 不轉", r["authors_raw"], "范德恩夫婦")
+check("繁體筆 → 無 hans", "hans" in r, False)
+r = c.build(prod(name="(簡) 簡樸生活真諦"))
+check("標了 (簡) 但字形是繁體 → is_hans 照設、字不轉", (r["is_hans"], r["title"]), (True, "簡樸生活真諦"))
+check("范 修正只動人名開頭或分隔符後",
+      c.fix_surname_fan("约翰、范浩沙", "約翰、範浩沙"), "約翰、范浩沙")
+check("書名裡的「模范」照轉「模範」（書名不套用）",
+      c.build(prod(name="模范丈夫"))["title"], "模範丈夫")
+
+print("書名版本標記")
+check("開頭 (简)", c.strip_script_mark("(简) 活道：出埃及记")[0], "活道：出埃及记")
+check("開頭全形（簡）", c.strip_script_mark("（簡）真神？無神？")[0], "真神？無神？")
+check("結尾 (簡)", c.strip_script_mark("重軛(簡)")[0], "重軛")
+check("書名本身的括號不動", c.strip_script_mark("(不)可能的復和")[0], "(不)可能的復和")
+check("非簡繁括號不動", c.strip_script_mark("十字架與己生命 (小冊子)")[0], "十字架與己生命 (小冊子)")
+
+print("不收（記 skipped）")
+cat = lambda n: [{"id": 9, "name": n}]
+check("書名沒中文字 → no_zh", c.skip_reason({"title": "Discipleship Essentials", "isbn": "9781"}), "no_zh")
+check("無 ISBN＋分類是掛飾 → not_book", c.skip_reason({"title": "布軸：愛是凡事包容", "cat_names": ["掛飾/掛畫/布軸"]}), "not_book")
+check("有 ISBN 的月曆 → 收", c.skip_reason({"title": "證主 2027 年掛牆月曆", "isbn": "9781965570418", "cat_names": ["月曆日曆/記事本/其他"]}), None)
+check("書名有「十字架」的小冊子 → 收（不看書名關鍵字）", c.skip_reason({"title": "十字架與己生命 (小冊子)", "cat_names": ["小本書門徒生活"]}), None)
+check("無 ISBN 的一般中文書 → 收", c.skip_reason({"title": "健康的教會", "cat_names": ["牧養/事工"]}), None)
+r = c.build(prod(name="布軸：愛是凡事包容", categories=cat("掛飾/掛畫/布軸")))
+check("build 帶出 cat_names 給 skip_reason 用", c.skip_reason(r), "not_book")
+
+print("HTTP 層（商品清單 API）")
+class Resp:
+    def __init__(self, code, body):
+        self.status_code, self.text, self.encoding, self.apparent_encoding = code, body, "utf-8", "utf-8"
+        self.content, self.headers = body.encode(), {}
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise common.requests.HTTPError(f"HTTP {self.status_code}")
+
+class FakeSession:
+    def __init__(self, seq):
+        self.seq, self.calls, self.headers = list(seq), 0, {}
+    def get(self, url, timeout=None):
+        self.calls += 1
+        code, n = self.seq.pop(0)
+        return Resp(code, json.dumps([prod(id=i) for i in range(n)]) if code == 200 else "busy")
+
+def walk(seq, per=3):
+    c.CACHE = pathlib.Path(tempfile.mkdtemp())
+    c.PER_PAGE = per
+    c.session = s = FakeSession(seq)
+    try:
+        got = len(c.walk_api(force=True))
+    except SystemExit:
+        got = "STOP"
+    return got, s.calls
+
+check("3＋3＋1 → 7 件、打 3 次", walk([(200, 3), (200, 3), (200, 1)]), (7, 3))
+check("剛好整頁 → 多打一次拿到空頁才停", walk([(200, 3), (200, 0)]), (3, 2))
+check("第 2 頁 503 後成功 → 照常", walk([(200, 3), (503, 0), (200, 1)]), (4, 3))
+check("第 2 頁一直失敗 → 整輪停（不可拿半份清單當全量）",
+      walk([(200, 3)] + [(503, 0)] * 5)[0], "STOP")
+check("第 1 頁就 403 → 整輪停", walk([(403, 0)] * 5)[0], "STOP")
+
+print()
+print("全過" if not fail else f"✗ {fail} 項失敗")
+sys.exit(1 if fail else 0)
