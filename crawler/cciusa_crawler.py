@@ -37,7 +37,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from common import JsonlWriter, make_session, polite_fetch
+from common import JsonlWriter, _cache_path, make_session, polite_fetch
 
 BASE = "https://www.cc-us.org"
 API_PRODUCTS = BASE + "/wp-json/wc/store/v1/products"
@@ -138,10 +138,16 @@ def walk_api(force: bool) -> list[dict]:
     out: list[dict] = []
     page = 1
     while True:
+        url = f"{API_PRODUCTS}?per_page={PER_PAGE}&page={page}"
         try:
-            data = json.loads(fetch(f"{API_PRODUCTS}?per_page={PER_PAGE}&page={page}", force=force))
-        except (RuntimeError, json.JSONDecodeError) as e:
-            raise SystemExit(f"[API] 第 {page} 頁失敗,整輪停(已收 {len(out)},不寫檔):{e}")
+            data = json.loads(fetch(url, force=force))
+        except RuntimeError as e:
+            raise SystemExit(f"[API] 第 {page} 頁抓不到,整輪停(已收 {len(out)},不寫檔):{e}")
+        except json.JSONDecodeError as e:
+            # 200 但不是 JSON(維護頁、驗證頁):polite_fetch 已寫進快取,先刪掉,
+            # 不然下一輪不加 --force 會一直讀到同一份維護頁(同 ccsg,小布 12/19 審查)
+            _cache_path(CACHE, url, None).unlink(missing_ok=True)
+            raise SystemExit(f"[API] 第 {page} 頁不是 JSON,已刪快取、整輪停(已收 {len(out)}):{e}")
         if not data:
             break
         out.extend(data)

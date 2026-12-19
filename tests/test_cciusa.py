@@ -14,6 +14,9 @@ def check(what, got, want):
     fail += not ok
 
 common.time.sleep = lambda s: None
+if c._CC is None:
+    print("沒裝 OpenCC（opencc-python-reimplemented），簡轉繁測不了")
+    sys.exit(1)
 
 
 def prod(**kw):
@@ -46,6 +49,8 @@ check("is_hans", r["is_hans"], True)
 r = c.build(prod(name="婚姻與家庭", short_description="x<br>作者：范德恩夫婦"))
 check("繁體筆（范德恩夫婦）→ 不轉", r["authors_raw"], "范德恩夫婦")
 check("繁體筆 → 無 hans", "hans" in r, False)
+r = c.build(prod(name="婚姻與家庭", short_description="x<br>出版社：范氏文化"))
+check("繁體筆出版社的「范」不轉（測整筆判斷這道關）", r["publisher_raw"], "范氏文化")
 r = c.build(prod(name="(簡) 簡樸生活真諦"))
 check("標了 (簡) 但字形是繁體 → is_hans 照設、字不轉", (r["is_hans"], r["title"]), (True, "簡樸生活真諦"))
 check("范 修正只動人名開頭或分隔符後",
@@ -85,14 +90,16 @@ class FakeSession:
     def get(self, url, timeout=None):
         self.calls += 1
         code, n = self.seq.pop(0)
+        if n == "html":
+            return Resp(code, "<html>維護中</html>")
         return Resp(code, json.dumps([prod(id=i) for i in range(n)]) if code == 200 else "busy")
 
-def walk(seq, per=3):
-    c.CACHE = pathlib.Path(tempfile.mkdtemp())
+def walk(seq, per=3, cache=None):
+    c.CACHE = cache or pathlib.Path(tempfile.mkdtemp())
     c.PER_PAGE = per
     c.session = s = FakeSession(seq)
     try:
-        got = len(c.walk_api(force=True))
+        got = len(c.walk_api(force=False))
     except SystemExit:
         got = "STOP"
     return got, s.calls
@@ -103,6 +110,9 @@ check("第 2 頁 503 後成功 → 照常", walk([(200, 3), (503, 0), (200, 1)])
 check("第 2 頁一直失敗 → 整輪停（不可拿半份清單當全量）",
       walk([(200, 3)] + [(503, 0)] * 5)[0], "STOP")
 check("第 1 頁就 403 → 整輪停", walk([(403, 0)] * 5)[0], "STOP")
+tmp = pathlib.Path(tempfile.mkdtemp())
+check("200 但不是 JSON（維護頁）→ 整輪停", walk([(200, "html")], cache=tmp), ("STOP", 1))
+check("下一輪不加 --force 也要重打那一頁（維護頁不可留在快取）", walk([(200, 1)], cache=tmp), (1, 1))
 
 print()
 print("全過" if not fail else f"✗ {fail} 項失敗")
