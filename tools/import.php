@@ -113,6 +113,8 @@ const SOURCE_CURRENCY = [
     'akow'       => 'USD', 'ustiendao' => 'USD',
     // 馬來西亞(衛理書房,砂拉越;既有行為即 MYR 標價但先前落 TWD,一併更正)
     'methodist'  => 'MYR',
+    // 新加坡(新加坡證主 cc-sg.org,2026-12)
+    'ccsg'       => 'SGD',
 ];
 const DEFAULT_CURRENCY = 'TWD';
 
@@ -619,7 +621,9 @@ while (($line = fgets($fh)) !== false) {
                     'rockhouse' => '海天書樓', 'bappress' => '浸信會出版社',
                     'akow' => '麥種傳道會',
                     // 北美(2026-11-10 熊叔叔 TG:當北美購書管道,新書也收)
-                    'ustiendao' => '天道北美網路書房'][$source] ?? null;
+                    'ustiendao' => '天道北美網路書房',
+                    // 新加坡(2026-12-18 熊叔叔「4家都開」;Asana 1221584442428995)
+                    'ccsg' => '新加坡證主'][$source] ?? null;
     // 漏登名稱會讓購書鈕變成空標題,寧可當場中止也不要產出無名連結
     if ($platformName === null) {
         exit("來源 $source 未登錄購書平台名稱,請補 \$platformName 對映表\n");

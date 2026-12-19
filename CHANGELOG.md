@@ -13,6 +13,21 @@
 
 ## [Unreleased]
 
+### 新來源：新加坡證主（ccsg，cc-sg.org）
+
+- 爬蟲 crawler/ccsg_crawler.py（小霏）：商品 API（WooCommerce Store API）＋sitemap；簡體欄位轉台灣字形、原文存 hans；英文書（no_zh）、紅包封／十字架／禮品（not_book）、沒有 ISBN 的期刊（periodical）不進主檔，記 data/ccsg_skipped.jsonl
+- 登記成來源：書目頁顯示「新加坡證主」（排序 21）、匯入幣別 SGD、後台簡稱「證主」、API 地區「新加坡」、封面搬 R2、關於本站加新加坡一列
+- 每日新品：new_arrivals.py --source ccsg（collect_new），daily_new.sh 加 run_source ccsg；一輪最多 300 本（這個來源的 --max-pages 是「一輪最多幾本」，不是頁數，同 bappress）
+  - pid 一律用商品 id：只在 sitemap 的書（多半缺貨）讀商品頁 <body> 的 postid-<id>（不用 data-product_id，那是相關商品）；缺貨↔補貨在 API 進出時 pid 不換、主檔不多一筆（小布 12/19 審查；cora-lab 快取 60 頁 postid＝API id 全符）
+  - 只在 sitemap 的書抓頁前用網址判斷看過沒（主檔＋skipped 的 source_url；sitemap 與 API 網址字串相同）
+  - 200 但沒有商品版面（沒有 postid：維護頁、驗證頁、改版）當成抓不到、刪掉那頁快取（polite_fetch 200 就寫快取，不刪永遠補不到）、下次補抓，不記 skipped；商品頁沒書名才記 no_title。非書照舊記 skipped
+  - 商品 API 每日強制重抓，任何一頁失敗整輪算失敗（沒走完的話，API 後面頁的書會被當成「只在 sitemap」、pid 改用網址，同一本書入檔兩次）
+  - sitemap 0 頁、這輪全部抓不到 → 排程記失敗，不記成「成功、0 本」
+- 每日新品實跑 dry-run（12/19）：API 4 頁＋sitemap 1 次、這輪做 5 本，偵測到 5 本新書、沒寫檔
+- books_dev 試匯入（--limit 60、--dry-run --fuzzy-all）：新書 16、合併 44；「同心同行」↔ #79447、「堅定不移的信心」↔ #105368 是書名相近、要人看的候選
+- 第一次全量要先在主機另外跑 `python3 crawler/ccsg_crawler.py`（12/19 實測 578 件：商品 API 364＋只在 sitemap 214），之後才交給每日排程
+- 測試：tests/test_ccsg_parse.py、tests/test_ccsg_collect.py（不連網）、tests/test_daily_new.sh 第 8b 節
+
 ### 作者欄：& ／＆ 與半形逗號有條件切人（Asana 1221230407641116）
 
 - 現象：「屈偉豪&屈黎懿堅」「傅子萱, 林少軒」「G. K. Beale, Mitchell Kim」整串被當成一個人；books_dev 含 & 或半形逗號的 persons 1,678 列（含合譯 12 列）
