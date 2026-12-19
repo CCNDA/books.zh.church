@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 作者頁 person.php／出版社頁 publisher.php：開發庫 books_dev 唯讀實測（Asana 1220588345978224）
+# 分類頁 category.php／作者頁 person.php／出版社頁 publisher.php：開發庫 books_dev 唯讀實測
+# 2026-11-27（Asana 1220588345978224）；2026-12-17 擴充分類頁、可索引短網址 canonical 與 50 本分頁（Asana 1221344504318212）
 # 用法：bash tests/test_pp_pages_dev.sh <repo 根目錄> [port]
 set -u
 W=$(cd "${1:?worktree}" && pwd); PORT=${2:-8844}; cd "$W"
@@ -19,12 +20,21 @@ echo "作者 $PID（$N 本）"
 [ "$(get "/person.php?id=$PID")" = 200 ] && ok "200" || ng "不是 200"
 has "<h1 class=\"serif\">$PNAME</h1>" && ok "h1 是作者名（伺服器端輸出）" || ng "h1 不對"
 has "<b>$N</b> 本書" && ok "書數 $N" || ng "書數不對"
-has "<link rel=\"canonical\" href=\"https://books.zh.church/person.php?id=$PID\">" && ok "canonical" || ng "canonical 不對"
+has "<link rel=\"canonical\" href=\"https://books.zh.church/person/$PID\">" && ok "canonical 指向 /person/$PID" || ng "canonical 不對"
 has '"@type":"Person"' && ok "JSON-LD Person" || ng "沒有 JSON-LD"
-C=$(grep -o 'href="/book/[0-9]*"' /tmp/pppage_body | wc -l); [ "$C" -ge 1 ] && [ "$C" -le 24 ] && ok "列出 $C 本（≤24）" || ng "書單筆數 $C"
-has "href=\"/?person=$PID\">看全部 $N 本" && ok "看全部連到首頁篩選" || ng "沒有看全部連結"
-has 'href="/person.php?id=' && ok "合作者連到作者頁" || ng "沒有合作者連結"
+C=$(grep -o 'href="/book/[0-9]*"' /tmp/pppage_body | wc -l); [ "$C" -ge 1 ] && [ "$C" -le 50 ] && ok "列出 $C 本（≤50）" || ng "書單筆數 $C"
+has "href=\"/?person=$PID\">" && ok "保留連到首頁篩選" || ng "沒有首頁篩選連結"
+has 'href="/person/' && ok "合作者連到 /person/ 短網址" || ng "沒有合作者連結"
 has '簡介' && ng "出現簡介字樣" || ok "沒有簡介區塊"
+if [ "$N" -gt 50 ]; then
+  has "<link rel=\"next\" href=\"https://books.zh.church/person/$PID?page=2\">" && ok "第 1 頁有 rel=next" || ng "缺少 rel=next"
+  [ "$(get "/person.php?id=$PID&page=2")" = 200 ] && ok "第 2 頁 200" || ng "第 2 頁不是 200"
+  has "<link rel=\"canonical\" href=\"https://books.zh.church/person/$PID?page=2\">" && ok "第 2 頁 canonical" || ng "第 2 頁 canonical 不對"
+  has "<link rel=\"prev\" href=\"https://books.zh.church/person/$PID\">" && ok "第 2 頁 rel=prev 回第 1 頁" || ng "第 2 頁缺少 rel=prev"
+fi
+[ "$(get "/person.php?id=$PID&page=99999")" = 404 ] && ok "分頁超界 404" || ng "分頁超界不是 404"
+has 'noindex' && ok "超界頁 noindex" || ng "超界頁沒 noindex"
+[ "$(get "/person.php?id=$PID&page=abc")" = 404 ] && ok "非數字頁碼 404" || ng "非數字頁碼不是 404"
 [ "$(get "/person.php?id=999999999")" = 404 ] && ok "不存在 404" || ng "不存在不是 404"
 has 'noindex' && ok "404 頁 noindex" || ng "404 頁沒 noindex"
 [ "$(get "/person.php?id=abc")" = 404 ] && ok "非數字 404" || ng "非數字不是 404"
@@ -34,10 +44,26 @@ CNAME=$(q "select name_zh from publishers where publisher_id=$CID")
 echo "出版社 變體 $VID → 正規 $CID"
 [ "$(get "/publisher.php?id=$VID")" = 200 ] && ok "200" || ng "不是 200"
 has "<h1 class=\"serif\">$CNAME</h1>" && ok "h1 是正規社名" || ng "h1 不對"
-has "<link rel=\"canonical\" href=\"https://books.zh.church/publisher.php?id=$CID\">" && ok "變體頁 canonical 指向正規社" || ng "canonical 不對"
+has "<link rel=\"canonical\" href=\"https://books.zh.church/publisher/$CID\">" && ok "變體頁 canonical 指向正規社 /publisher/$CID" || ng "canonical 不對"
 has "href=\"/?publisher=$CID&amp;category=" && ok "常出分類連到首頁篩選" || ng "分類連結不對"
 has '出版年份 <b>' && ok "有出版年份" || ng "沒有出版年份"
 has '"@type":"Organization"' && ok "JSON-LD Organization" || ng "沒有 JSON-LD"
+
+CATID=$(q "select b.category_id from books b where b.is_published=1 and b.category_id is not null group by b.category_id order by count(*) desc limit 1")
+CATNAME=$(q "select name from categories where category_id=$CATID")
+CATN=$(q "select count(*) from books where is_published=1 and category_id=$CATID")
+echo "分類 $CATID（$CATNAME，$CATN 本）"
+[ "$(get "/category.php?id=$CATID")" = 200 ] && ok "分類頁 200" || ng "分類頁不是 200"
+has "<h1 class=\"serif\">$CATNAME</h1>" && ok "h1 是分類名" || ng "分類 h1 不對"
+has "<link rel=\"canonical\" href=\"https://books.zh.church/category/$CATID\">" && ok "分類 canonical 指向 /category/$CATID" || ng "分類 canonical 不對"
+has '"@type":"CollectionPage"' && ok "JSON-LD CollectionPage" || ng "沒有 CollectionPage JSON-LD"
+CC=$(grep -o 'href="/book/[0-9]*"' /tmp/pppage_body | wc -l); [ "$CC" -ge 1 ] && [ "$CC" -le 50 ] && ok "分類頁列出 $CC 本（≤50）" || ng "分類頁書單筆數 $CC"
+if [ "$CATN" -gt 50 ]; then
+  has "<link rel=\"next\" href=\"https://books.zh.church/category/$CATID?page=2\">" && ok "分類第 1 頁有 rel=next" || ng "分類缺少 rel=next"
+  [ "$(get "/category.php?id=$CATID&page=2")" = 200 ] && ok "分類第 2 頁 200" || ng "分類第 2 頁不是 200"
+  has "<link rel=\"canonical\" href=\"https://books.zh.church/category/$CATID?page=2\">" && ok "分類第 2 頁 canonical" || ng "分類第 2 頁 canonical 不對"
+fi
+[ "$(get "/category.php?id=999999999")" = 404 ] && ok "分類不存在 404" || ng "分類不存在不是 404"
 
 # 逃逸：名字含 HTML 的作者（開發庫找不到就跳過，不寫入）
 XID=$(q "select person_id from persons where name like '%<%' or name like '%&%' or name like '%\"%' limit 1")

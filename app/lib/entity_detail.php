@@ -2,17 +2,38 @@
 declare(strict_types=1);
 
 /**
- * 作者頁／出版社頁的資料（API GET /api/persons/{id}、/api/publishers/{id} 與 person.php、publisher.php 共用）。
+ * 分類頁／作者頁／出版社頁的資料（API GET /api/persons/{id}、/api/publishers/{id} 與 category.php、person.php、publisher.php 共用）。
  * 2026-11-27 小芯（Asana 1220588345978224；熊叔叔 11/24 TG「甲 先做頁面不放簡介」）。
+ * 2026-12-17 擴充 category_detail() 與分頁（每頁 ENTITY_PAGE_BOOKS 本，Asana 1221344504318212）。
  * 跟 book_detail.php 同一個做法：API 與伺服器輸出用同一個函式，內容不會分岔。
  * 只算上架書（is_published=1）。找不到回 null。
  */
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/list_helpers.php';
 
-const ENTITY_PAGE_BOOKS = 24;   // 頁面上直接列出的書數；看全部走首頁篩選 /?person=／/?publisher=
 // 書單新到舊；打錯的未來年份（超過明年）當作沒有日期排最後（小布 11/27 審查一）
 const ENTITY_SORT = "(b.publish_date IS NULL OR b.publish_date NOT REGEXP '^[12][0-9]{3}' OR LEFT(b.publish_date, 4) + 0 > YEAR(CURDATE()) + 1), b.publish_date DESC";
+
+function category_detail(int $id): ?array
+{
+    $st = db()->prepare('SELECT category_id, code, name FROM categories WHERE category_id = :id');
+    $st->execute([':id' => $id]);
+    $c = $st->fetch();
+    if (!$c) {
+        return null;
+    }
+    $st = db()->prepare('SELECT COUNT(*) FROM books WHERE category_id = :id AND is_published = 1');
+    $st->execute([':id' => $id]);
+    $total = (int) $st->fetchColumn();
+
+    return [
+        'category_id' => (int) $c['category_id'],
+        'code'        => (string) $c['code'],
+        'name'        => (string) $c['name'],
+        'book_count'  => $total,
+    ];
+}
 
 function person_detail(int $id): ?array
 {
@@ -128,11 +149,26 @@ function publisher_detail(int $id): ?array
 }
 
 /**
- * 頁面上直接列出的書（新到舊，最多 ENTITY_PAGE_BOOKS 本）。$type = 'person' | 'publisher'。
- * 只給頁面用；API 的書單照舊走 /api/books?person=／publisher=（有分頁、年份、書房篩選）。
+ * 頁面上直接列出的書（新到舊，支援分頁，預設每頁 ENTITY_PAGE_BOOKS 本）。$type = 'category' | 'person' | 'publisher'。
+ * 只給頁面用；API 的書單照舊走 /api/books?category=／person=／publisher=（有篩選）。
  */
-function entity_books(string $type, int $id): array
+function entity_books(string $type, int $id, int $page = 1, int $perPage = ENTITY_PAGE_BOOKS): array
 {
+    $page = max(1, $page);
+    $perPage = max(1, min(100, $perPage));
+    $offset = ($page - 1) * $perPage;
+
+    if ($type === 'category') {
+        $st = db()->prepare(
+            'SELECT b.book_id, b.title, b.author, b.publish_date, b.cover_url
+               FROM books b
+              WHERE b.is_published = 1 AND b.category_id = :id
+              ORDER BY ' . ENTITY_SORT . ', b.book_id DESC
+              LIMIT ' . $perPage . ' OFFSET ' . $offset
+        );
+        $st->execute([':id' => $id]);
+        return $st->fetchAll();
+    }
     if ($type === 'person') {
         $st = db()->prepare(
             'SELECT b.book_id, b.title, b.author, b.publish_date, b.cover_url
@@ -140,7 +176,8 @@ function entity_books(string $type, int $id): array
               WHERE b.is_published = 1
                 AND EXISTS (SELECT 1 FROM book_persons bp WHERE bp.book_id = b.book_id AND bp.person_id = :id)
               ORDER BY ' . ENTITY_SORT . ', b.book_id DESC
-              LIMIT ' . ENTITY_PAGE_BOOKS);
+              LIMIT ' . $perPage . ' OFFSET ' . $offset
+        );
         $st->execute([':id' => $id]);
         return $st->fetchAll();
     }
@@ -154,5 +191,6 @@ function entity_books(string $type, int $id): array
           WHERE b.is_published = 1
             AND EXISTS (SELECT 1 FROM editions e WHERE e.book_id = b.book_id AND e.publisher_id IN ($in))
           ORDER BY " . ENTITY_SORT . ", b.book_id DESC
-          LIMIT " . ENTITY_PAGE_BOOKS)->fetchAll();
+          LIMIT " . $perPage . ' OFFSET ' . $offset
+    )->fetchAll();
 }
