@@ -1183,6 +1183,76 @@ foreach (["王小明\u{3000}作繪者:李四", '王小明、作繪者：李四']
        json_encode($got, JSON_UNESCAPED_UNICODE));
 }
 
+// ─────────────────────────────────────────────────────────────
+echo "\n== 34. 小霏 12/20 看 PR #63 dry-run（正式庫 12/20 副本）：原文名一對一、credit 只留中文、(文)(圖)、轉碼錯誤、同人兩列 ==\n";
+$pn = fn (string $raw) => array_map(fn ($o) => $o['name'] . '|' . ($o['role'] ?? '-'), pn_split_names($raw));
+$cr = fn (string $raw) => array_map(fn ($o) => $o['credit'], pn_split_names($raw));
+
+// 1. 原文名數量 = 前面作者數量 → 照順序一對一併（#41935、#42046 原本全併到最後一位）
+$got = $pn('馬克．尉克勒, 崔洛逖．尉克勒．卡耶姆 原文作者： Mark Virkler, Charity Virkler Kayemb 譯者： 高倢');
+ok($got === ['馬克．尉克勒（Mark Virkler）|-', '崔洛逖．尉克勒．卡耶姆（Charity Virkler Kayemb）|-', '高倢|translator'],
+   '#41935 兩位作者兩個原文名照順序配', json_encode($got, JSON_UNESCAPED_UNICODE));
+$got = $pn("卜睿納, 蒲理查 原文作者： Bob Briner , Ray Pritchard\n譯者： 劉如菁");
+ok($got === ['卜睿納（Bob Briner）|-', '蒲理查（Ray Pritchard）|-', '劉如菁|translator'],
+   '#42046 兩位作者兩個原文名照順序配', json_encode($got, JSON_UNESCAPED_UNICODE));
+// 對照：數量對不起來 → 原文名整段不併也不建，中文名照建
+$got = $pn('王小明, 李四 原文作者： John Wang');
+ok($got === ['王小明|-', '李四|-'], '兩位作者一個原文名：不併、原文名不建', json_encode($got, JSON_UNESCAPED_UNICODE));
+$got = $pn('王小明 原文作者： John Wang, Mary Lee 譯者： 張三');
+ok($got === ['王小明|-', '張三|translator'], '一位作者兩個原文名：不併、原文名不建', json_encode($got, JSON_UNESCAPED_UNICODE));
+// 對照：前面是譯者（不是作者）→ 照舊單獨成列
+$got = $pn('譯者： 張三 原文作者： John Wang');
+ok(in_array('John Wang|author', $got, true) && in_array('張三|translator', $got, true), '前面是譯者：原文作者照舊單獨成列', json_encode($got, JSON_UNESCAPED_UNICODE));
+// 一位對一位（小布 12/18 那條）不變
+ok($pn('吉姆．歌珥　原文作者： James W. Goll　譯者： 劉如菁') === ['吉姆．歌珥（James W. Goll）|-', '劉如菁|translator'], '一位對一位照舊併');
+
+// 2. credit 只放中文名（不含原文名、不含「原文作者：」）
+ok($cr('吉姆．歌珥　原文作者： James W. Goll　譯者： 劉如菁')[0] === '吉姆．歌珥', '併入列 credit 只有中文名');
+$got = $cr('桑蒂．菲德翰（Shaunti Feldhahn） , 傑夫．菲德翰（Jeff Feldhahn）');
+ok($got === ['桑蒂．菲德翰', '傑夫．菲德翰'], '#45958 原本就寫「中文（English）」的 credit 也只留中文', json_encode($got, JSON_UNESCAPED_UNICODE));
+ok($cr('主編：貝內爾（David Benner）')[0] === '主編：貝內爾', '#69254 credit 拿掉英文括號、角色標籤留著');
+ok(pn_credit_drop_latin('王小明（譯）') === '王小明（譯）', '角色括號不是原文名，不拿掉');
+ok(pn_credit_drop_latin('Gary Moon') === 'Gary Moon', '整串英文沒有括號 → 不動');
+
+// 5. (文)/(圖) 是角色標記（#46259）
+$got = $pn('蘇緋雲(文),林翠君(圖)');
+ok($got === ['蘇緋雲|author', '林翠君|illustrator'], '#46259 (文)(圖) 拿掉、各掛一個角色', json_encode($got, JSON_UNESCAPED_UNICODE));
+ok($pn('王小明（圖）') === ['王小明|illustrator'], '全形括號也算');
+ok($pn('文心蘭') === ['文心蘭|-'], '名字裡的「文」不動');
+
+// 4. 轉碼錯誤不建人（#81512「文：酗硉寣A」；正式庫 12/20 掃到 9 筆都是這種）
+$r = pn_split_names('文：酗硉寣A圖：薛慧瑩');
+ok($r[0]['hold'] !== [] && $r[1]['name'] === '薛慧瑩' && $r[1]['role'] === 'illustrator', '#81512 亂碼那段 hold、繪者照建', json_encode($r, JSON_UNESCAPED_UNICODE));
+ok(pn_looks_mojibake('程秘M') && pn_looks_mojibake('蘇克.趙鬫X'), '中文黏一個大寫字母結尾 → 疑似轉碼錯誤');
+ok(!pn_looks_mojibake('懶鬼漫畫部同事s') && !pn_looks_mojibake('懶鬼KK') && !pn_looks_mojibake('王小明'), '小寫、兩個字母、純中文都不算');
+
+// 6. 同一本書同一人兩種寫法、兩個角色（#69254）→ 只留原文有標角色的那一列
+$w = [
+    "貝內爾\tauthor"                  => ['name' => '貝內爾', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "貝內爾（David Benner）\teditor"   => ['name' => '貝內爾（David Benner）', 'role' => 'editor', 'explicit' => true, 'hold' => false],
+    "克萊布\tauthor"                  => ['name' => '克萊布', 'role' => 'author', 'explicit' => false, 'hold' => false],
+];
+ok(array_keys(pn_drop_unlabeled_dupes($w)) === ["貝內爾（David Benner）\teditor", "克萊布\tauthor"], '#69254 沒標角色的「貝內爾」拿掉，主編那列留著');
+// 對照：名字完全一樣的兩個角色是真的兼兩職（「Emily Rand 繪者：Emily Rand」）→ 不動
+$w = [
+    "Emily Rand\tauthor"      => ['name' => 'Emily Rand', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "Emily Rand\tillustrator" => ['name' => 'Emily Rand', 'role' => 'illustrator', 'explicit' => true, 'hold' => false],
+];
+ok(count(pn_drop_unlabeled_dupes($w)) === 2, '同名兩個角色（作者兼繪者）兩列都留');
+// 對照：兩邊都沒標角色 → 不動（不知道哪個對）
+$w = [
+    "史考特\tauthor"                => ['name' => '史考特', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "史考特（Scott Aniol）\teditor" => ['name' => '史考特（Scott Aniol）', 'role' => 'editor', 'explicit' => false, 'hold' => false],
+];
+ok(count(pn_drop_unlabeled_dupes($w)) === 2, '兩邊都沒標角色 → 都留');
+// 對照：沒標的那列角色，原文也有標過（某來源「溫德著」＝作者）→ 留著，只拿掉原文沒標過的角色
+$w = [
+    "溫德（Ralph D. Winter）\tauthor" => ['name' => '溫德（Ralph D. Winter）', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "溫德\tauthor"                  => ['name' => '溫德', 'role' => 'author', 'explicit' => true, 'hold' => false],
+    "溫德\teditor"                  => ['name' => '溫德', 'role' => 'editor', 'explicit' => true, 'hold' => false],
+];
+ok(count(pn_drop_unlabeled_dupes($w)) === 3, '原文也標過作者 → 沒標的作者列留著');
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);

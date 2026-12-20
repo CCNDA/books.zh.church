@@ -162,7 +162,8 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
             foreach (pn_split_names($raw) as $a) {
                 $r = $a['role'] ?? $role;
                 $want[$a['name'] . "\t" . $r] = ['name' => $a['name'], 'role' => $r,
-                                                 'credit' => $a['credit'], 'hold' => (bool) $a['hold']];
+                                                 'credit' => $a['credit'], 'hold' => (bool) $a['hold'],
+                                                 'explicit' => $a['role'] !== null];
                 if ($a['hold']) {
                     $nHold++;
                     if (count($holdRows) < 200) $holdRows[] = [$bid, $a['name'], implode(' / ', $a['hold'])];
@@ -175,9 +176,12 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
         foreach (pn_split_names((string) $b['author']) as $a) {
             $r = $a['role'] ?? 'author';
             $want[$a['name'] . "\t" . $r] = ['name' => $a['name'], 'role' => $r,
-                                             'credit' => $a['credit'], 'hold' => (bool) $a['hold']];
+                                             'credit' => $a['credit'], 'hold' => (bool) $a['hold'],
+                                             'explicit' => $a['role'] !== null];
         }
     }
+    // 小霏 12/20（#69254）：同一人在不同來源寫法不同、角色也不同 → 只留原文有標角色的那一列
+    $want = pn_drop_unlabeled_dupes($want);
     if (!$want) {
         // 署名欄位解析後一個人都不剩(站方只填了「文」「作者」「其他」這類角色詞/佔位詞)。
         // ★ 不要靜默跳過 —— 這正是 A0 前置檢查會攔下來的那一類書,
