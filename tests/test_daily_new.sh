@@ -114,6 +114,13 @@ check "ustiendao 有跑" "$(grep -c 'crawl:ustiendao' $S)" 1
 check "summary 記 crawl:ustiendao ok 2 本" "$(awk -F'\t' '$2=="crawl:ustiendao" && $3=="ok" && $4==2' $S | wc -l)" 1
 check "ustiendao 2 筆進資料庫" "$(grep -c 'https://x/ustiendao/' $T/db.txt)" 2
 
+echo "== 8b. 新加坡證主（2026-12 新來源）：有跑、新書有匯入"
+reset
+run env MODE_ccsg=write2_ok
+check "ccsg 有跑" "$(grep -c 'crawl:ccsg' $S)" 1
+check "summary 記 crawl:ccsg ok 2 本" "$(awk -F'\t' '$2=="crawl:ccsg" && $3=="ok" && $4==2' $S | wc -l)" 1
+check "ccsg 2 筆進資料庫" "$(grep -c 'https://x/ccsg/' $T/db.txt)" 2
+
 echo "== 9. 基道單獨放寬（熊叔叔 11/12「甲 放寬到 90 分鐘」）：logos 用 LOGOS_TIMEOUT、其他來源用 SOURCE_TIMEOUT"
 reset
 run env SOURCE_TIMEOUT=3 LOGOS_TIMEOUT=6 MODE_logos=write2_hang MODE_cclm=write2_hang
