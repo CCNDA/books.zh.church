@@ -13,6 +13,8 @@
 
 ## [Unreleased]
 
+## [1.29.0] - 2026-12-20
+
 ### 新來源：新加坡證主（ccsg，cc-sg.org）
 
 - 爬蟲 crawler/ccsg_crawler.py（小霏）：商品 API（WooCommerce Store API）＋sitemap；簡體欄位轉台灣字形、原文存 hans；英文書（no_zh）、紅包封／十字架／禮品（not_book）、沒有 ISBN 的期刊（periodical）不進主檔，記 data/ccsg_skipped.jsonl
