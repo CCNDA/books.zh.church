@@ -1253,6 +1253,62 @@ $w = [
 ];
 ok(count(pn_drop_unlabeled_dupes($w)) === 3, '原文也標過作者 → 沒標的作者列留著');
 
+echo "\n== 35. 小雙 12/20 跨模型審 PR #63 v3（9ccbcf2）：兩個擋項＋兩個非擋項 ==\n";
+$names = fn ($raw) => array_map(fn ($a) => $a['name'], pn_split_names($raw));
+// 擋項一 1：跨來源覆寫 explicit（#42157）。前一個來源「溫德&賀斯德著」標過作者，後一個來源沒標 → 還是算有標
+$w = [];
+foreach (pn_split_names('溫德著') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('溫德') as $a) $w = pn_want_add($w, $a, 'author', false);
+ok($w["溫德\tauthor"]['explicit'] === true, '前面來源標過作者，後面來源沒標，explicit 不會被洗回 false');
+foreach (pn_split_names('溫德（Ralph D. Winter）') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('主編：溫德') as $a) $w = pn_want_add($w, $a, 'author', false);
+ok(isset(pn_drop_unlabeled_dupes($w)["溫德（Ralph D. Winter）\tauthor"]), '#42157 溫德（Ralph D. Winter）作者列留著（作者原文標過）');
+// 對照：反過來的順序（先沒標、後標）也一樣
+$w2 = [];
+foreach (pn_split_names('溫德') as $a) $w2 = pn_want_add($w2, $a, 'author', false);
+foreach (pn_split_names('溫德著') as $a) $w2 = pn_want_add($w2, $a, 'author', false);
+ok($w2["溫德\tauthor"]['explicit'] === true, '先沒標、後標 → 有標');
+// 擋項一 2：繪者欄本身就是角色欄，沒寫「繪者：」也算有標
+$w = [];
+foreach (pn_split_names('王小明著') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('王小明（John Wang）') as $a) $w = pn_want_add($w, $a, 'illustrator', true);
+$kept = pn_drop_unlabeled_dupes($w);
+ok(isset($kept["王小明\tauthor"], $kept["王小明（John Wang）\tillustrator"]), '小雙反例：作者欄「王小明著」＋繪者欄「王小明（John Wang）」→ 兩列都留');
+// 對照：作者欄沒標的那列，照舊可以被拿掉（#69254 的規則不變）
+$w = [];
+foreach (pn_split_names('貝內爾') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('主編：貝內爾（David Benner）') as $a) $w = pn_want_add($w, $a, 'author', false);
+ok(array_keys(pn_drop_unlabeled_dupes($w)) === ["貝內爾（David Benner）\teditor"], '#69254 作者欄沒標的「貝內爾」照舊拿掉');
+
+// 擋項二 1：原文名併入要過守衛
+ok($names('吉姆．歌珥 原文作者： James W. Goll出版社： 校園書房出版社') === ['吉姆．歌珥（James W. Goll）'], '原文名黏著書目尾巴：剪掉尾巴再併');
+ok($names('王小明（John Wang） 原文作者： John Wang') === ['王小明（John Wang）'], '已經有英文括號就不再加一次');
+ok($names('賽斯 & 蘿倫達爾 原文作者： Seth & Lauren Dahl') === ['賽斯 & 蘿倫達爾'], '#46292 併完超過長度 → 不併，只留中文名（不建 29 字的名字）');
+ok($names('王小明 原文作者： John/Wang') === ['王小明'], '原文名有斜線 → 不併');
+ok(pn_merge_orig_name('王小明', '(John Wang') === null && pn_merge_orig_name('王小明', 'John Wang)') === null, '原文名括號不成對 → 不併（整段層級的括號檢查擋不到時的第二道）');
+ok(pn_merge_orig_name('王小明', 'John Wang.') === null, '原文名結尾是標點 → 不併');
+ok(pn_merge_orig_name('王小明', 'John and Mary Wang') === null, '原文名是兩個人（and）→ 不併');
+ok(pn_merge_orig_name('崔洛逖．尉克勒．卡耶姆', 'Charity Virkler Kayemb') === '崔洛逖．尉克勒．卡耶姆（Charity Virkler Kayemb）', '#41935 併完超過 25 字照樣併（長度只看原文名）');
+// 擋項二 2：頓號／全形逗號／分號分隔的原文名
+ok($names('馬克．尉克勒、崔洛逖 原文作者： Mark Virkler、Charity Kayemb') === ['馬克．尉克勒（Mark Virkler）', '崔洛逖（Charity Kayemb）'], '頓號分隔：兩位都配上，第二位不會變成獨立作者');
+ok($names('馬克．尉克勒，崔洛逖 原文作者： Mark Virkler，Charity Kayemb') === ['馬克．尉克勒（Mark Virkler）', '崔洛逖（Charity Kayemb）'], '全形逗號分隔也一樣');
+ok($names('馬克．尉克勒、崔洛逖 原文作者： Mark Virkler、Charity Kayemb、Peter Pan') === ['馬克．尉克勒', '崔洛逖'], '數量對不起來 → 原文名整組不併也不建');
+// 對照：前面沒有作者時，後面的拉丁名照舊是獨立的人（不能被當成原文名吃掉）
+ok($names('譯者：林小美、John Wang') === ['林小美', 'John Wang'], '前面不是作者：拉丁名照舊是獨立的人');
+ok($names('John Smith、Mary Lee') === ['John Smith', 'Mary Lee'], '一般英文名單不受影響');
+
+// 非擋項 1：一個中文字＋大寫字母是真筆名，不 hold
+ok(pn_split_names('阿Q')[0]['hold'] === [], '「阿Q」不算轉碼錯誤');
+ok(pn_split_names('老K')[0]['hold'] === [], '「老K」不算轉碼錯誤');
+ok(pn_split_names('酗硉寣A')[0]['hold'] !== [], '「酗硉寣A」照舊 hold');
+// 非擋項 2：hold 時整段照原值（含 (文)），角色不給
+$h = pn_split_names('酗硉寣A(文)')[0];
+ok($h['name'] === '酗硉寣A(文)' && $h['role'] === null && $h['credit'] === '酗硉寣A(文)' && $h['hold'] !== [], 'hold 時名字、credit 都是原字串，角色 null');
+$h2 = pn_split_names('文：酗硉寣A')[0];
+ok($h2['role'] === null && $h2['hold'] !== [], '開頭有角色標籤（文：）但 hold → 角色還是 null（#81512 形狀）', json_encode($h2, JSON_UNESCAPED_UNICODE));
+$ok2 = pn_split_names('林翠君(圖)')[0];
+ok($ok2['name'] === '林翠君' && $ok2['role'] === 'illustrator', '對照：沒 hold 的 (圖) 照舊轉成繪者');
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
