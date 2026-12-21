@@ -15,8 +15,8 @@
     純拼音者標 needs_zh_title=true,交 importer 只用 ISBN 合併既有書、新書不上架
     (中文書名另查後再補)。
 
-⚠️ common.JsonlWriter 以 pid 去重:同一商品 lastmod 變了也不會再寫一列(只有新上架會寫入)。
-   要更新價格／庫存需另議(改寫成覆寫式,或 importer 端另讀 state)。
+每日增量(小芯 12/22 審 a53f0c5 擋項):已收過、lastmod 變了的商品 force 重抓(不吃快取),
+並以 key＝pid|lastmod 寫一列 ⇒ 改價、缺貨會多一列;同一個 lastmod 重跑不重複寫。
 
 用法(在 crawler/ 目錄執行以取用 common.py):
   python3 tecman_crawler.py --probe
@@ -40,7 +40,8 @@ CACHE = HERE / "cache" / "tecman"
 DATA = HERE / "data"
 STATE = DATA / "tecman_lastmod.json"
 THROTTLE = (2.0, 3.0)
-SOURCE = "tecman"   # ⚠️ 待小芯確認代碼與顯示名稱
+SOURCE = "tecman"   # 小芯 12/22:book_detail.php 已登記「Tecman 書房(新加坡)」,照用
+KEY_FIELD = "key"    # pid|lastmod:改價、缺貨多寫一列,importer 取每個 pid 最新那列(小芯 12/22 定)
 
 ZH_PREFIX = ("9787", "978957", "978986", "978626", "978962", "978988")
 ZH_NAME = re.compile(r"\bchinese\b|\bCUV\b|\bTCV\b|\bCNLT\b|bilingual", re.I)
@@ -110,9 +111,14 @@ def apply_script(rec: dict) -> dict:
     return rec
 
 
-def build(url: str, lastmod: str) -> dict | None:
+def needs_refetch(state: dict, url: str, lastmod: str) -> bool:
+    """已收過且 lastmod 變了才重抓;新上架照用快取(快取是第一次抓的,本來就是最新)。"""
+    return url in state and state[url] != lastmod
+
+
+def build(url: str, lastmod: str, force: bool = False) -> dict | None:
     try:
-        html = fetch(url)
+        html = fetch(url, force=force)
     except RuntimeError as e:
         print(f"  [跳過,下次補抓] {url}:{e}", flush=True)
         return None
@@ -127,6 +133,7 @@ def build(url: str, lastmod: str) -> dict | None:
     off = ld.get("offers") or {}
     rec = {
         "pid": url.rsplit("/", 1)[-1],
+        "key": f"{url.rsplit('/', 1)[-1]}|{lastmod}",
         "item_no": (ld.get("sku") or "").strip() or None,
         "source": SOURCE,
         "source_url": url,
@@ -175,10 +182,10 @@ def main():
     state = json.loads(STATE.read_text()) if STATE.exists() and not args.full else {}
     todo = [(u, m) for u, m in items if args.full or state.get(u) != m]
     print(f"待抓 {len(todo)} 件(lastmod 有變或新上架)", flush=True)
-    writer = JsonlWriter(DATA / f"{SOURCE}_books.jsonl", key_field="pid")
+    writer = JsonlWriter(DATA / f"{SOURCE}_books.jsonl", key_field=KEY_FIELD)
     n_zh = n_seen = 0
     for u, m in todo:
-        rec = build(u, m)
+        rec = build(u, m, force=needs_refetch(state, u, m))
         if rec is None:
             continue
         n_seen += 1

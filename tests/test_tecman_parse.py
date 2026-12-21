@@ -59,5 +59,49 @@ r = rec_of("HUN YIN DE YI YI TIMOTHY KELLER MEANING OF MARRIAGE")
 check("沒有 title", "title" in r, False)
 check("不是簡體", r["is_hans"], False)
 
+print("每日增量：lastmod 變了要重抓，每個 lastmod 寫一列（小芯 12/22 審 a53f0c5 擋項）")
+import gzip, json, tempfile, requests
+from pathlib import Path
+from common import JsonlWriter, _cache_path
+
+def page(price):
+    ld = {"@type": "Product", "name": "CUV CHINESE BIBLE 793 SIMP BLUE", "sku": "9789622932767",
+          "offers": {"price": price, "availability": "https://schema.org/InStock"}}
+    return f'<html><script type="application/ld+json">{json.dumps(ld)}</script></html>'
+
+class FakeSession:
+    def __init__(self, html): self.html, self.calls = html, 0
+    def get(self, url, timeout=60):
+        self.calls += 1
+        r = requests.Response(); r.status_code = 200; r.url = url
+        r._content = self.html.encode("utf-8"); r.headers["Content-Type"] = "text/html; charset=utf-8"
+        return r
+
+tmp = Path(tempfile.mkdtemp())
+t.CACHE, t.THROTTLE = tmp / "cache", (0, 0)
+url = "https://www.tecman.com.sg/product-page/cuv-793"
+cp = _cache_path(t.CACHE, url, None); cp.parent.mkdir(parents=True)
+cp.write_bytes(gzip.compress(page("10.00").encode("utf-8")))
+
+t.session = FakeSession(page("12.50"))
+state = {url: "2026-12-18T00:00:00Z"}
+check("lastmod 沒變 ⇒ 不重抓", t.needs_refetch(state, url, "2026-12-18T00:00:00Z"), False)
+check("新上架 ⇒ 不用重抓（照用快取）", t.needs_refetch(state, url + "-new", "2026-12-22T00:00:00Z"), False)
+check("lastmod 變了 ⇒ 要重抓", t.needs_refetch(state, url, "2026-12-22T00:00:00Z"), True)
+r_old = t.build(url, "2026-12-18T00:00:00Z", force=t.needs_refetch(state, url, "2026-12-18T00:00:00Z"))
+check("lastmod 沒變：0 次請求", t.session.calls, 0)
+check("lastmod 沒變：快取舊價", r_old["price_list"], "10.00")
+r_new = t.build(url, "2026-12-22T00:00:00Z", force=t.needs_refetch(state, url, "2026-12-22T00:00:00Z"))
+check("lastmod 變了：發 1 次請求", t.session.calls, 1)
+check("lastmod 變了：拿到新價", r_new["price_list"], "12.50")
+check("key＝pid|lastmod", r_new["key"], "cuv-793|2026-12-22T00:00:00Z")
+
+out = tmp / "tecman_books.jsonl"
+w = JsonlWriter(out, key_field=t.KEY_FIELD); w.write(r_old); w.write(r_new); w.close()
+w = JsonlWriter(out, key_field=t.KEY_FIELD); w.write(r_new); w.close()   # 同一個 lastmod 重跑
+rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+check("改價多一列、同 lastmod 重跑不重複（共 2 列）", len(rows), 2)
+check("兩列價格依序為舊、新", [x["price_list"] for x in rows], ["10.00", "12.50"])
+
 print(f"\n{'全過' if not fail else f'失敗 {fail} 項'}")
 sys.exit(1 if fail else 0)
