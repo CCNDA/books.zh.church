@@ -48,8 +48,9 @@
   });
   box.hidden = false; // 先把高度留好（.ad-slot min-height），廣告回來時版面不跳
   // 收起整塊（連「廣告」字樣）：沒填滿、gpt.js 載不到（廣告阻擋、連不上）、或一直沒有回應時都走這裡，不留空白框（小布 12/21 審查）
-  var settled = false;
-  function collapse() { box.hidden = true; }
+  var filled = false; // 有任一格真的有廣告就不收
+  var done = false; // 已經有結果（有廣告或已收起），保險計時不用再看
+  function collapse() { box.hidden = true; done = true; }
 
   window.googletag = window.googletag || { cmd: [] };
   var googletag = window.googletag;
@@ -63,7 +64,7 @@
     if (!defined) { collapse(); return; }
     var empty = 0;
     pubads.addEventListener('slotRenderEnded', function (e) {
-      settled = true;
+      if (!e.isEmpty) { filled = true; done = true; }
       if (e.isEmpty && ++empty >= defined) collapse(); // 一個廣告都沒有：連「廣告」字樣一起收
     });
     // 舊寫法 enableSingleRequest／collapseEmptyDivs／enableLazyLoad 已不建議用（GPT 訊息 #170），改用 setConfig 同樣三項：
@@ -88,13 +89,19 @@
     s.onerror = collapse;
     document.head.appendChild(s);
   }
-  // 保險：區塊真的進到畫面 CONFIG.giveUpMs 還沒有任何版位回應（被阻擋程式換成空殼等）就收起；
-  // 從「看得到」才起算，捲回上面時不會把還在等的廣告誤收掉
+  // 保險：區塊「一直待在畫面裡」CONFIG.giveUpMs 都沒有任何一格廣告（被阻擋程式換成空殼、某格卡住等）就收起。
+  // 進畫面才起算、離開畫面就取消（小雙 12/21 審查：首頁書目還沒載入時區塊先出現在畫面裡、
+  // 接著被書目推到很下面，原本的寫法會在讀者捲到之前就收掉）；有結果後不再看。
   if ('IntersectionObserver' in window) {
+    var giveUp = null;
     var seen = new IntersectionObserver(function (entries) {
-      if (entries.some(function (en) { return en.isIntersecting; })) {
-        seen.disconnect();
-        setTimeout(function () { if (!settled) collapse(); }, CONFIG.giveUpMs);
+      if (done) { seen.disconnect(); return; }
+      var visible = entries.some(function (en) { return en.isIntersecting; });
+      if (visible && giveUp === null) {
+        giveUp = setTimeout(function () { giveUp = null; if (!filled) { collapse(); seen.disconnect(); } }, CONFIG.giveUpMs);
+      } else if (!visible && giveUp !== null) {
+        clearTimeout(giveUp);
+        giveUp = null;
       }
     });
     seen.observe(box);

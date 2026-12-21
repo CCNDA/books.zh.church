@@ -149,6 +149,9 @@ h1 a{display:inline-flex;align-items:center;gap:.45em}
 .sec .note{color:var(--ink-soft);font-size:.8rem}
 
 /* 訊息與分頁 */
+/* 書目還沒載入時先撐住高度：頁尾廣告不會先冒在搜尋列下面、提早算進畫面（小雙 12/21 審查）；查無結果時不撐 */
+#grid:empty{min-height:100vh}
+#grid:empty:has(+ .msg:not([hidden])){min-height:0}
 .msg{max-width:1080px;margin:60px auto;padding:0 20px;text-align:center;color:var(--ink-soft)}
 .msg .big{font-size:2.2rem;margin-bottom:8px}
 .pager{max-width:1080px;margin:28px auto 0;padding:0 20px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
