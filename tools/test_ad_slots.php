@@ -35,7 +35,8 @@ $block = ads_block();
 check(substr_count($block, 'data-ads') === 1, 'ads_block() 只有一個區塊');
 check((bool) preg_match('/<aside[^>]*\bdata-ads\b[^>]*\bhidden\b/', $block), '區塊預設 hidden（沒有 JS 不留空框）');
 check(str_contains($block, 'aria-label="廣告"'), '區塊有 aria-label「廣告」');
-check(str_contains($block, '<script src="/assets/ads.js"></script>'), '區塊後面載 /assets/ads.js');
+$ver = trim((string) file_get_contents($root . '/VERSION'));
+check(str_contains($block, '<script src="/assets/ads.js?v=' . $ver . '"></script>'), "區塊後面載 /assets/ads.js?v={$ver}（換版換網址，不吃舊快取）");
 
 // 1. 該有的頁面：一個區塊、在 </main> 之後 <footer> 之前
 $withAds = [
@@ -55,7 +56,7 @@ foreach ($withAds as $rel => $marker) {
 $idx = src('public/index.html');
 $pager = strpos($idx, 'id="pager"');
 check($pager !== false && strpos($idx, 'data-ads') > $pager, 'index.html 區塊在分頁之後（不插在結果中間）');
-check(str_contains($idx, '<script src="/assets/ads.js"></script>'), 'index.html 載 /assets/ads.js');
+check(str_contains($idx, '<script src="/assets/ads.js?v=' . $ver . '"></script>'), "index.html 載 /assets/ads.js?v={$ver}（要等於 VERSION）");
 // index.html 的靜態標記要跟 ads_block() 一樣
 $aside = substr($block, 0, strpos($block, '</aside>') + 8);
 check(str_contains($idx, $aside), 'index.html 的區塊標記跟 ads_block() 相同');

@@ -17,7 +17,7 @@ import sys
 s = open(sys.argv[1], encoding="utf-8").read()
 n = s.count("data-ads")
 a, m, f = s.find("data-ads"), s.rfind("</main>"), s.find("<footer>")
-print("ok" if n == 1 and m != -1 and f != -1 and m < a < f and s.count("/assets/ads.js") == 1 else f"bad n={n} a={a} main={m} foot={f}")
+print("ok" if n == 1 and m != -1 and f != -1 and m < a < f and s.count("/assets/ads.js?v=") == 1 else f"bad n={n} a={a} main={m} foot={f}")
 EOF
 }
 none(){ ! grep -qE 'data-ads|/assets/ads\.js' $B; }
