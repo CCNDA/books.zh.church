@@ -6,8 +6,8 @@ declare(strict_types=1);
  * 用法：php tools/test_ad_slots.php
  * 1. 書頁、人物／出版社頁（entity_page）、首頁各一個廣告區塊，位置在 </main> 之後、<footer> 之前（首頁還要在分頁之後）
  * 2. 登入、會員、後台、關於、API 說明、更新紀錄、API 程式：一個都沒有
- * 3. ads.js 的版位代碼、collapseEmptyDivs、enableLazyLoad；區塊預設 hidden
- * 4. nginx CSP 放行 GPT（frame-src https:），沒有放寬 object-src／frame-ancestors／base-uri
+ * 3. ads.js 的版位代碼、setConfig（singleRequest／collapseDiv／lazyLoad）、收起邏輯；區塊預設 hidden
+ * 4. nginx CSP 分流：放廣告的頁面放行 GPT（frame-src https:），其餘維持嚴格版；都沒有放寬 object-src／frame-ancestors／base-uri
  */
 
 $root = dirname(__DIR__);
@@ -98,16 +98,43 @@ check(str_contains($js, 'if (!filled) { collapse(); seen.disconnect(); }'), 'ads
 check(str_contains($js, 'clearTimeout(giveUp)'), 'ads.js 離開畫面就取消保險計時（首頁書目載入後區塊被推下去不會誤收）');
 check(str_contains($js, "'https://securepubads.g.doubleclick.net/tag/js/gpt.js'"), 'ads.js 載官方 gpt.js');
 
-// 4. nginx CSP
+// 4. nginx CSP：map $uri $books_csp 分流——放廣告的頁面走放寬版，其餘維持嚴格版（小雙 12/21 審查）
 $conf = src('deploy/nginx-books.conf');
-check((bool) preg_match('/add_header Content-Security-Policy "([^"]+)"/', $conf, $m), 'nginx 有 CSP');
-$csp = $m[1] ?? '';
-check(str_contains($csp, 'frame-src https:'), 'CSP frame-src https:（廣告 iframe）');
-check((bool) preg_match("/script-src [^;]*https:/", $csp), 'CSP script-src 放行 https（gpt.js 與它載的程式）');
-check(str_contains($csp, "object-src 'none'"), "CSP 仍有 object-src 'none'");
-check(str_contains($csp, "frame-ancestors 'none'"), "CSP 仍有 frame-ancestors 'none'");
-check(str_contains($csp, "base-uri 'self'"), "CSP 仍有 base-uri 'self'");
-check(!preg_match("/script-src [^;]*(\\*|http:)(\\s|;|$)/", $csp), 'CSP script-src 沒有放 * 或 http:');
+check(str_contains($conf, 'add_header Content-Security-Policy $books_csp always;'), 'server 層 CSP 用 $books_csp');
+check(substr_count($conf, 'add_header Content-Security-Policy') === 1, 'CSP 只有一處 add_header（不被 location 蓋掉）');
+check((bool) preg_match('/map \$uri \$books_csp \{\n(.*?)\n\}/s', $conf, $mm), 'nginx 有 map $uri $books_csp');
+$default = '';
+$rules = [];
+foreach (explode("\n", $mm[1] ?? '') as $line) {
+    if (preg_match('/^\s*default "([^"]+)";\s*$/', $line, $x)) {
+        $default = $x[1];
+    } elseif (preg_match('/^\s*~(\S+) "([^"]+)";\s*$/', $line, $x)) {
+        $rules[] = [$x[1], $x[2]];
+    }
+}
+check($default !== '' && count($rules) >= 1, 'map 有 default 與放寬規則（' . count($rules) . ' 條）');
+$cspFor = function (string $uri) use ($default, $rules): string {
+    foreach ($rules as [$re, $csp]) {
+        if (preg_match('#' . $re . '#', $uri)) {
+            return $csp;
+        }
+    }
+    return $default;
+};
+$relaxed = fn (string $csp): bool => str_contains($csp, 'frame-src https:') && (bool) preg_match('/script-src [^;]*https:(;|\s)/', $csp);
+// 放廣告的頁面（$uri 是內部轉址後的路徑）
+foreach (['/', '/index.html', '/book.php', '/book/105876', '/person.php', '/publisher.php'] as $u) {
+    check($relaxed($cspFor($u)), "{$u} 走放寬版 CSP（GPT 能載）");
+}
+// 沒廣告的頁面：嚴格版
+foreach (['/login.php', '/login_confirm.php', '/sso_callback.php', '/me.php', '/admin/index.php', '/admin/', '/api/books/1', '/api.html', '/about.html', '/changelog.php', '/index.php', '/book.php.bak', '/xbook.php', '/assets/ads.js'] as $u) {
+    $c = $cspFor($u);
+    check(!$relaxed($c) && str_contains($c, "frame-src 'none'") && !preg_match('/script-src [^;]*https:(;|\s)/', $c), "{$u} 走嚴格版 CSP");
+}
+foreach (array_merge([$default], array_column($rules, 1)) as $i => $csp) {
+    check(str_contains($csp, "object-src 'none'") && str_contains($csp, "frame-ancestors 'none'") && str_contains($csp, "base-uri 'self'") && str_contains($csp, "form-action 'self'"), "CSP 第 {$i} 組仍有 object-src／frame-ancestors／base-uri／form-action");
+    check(!preg_match("/script-src [^;]*(\\*|http:)(\\s|;|$)/", $csp), "CSP 第 {$i} 組 script-src 沒有放 * 或 http:");
+}
 
 echo "通過 {$pass}，失敗 {$fail}" . PHP_EOL;
 exit($fail === 0 ? 0 : 1);
