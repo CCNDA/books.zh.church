@@ -60,6 +60,13 @@ $badUrls = [
     '聯絡 t.me/mygroup',
     '全形 https：//example.com',
     '全形 www．example．com',
+    // 小布 12/21 PR #73 審查實測 6 組陽性（中文緊貼、全形英數、全形句號）
+    '請看這裡example.com有更多',
+    '詳見bit.ly/abc123',
+    '到ｅｘａｍｐｌｅ．ｃｏｍ看看',
+    '到 example。com 看看',
+    '網址是ｈｔｔｐｓ：／／example.com',
+    '搜尋www.example.com',
 ];
 foreach ($badUrls as $u) {
     $r = review_validate_input(5, $pad70 . ' ' . $u);
@@ -67,12 +74,15 @@ foreach ($badUrls as $u) {
 }
 
 $safeTexts = [
-    '本書引用 C.S. Lewis 與 Mr. Smith 的觀點，特別在約翰福音 3.16 與第 1.5 版序言中深入剖析，讀完令人反覆思想良久，值得細細品味與收藏的好書。',
-    '作者從主後 A.D. 33 年教會歷史談起，歷經許多轉折...最後回到當代信徒的生活實踐，結構嚴謹、條理分明，非常推薦給小組查經或個人靈修閱讀使用。',
+    '本書引用 C.S. Lewis 與 Mr. Smith 的觀點，特別在約翰福音 3.16 節與第 1.5 版序言中深入剖析，讀完令人反覆思想良久，值得細細品味與收藏的好書。',
+    '作者從主後 A.D. 33 年教會歷史談起，也談到現代工程師寫 Node.js 時的反思，歷經許多轉折...最後回到當代信徒的生活實踐，結構嚴謹、條理分明，非常推薦閱讀。',
 ];
 foreach ($safeTexts as $idx => $txt) {
     $r = review_validate_input(5, $txt);
     t("陰性對照正常文字 #{$idx} 不誤擋", $r['ok'], json_encode($r, JSON_UNESCAPED_UNICODE));
+}
+foreach (['C.S. Lewis', '3.16 節', '第 1.5 版', 'Node.js'] as $safePhrase) {
+    t("陰性對照詞組不誤擋：{$safePhrase}", !review_contains_url($safePhrase));
 }
 
 echo "3. 每小時滑動視窗限流\n";

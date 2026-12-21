@@ -50,21 +50,32 @@ function review_char_count(string $body): int
     return mb_strlen($stripped ?? '', 'UTF-8');
 }
 
-/** 檢查短評是否包含網址（含 http(s)://、www.、常見短網址與裸網域；容許 C.S. Lewis、約 3.16、第 1.5 版等正常文字）。 */
+/** 檢查短評是否包含網址（含 http(s)://、www.、常見短網址與裸網域；容許 C.S. Lewis、3.16 節、第 1.5 版、Node.js 等正常文字）。 */
 function review_contains_url(string $body): bool
 {
-    // 將全形冒號／斜線／句點做拷貝正規化，避免以全形字元繞過網址檢查
-    $norm = strtr($body, ['：' => ':', '／' => '/', '．' => '.']);
+    // 全形英數與符號正規化（優先使用 intl NFKC，無 intl 時把 U+FF01–FF5E 轉半形），再把中文句號換成半形句點
+    if (class_exists('Normalizer')) {
+        $norm = Normalizer::normalize($body, Normalizer::FORM_KC);
+        $norm = is_string($norm) ? $norm : $body;
+    } else {
+        $norm = preg_replace_callback(
+            '/[\x{FF01}-\x{FF5E}]/u',
+            static fn (array $m): string => chr(mb_ord($m[0], 'UTF-8') - 0xFEE0),
+            $body
+        ) ?? $body;
+    }
+    $norm = str_replace('。', '.', $norm);
+
     if (preg_match('#(?:https?|ftp)://\S+#i', $norm)) {
         return true;
     }
-    if (preg_match('#(?:^|[\s(（「『【\[,，。、;；:])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+#iu', $norm)) {
+    if (preg_match('#(?<![a-z0-9.\-@])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+#iu', $norm)) {
         return true;
     }
-    // 常見頂級網域裸網址（要求前界為開頭或空白／標點，且網域標籤不含純數字結尾以外的異常誤判）
+    // 常見頂級網域裸網址：前後皆用負向邊界，讓中文緊貼網址（例：請看這裡example.com有更多）也能擋下，不誤傷 Node.js／C.S. Lewis
     $tlds = 'com|org|net|edu|gov|mil|int|info|biz|io|co|me|tv|cc|tw|hk|cn|jp|kr|uk|us|ca|au|sg|my|de|fr'
           . '|ly|be|gl|gg|ai|app|dev|site|shop|store|online|xyz|to|ee|church|page|link|news|blog';
-    if (preg_match('#(?:^|[\s(（「『【\[,，。、;；:])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:' . $tlds . ')(?:/[^\s]*)?(?=$|[\s)）」』】\],，。、;；:!?！？])#iu', $norm)) {
+    if (preg_match('#(?<![a-z0-9.\-@])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:' . $tlds . ')(?![a-z0-9])#iu', $norm)) {
         return true;
     }
     return false;
