@@ -86,8 +86,10 @@ check(str_contains($js, "network: '1002710'"), 'ads.js 網路代碼 1002710');
 foreach (['books_pc_300x250', 'books_pc_300x250_b', 'books_m_300x250'] as $u) {
     check(str_contains($js, "'$u'"), "ads.js 有版位 $u");
 }
-check(str_contains($js, 'collapseEmptyDivs()'), 'ads.js collapseEmptyDivs');
-check(str_contains($js, 'enableLazyLoad('), 'ads.js enableLazyLoad');
+check(str_contains($js, "collapseDiv: 'ON_NO_FILL'"), 'ads.js 沒填滿收起空框（collapseDiv ON_NO_FILL）');
+check((bool) preg_match('/lazyLoad: \{ fetchMarginPercent/', $js), 'ads.js 延遲載入（lazyLoad）');
+check(str_contains($js, 'singleRequest: true'), 'ads.js 一次要齊（singleRequest，同官網）');
+check(!preg_match('/pubads\.(enableSingleRequest|collapseEmptyDivs|enableLazyLoad)\(/', $js), 'ads.js 沒用已不建議的舊寫法');
 check(str_contains($js, 'min-height:'), 'ads.js 預留高度（min-height）');
 check(str_contains($js, "'https://securepubads.g.doubleclick.net/tag/js/gpt.js'"), 'ads.js 載官方 gpt.js');
 

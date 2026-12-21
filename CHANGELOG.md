@@ -13,6 +13,17 @@
 
 ## [Unreleased]
 
+## [1.30.0] - 上線日
+
+### 頁尾廣告（Asana 1221697650481812；熊叔叔 12/21 TG 甲照版位草案做）
+
+- 書頁、作者頁、出版社頁、首頁（含搜尋與篩選結果）在內容全部之後、頁尾之前放 Google Ad Manager 300x250：桌機 books_pc_300x250＋books_pc_300x250_b 並排、手機 books_m_300x250（版位代碼與開關在 public/assets/ads.js 開頭）
+- 捲到附近才載 gpt.js、才要廣告（setConfig lazyLoad）；沒填滿收起空框（collapseDiv ON_NO_FILL），全部沒填滿連「廣告」字樣整塊收起；min-height 預留高度
+- 不放：登入、會員 me、後台、關於、API 說明、更新紀錄、找不到的頁面
+- nginx CSP：GPT 官方不支援網域白名單，script-src／connect-src 改 https:、新增 frame-src https:；object-src、frame-ancestors、base-uri、form-action 不變（上線要更新主機上的 nginx 設定）
+- 測試：tools/test_ad_slots.php（CI）、tests/test_ad_slots_dev.sh（開發庫實際頁面）
+- 給出版社的授權信草稿：「也不放廣告」改成「廣告只放在頁尾、不影響前往購買連結」（草稿尚未寄出）
+
 ## [1.29.0] - 2026-12-20
 
 ### 新來源：新加坡證主（ccsg，cc-sg.org）

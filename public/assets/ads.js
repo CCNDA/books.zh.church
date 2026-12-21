@@ -60,9 +60,13 @@
     pubads.addEventListener('slotRenderEnded', function (e) {
       if (e.isEmpty && ++empty >= defined) box.hidden = true; // 一個廣告都沒有：連「廣告」字樣一起收
     });
-    pubads.enableSingleRequest();
-    pubads.collapseEmptyDivs();
-    pubads.enableLazyLoad({ fetchMarginPercent: 100, renderMarginPercent: 50, mobileScaling: 2.0 });
+    // 舊寫法 enableSingleRequest／collapseEmptyDivs／enableLazyLoad 已不建議用（GPT 訊息 #170），改用 setConfig 同樣三項：
+    // 一次要齊（同官網）；沒填滿就收起空框（ON_NO_FILL＝collapseEmptyDivs()）；捲到附近才要、才畫
+    googletag.setConfig({
+      singleRequest: true,
+      collapseDiv: 'ON_NO_FILL',
+      lazyLoad: { fetchMarginPercent: 100, renderMarginPercent: 50, mobileScaling: 2.0 }
+    });
     googletag.enableServices();
     ids.forEach(function (s) { googletag.display(s.id); });
   });
