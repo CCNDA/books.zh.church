@@ -87,6 +87,18 @@ const PN_ROLE_WORDS = [
     '圖'       => 'illustrator', '繪'   => 'illustrator', '繪圖' => 'illustrator',
     '插圖'     => 'illustrator', '插畫' => 'illustrator', '漫畫' => 'illustrator',
     '攝影'     => 'illustrator',
+    // Asana 1221191309610784:「繪者：」「原著：」「原文作者：」當標籤時沒被切/剝(原文作者後面是同一位作者的原文名,切成另一人)
+    '繪者'     => 'illustrator', '原著' => 'author',      '原文作者' => 'author',
+    // Asana 1221191309610784 第二輪:「中文版主編：李耀全」(換行後接,48943)
+    '中文版主編' => 'editor',
+];
+
+/**
+ * 一個詞就代表**兩個角色**的標籤(Asana 1221191309610784 第二輪:「作繪者:潔西莎.貝格利」= 作者兼繪者)。
+ * 只在 pn_label_roles() 與 person_is_role_word() 用,效果同「文、圖:王小明」;不進 PN_ROLE_WORDS(那張表一詞一角色)。
+ */
+const PN_ROLE_COMBOS = [
+    '作繪者' => ['author', 'illustrator'],
 ];
 
 /**
@@ -218,6 +230,8 @@ function pn_cut_biblio_tail(string $s): ?array
     $res = [
         '/^(.+?)[\s\x{3000}]*(' . PN_BIBLIO_LABEL . '[\s\x{3000}]*[:\x{FF1A}]?[\s\x{3000}]*' . PN_ISBN13 . '.*)$/u',
         '/^(.+?)[\s\x{3000}]+(出版[\s\x{3000}]*[:\x{FF1A}].*)$/u',
+        // Asana 1221191309610784:「出版社：」是標籤,可能緊黏人名(「楊淑智出版社： 希望之聲」)
+        '/^(.+?)[\s\x{3000}]*(出版社[\s\x{3000}]*[:\x{FF1A}].*)$/u',
     ];
     foreach ($res as $re) {
         if (preg_match($re, $s, $m) && trim($m[1]) !== '') return [trim($m[1]), trim($m[2])];
@@ -306,7 +320,8 @@ function person_entity_fragment(?string $s): ?string
 function person_is_role_word(?string $s): ?string
 {
     $s = (string) preg_replace('/^[\s\x{3000}]+|[\s\x{3000}]+$/u', '', (string) $s);
-    return PN_ROLE_WORDS[$s] ?? null;
+    // Asana 1221191309610784 第二輪:「作繪者:」整列只有標籤也不是人(回第一個角色)
+    return PN_ROLE_WORDS[$s] ?? PN_ROLE_COMBOS[$s][0] ?? null;
 }
 
 /**
@@ -339,6 +354,8 @@ function pn_label_roles(string $label): ?array
     if (!$parts) return null;
     $roles = [];
     foreach ($parts as $p) {
+        // Asana 1221191309610784 第二輪:「作繪者」一詞兩角色
+        if (isset(PN_ROLE_COMBOS[$p])) { array_push($roles, ...PN_ROLE_COMBOS[$p]); continue; }
         if (!isset(PN_ROLE_WORDS[$p])) return null;   // 有一段不是角色詞 → 整個不算
         $roles[] = PN_ROLE_WORDS[$p];
     }
@@ -710,7 +727,8 @@ function normalize_person_name(?string $raw): array
         return $out;
     }
     // (c) 整列就是角色詞 → clean 為空,代表「這一列不是人」
-    if (($r = person_is_role_word($orig)) !== null) {
+    //     Asana 1221191309610784:只有標籤沒有人名(「譯者：」)也算,先去掉結尾冒號再比
+    if (($r = person_is_role_word(preg_replace('/[:\x{FF1A}]$/u', '', $orig))) !== null) {
         $out['kind']     = 'role_word';
         $out['clean']    = '';
         $out['role']     = $r;
@@ -888,6 +906,22 @@ function pn_role_alt(): string
 }
 
 /**
+ * 切點用的角色詞選項:PN_ROLE_WORDS 再加 PN_ROLE_COMBOS(長的排前面)。
+ * 小布 12/18 審查 PR #63:「王小明　作繪者:李四」沒被切 —— 切點 regex 只認一詞一角色的表。
+ * ★ 只給 pn_split_role_boundaries() 用;字尾剝角色(strip_person_trailing_role)仍用 pn_role_alt(),
+ *   那邊只回得出一個角色,「某某 作繪者」剝了會掉一個角色,維持不剝。
+ */
+function pn_role_alt_split(): string
+{
+    static $alt = null;
+    if ($alt !== null) return $alt;
+    $words = [...array_keys(PN_ROLE_WORDS), ...array_keys(PN_ROLE_COMBOS)];
+    usort($words, fn($a, $b) => mb_strlen($b, 'UTF-8') <=> mb_strlen($a, 'UTF-8'));
+    $alt = implode('|', array_map(fn($w) => preg_quote($w, '/'), $words));
+    return $alt;
+}
+
+/**
  * 在「角色詞 + 冒號或斜線」的邊界再切一刀。
  *
  * ★ 為什麼需要(2026-10-03 主機實測):站方用 `\`、`/`、`／` 當人名分隔符,
@@ -903,8 +937,15 @@ function pn_split_role_boundaries(string $s): array
 {
     // 角色詞前面允許的分隔符(2026-10-03 第二輪實測補上 `,` 與 `&`:
     //「文／避雨,圖／那羊」「文/安德蕾．普蘭&圖/馬帝歐．朗彭」)
-    $re = '/(?=(?:^|(?<=[;\x{FF1B}\x{3001}\\\\\/\x{FF0F}\s\x{3000},\x{FF0C}&\x{FF06}]))(?:' . pn_role_alt()
-        . ')[:\x{FF1A}\/\x{FF0F}])/u';
+    // Asana 1221191309610784 補右括號:「…(Kathy Keller)譯者： 楊淑智」
+    // Asana 1221191309610784 第二輪補直線 | ｜(「拿添．勒沙｜譯者：區可茵」);
+    //   前面是拉丁字母也可切(「Ed Silvoso譯者： 連皓晴」),但只限「角色詞+冒號」,斜線不算
+    // Asana 1221191309610784 第二輪:括號裡整段是「角色詞+冒號+人名」(「黃安榮（編者：李芷晴）」)
+    //   → 去掉外層括號、前面補空白當切點。括號裡沒有冒號的(「吳國傑（主編）」「王小明（Wang）」)不動
+    $s = (string) preg_replace('/[(\x{FF08}\[\x{FF3B}\x{3010}][\s\x{3000}]*((?:' . pn_role_alt_split()
+        . ')[:\x{FF1A}][^()\x{FF08}\x{FF09}\[\]\x{FF3B}\x{FF3D}\x{3010}\x{3011}]+?)[\s\x{3000}]*[)\x{FF09}\]\x{FF3D}\x{3011}]/u', ' $1', $s);
+    $re = '/(?=(?:^|(?<=[;\x{FF1B}\x{3001}\\\\\/\x{FF0F}\s\x{3000},\x{FF0C}&\x{FF06})\x{FF09}\]\x{FF3D}\x{3011}|\x{FF5C}]))(?:' . pn_role_alt_split()
+        . ')[:\x{FF1A}\/\x{FF0F}]|(?<=[A-Za-z])(?:' . pn_role_alt_split() . ')[:\x{FF1A}])/u';
     $parts = preg_split($re, $s, -1, PREG_SPLIT_NO_EMPTY);
     return $parts === false || !$parts ? [$s] : $parts;
 }
@@ -912,8 +953,9 @@ function pn_split_role_boundaries(string $s): array
 /** 切出來的片段,頭尾的分隔符殘渣要去掉(「文:江淑文\」的那個反斜線) */
 function pn_trim_segment(string $s): string
 {
+    // Asana 1221191309610784 補直線 | ｜:「薄玉珍 | 譯者：肖濤」切完留「薄玉珍 |」
     return (string) preg_replace(
-        '/^[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}]+|[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}]+$/u',
+        '/^[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}|\x{FF5C}]+|[\s\x{3000},\x{FF0C}\x{3001};\x{FF1B}\/\x{FF0F}\\\\&\x{FF06}|\x{FF5C}]+$/u',
         '', $s);
 }
 
@@ -1707,24 +1749,210 @@ function pn_split_names(?string $raw, ?callable $warn = null): array
     ['segs' => $segs, 'roles' => $leadRoles, 'hints' => $hints] = pn_segments($raw, $warn);
 
     $out = [];
+    // 小霏 12/20 定（PR #63 dry-run 後）：「原文作者：」後面有幾個原文名，就要跟**緊接在前面、連續的作者段**一樣多才照順序一對一併；
+    //   數量不同就整段不併：中文名照建、原文名那幾段跳過（#41935、#42046 原本全併到最後一位作者身上）。
+    //   前面沒有作者（或前面是譯者等其他角色）→ 照舊單獨成列（作者）。
+    $authRun = [];   // 緊接在前面、連續的作者段：每段一個 [段號, 它在 $out 裡的列號們]
+    $skipTo = -1;
     foreach ($segs as $i => $p) {
+        if ($i <= $skipTo) continue;
+        if (($orig = pn_orig_author_seg($p)) !== null) {
+            $origs = [$orig];
+            $j = $i;
+            $run = ($authRun && end($authRun)[0] === $i - 1) ? $authRun : [];
+            // 小雙 12/20 擋項二 2：頓號／全形逗號／分號先被 pn_split_delims 切開，「原文作者：」不會複製到後段
+            //   （「…原文作者： Mark Virkler、Charity Kayemb」的第二位變成沒標籤的拉丁名段）→ 前面有作者時，緊接的純拉丁名段也算原文名
+            while (isset($segs[$j + 1])) {
+                if (($o2 = pn_orig_author_seg($segs[$j + 1])) !== null) { $origs[] = $o2; $j++; continue; }
+                if ($run && pn_is_latin_name_seg($segs[$j + 1])) { $origs[] = trim($segs[$j + 1]); $j++; continue; }
+                break;
+            }
+            if ($run) {
+                $skipTo = $j;
+                if (count($run) === count($origs)) {
+                    foreach ($run as $t => $seg) {
+                        foreach ($seg[1] as $k) {
+                            // 小雙 12/20 擋項二 1：併入前照 normalize 的守衛檢查（書目尾巴、結構符號、括號、長度），不過就不併、只留中文名
+                            $merged = pn_merge_orig_name($out[$k]['name'], $origs[$t]);
+                            if ($merged !== null) {
+                                $out[$k]['name'] = $merged;
+                            } elseif ($warn) {
+                                $warn('原文名不併（' . $origs[$t] . '）：' . $out[$k]['name']);
+                            }
+                        }
+                    }
+                } elseif ($warn) {
+                    $warn('原文名 ' . count($origs) . ' 位、前面作者 ' . count($run) . ' 位，對不起來，原文名不併也不建：' . implode('、', $origs));
+                }
+                $authRun = [];
+                continue;
+            }
+        }
+        $credit0 = $p;
+        // 小霏 12/20：名字後面的「(文)」「(圖)」是角色標記，不是名字的一部分（#46259「林翠君(圖)」被建成作者、又跟繪者那列重複）
+        $mark = null;
+        if (preg_match('/^(.*\S)[ \t\x{3000}]*[(\x{FF08}][ \t\x{3000}]*(文|圖)[ \t\x{3000}]*[)\x{FF09}]$/u', $p, $mm)) {
+            $p = $mm[1];
+            $mark = PN_MARK_ROLES[$mm[2]];
+        }
         $n = normalize_person_name($p);
         // 整段就是角色詞(「文、圖:王小明」切開後自成一列的那個「文」)→ 不是人,不建列
         if ($n['kind'] === 'role_word' || $n['kind'] === 'filler') continue;
         // hold = 規則不敢動 → 照原值走,**絕不半套**
         $name = $n['hold'] ? $p : $n['clean'];
         if ($name === '') continue;
+        // 小霏 12/20：來源轉碼錯誤（#81512「文：酗硉寣A」= Big5 轉錯）→ 不建這個假人，列進人工清單
+        if (!$n['hold'] && pn_looks_mojibake($name)) {
+            $n['hold'] = ['疑似轉碼錯誤（中文後面黏一個大寫英文字母）'];
+            $name = $p;
+        }
+        // 小雙 12/20：hold 了就整段照原值（含「(文)」），角色不給、credit 也是原字串 —— 絕不半套
+        if ($n['hold']) {
+            $name = $credit0;
+            $mark = null;
+        }
+        $label = (!$n['hold'] && $n['kind'] === 'role_prefix') ? pn_match_role_label($p) : null;
+        // 小布 12/18 審查 PR #63 擋項 2:段落自己的標籤是一詞兩角色(「作繪者：李四」)→ 每個角色一列,
+        //   同開頭複合標籤($leadRoles)那條路;strip_person_role_prefix() 只回得出第一個角色
+        $segRoles = null;
+        if ($label !== null && ($lr = pn_label_roles($label[1])) !== null && count($lr) > 1) {
+            $segRoles = array_values(array_unique($lr));
+        }
         // 複合角色標籤:同一個人要掛在每一個角色上(「文、圖:王小明」= 作者兼繪者)。
         // book_persons 的 UNIQUE 是 (book_id, person_id, role),多一列正是要的結果。
-        foreach ($leadRoles ?? [$n['hold'] ? null : ($n['role'] ?? $hints[$i] ?? null)] as $role) {
+        $roles = $n['hold'] ? [null] : ($mark !== null ? [$mark] : ($leadRoles ?? $segRoles ?? [$n['role'] ?? $hints[$i] ?? null]));
+        $rows = [];
+        foreach ($roles as $role) {
+            $rows[] = count($out);
             $out[] = [
                 'name'   => $name,
-                'credit' => $p,
+                // 小霏 12/20：credit 只放中文署名，英文原文名的括號拿掉（原文名已經在人名欄的括號裡，兩邊都放會重複）
+                'credit' => $n['hold'] ? $credit0 : pn_credit_drop_latin($credit0),
                 'role'   => $role,
                 'kind'   => $n['kind'],
                 'hold'   => $n['hold'],
             ];
         }
+        $isAuthor = !$n['hold'] && !array_diff($roles, [null, 'author']);
+        if ($isAuthor) {
+            if ($authRun && end($authRun)[0] === $i - 1) $authRun[] = [$i, $rows];
+            else $authRun = [[$i, $rows]];
+        } else {
+            $authRun = [];
+        }
     }
     return $out;
+}
+
+/** 沒有角色標籤、整段是拉丁字母人名（「Charity Kayemb」「James W. Goll」）；有中日韓字、冒號、斜線、數字的都不算 */
+function pn_is_latin_name_seg(string $seg): bool
+{
+    $s = trim($seg, " \t\u{3000}");
+    return $s !== '' && pn_match_role_label($s) === null
+        && (bool) preg_match("/^[A-Za-z][A-Za-z .'\-\x{2027}\x{00B7}\x{FF0E}]*$/u", $s);
+}
+
+/**
+ * 原文名併進中文名的括號裡（小雙 12/20 擋項二 1）。不合格回 null（不併，中文名照舊）：
+ * - 原文名先剪掉黏著的書目尾巴（「James W. Goll出版社： 校園書房出版社」→「James W. Goll」）
+ * - 原文名裡有冒號、斜線、反斜線、括號，或結尾是標點 → 不併
+ * - 中文名已經有英文原文名括號（「王小明（John Wang）」）→ 不再加一次
+ * - 原文名或中文名其實是兩個人（有「&」「＆」「and」，例 #46292「賽斯 & 蘿倫達爾」）→ 不併
+ * - 原文名自己要能通過 normalize_person_name()（不 hold、也不會被改寫）。
+ *   長度只看原文名本身：中文名＋括號原文名本來就會超過 25 字（#41935「崔洛逖．尉克勒．卡耶姆（Charity Virkler Kayemb）」小霏 12/20 確認要併）
+ */
+function pn_merge_orig_name(string $name, string $orig): ?string
+{
+    $orig = trim($orig, " \t\u{3000}");
+    if (($cut = pn_cut_biblio_tail($orig)) !== null) $orig = $cut[0];
+    if ($orig === '' || preg_match('/[:\x{FF1A}\/\x{FF0F}\\\\()\x{FF08}\x{FF09}]/u', $orig)
+        || preg_match('/[\x{3002}\x{FF01}\x{FF1F}\x{FF1B};,\x{FF0C}\x{3001}.]$/u', $orig)) {
+        return null;
+    }
+    if (preg_match_all('/[(\x{FF08}]([^()\x{FF08}\x{FF09}]*)[)\x{FF09}]/u', $name, $ps)) {
+        foreach ($ps[1] as $inner) if (pn_paren_is_latin($inner)) return null;
+    }
+    if (preg_match('/[&\x{FF06}]|\band\b/iu', $orig . ' ' . $name)) return null;
+    $n = normalize_person_name($orig);
+    if ($n['hold'] || $n['clean'] !== $orig) return null;
+    return $name . "\u{FF08}" . $orig . "\u{FF09}";
+}
+
+/** 名字後面的角色標記「(文)」「(圖)」（小霏 12/20） */
+const PN_MARK_ROLES = ['文' => 'author', '圖' => 'illustrator'];
+
+/** 「原文作者：X」這一段（被 hold 了也認得出來）→ 回原文名 X；不是就回 null */
+function pn_orig_author_seg(string $seg): ?string
+{
+    $m = pn_match_role_label($seg);
+    if ($m === null || trim($m[1]) !== '原文作者') return null;
+    $nm = trim($m[2], " \t\u{3000}");
+    return $nm === '' ? null : $nm;
+}
+
+/** credit 只留中文署名：拿掉英文原文名的括號（「桑蒂．菲德翰（Shaunti Feldhahn）」→「桑蒂．菲德翰」；角色括號「(譯)」不動） */
+function pn_credit_drop_latin(string $credit): string
+{
+    $out = preg_replace_callback('/[ \t\x{3000}]*[(\x{FF08}]([^()\x{FF08}\x{FF09}]*)[)\x{FF09}]/u',
+        fn ($m) => pn_paren_is_latin($m[1]) ? '' : $m[0], $credit);
+    $out = trim((string) $out, " \t\u{3000}");
+    return $out === '' ? $credit : $out;
+}
+
+/**
+ * 疑似來源轉碼錯誤：兩個以上中文字後面直接黏一個大寫英文字母就結束（Big5 轉錯常見，例「酗硉寣A」）。
+ * 只有一個中文字的（「阿Q」「老K」「小V」）是真的筆名，不算（小雙 12/20；正式庫副本 36,550 人兩種規則都是 5 筆、同一批）。
+ */
+function pn_looks_mojibake(string $name): bool
+{
+    return (bool) preg_match('/[\x{3400}-\x{9FFF}]{2,}[A-Z]$/u', $name);
+}
+
+/**
+ * 把 pn_split_names() 切出來的一個人放進這本書的 $want（key 是 "name\trole"）。
+ * explicit＝「原文有標角色」，給 pn_drop_unlabeled_dupes() 判斷用（小雙 12/20 PR #63 v3 擋項一）：
+ *   - 這一段自己有角色標籤（「主編：」「(圖)」），或這個欄位本身就是分好角色的（譯者／繪者／主編欄）→ 有標
+ *   - 同一人同角色在前面的來源已經標過 → 一直算有標：後面來源沒標，不能把它洗回沒標（#42157 溫德作者列就是這樣被當成重複拿掉）
+ *
+ * @param array{name:string, role:?string, credit:string, hold:array} $a
+ */
+function pn_want_add(array $want, array $a, string $fieldRole, bool $fieldLabeled): array
+{
+    $r = $a['role'] ?? $fieldRole;
+    $k = $a['name'] . "\t" . $r;
+    $want[$k] = ['name' => $a['name'], 'role' => $r,
+                 'credit' => $a['credit'], 'hold' => (bool) $a['hold'],
+                 'explicit' => $a['role'] !== null || $fieldLabeled || !empty($want[$k]['explicit'])];
+    return $want;
+}
+
+/**
+ * 同一本書、同一個人在不同來源寫法不一樣、角色也不一樣（小霏 12/20 #69254：logos「貝內爾」當作者、
+ * tiendao「主編：貝內爾（David Benner）」當主編）→ 只留原文有標角色的那一列。
+ * 只在「名字不一樣、去掉英文原文名括號後一樣」時才拿掉：名字完全相同的兩個角色是真的兼兩職（「Emily Rand 繪者：Emily Rand」），不動。
+ *
+ * @param array<string, array{name:string, role:?string, explicit?:bool, hold?:bool}> $want  key 是 "name\trole"
+ * @return array<string, array>
+ */
+function pn_drop_unlabeled_dupes(array $want): array
+{
+    $byBase = [];
+    foreach ($want as $k => $w) {
+        if (!empty($w['hold'])) continue;
+        $byBase[pn_credit_drop_latin($w['name'])][] = $k;
+    }
+    foreach ($byBase as $keys) {
+        if (count($keys) < 2) continue;
+        // 這個人「原文有標」的角色；沒標的那列角色不在裡面、名字又是另一種寫法，才拿掉
+        $labeled = [];
+        foreach ($keys as $e) if (!empty($want[$e]['explicit'])) $labeled[$want[$e]['role']][] = $want[$e]['name'];
+        if (!$labeled) continue;
+        foreach ($keys as $k) {
+            if (!empty($want[$k]['explicit']) || isset($labeled[$want[$k]['role']])) continue;
+            $otherName = false;
+            foreach ($labeled as $names) foreach ($names as $nm) if ($nm !== $want[$k]['name']) $otherName = true;
+            if ($otherName) unset($want[$k]);
+        }
+    }
+    return $want;
 }

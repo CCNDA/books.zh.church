@@ -1090,6 +1090,225 @@ foreach (['王大明;李小華&陳小明' => ['王大明', '李小華', '陳小�
     ok($got === $want, "（ef91e0e 半形分號）「{$in}」→ 照舊切", '[' . implode('｜', $got) . ']');
 }
 
+echo "\n== 角色標籤缺口（Asana 1221191309610784；小芯 12/5 實跑、正式站 12/16 盤點 67 筆） ==\n";
+// [原字串, 期望人名（依序）, 期望角色（依序，null＝不檢查）]
+$labelCases = [
+    // 1 「繪者：」在中間（全形空白後面）要切
+    ["寇紹恩\u{3000}繪者： Pingi（林立平）", ['寇紹恩', 'Pingi（林立平）'], [null, 'illustrator']],
+    // 2 開頭就是「繪者：」→ 剝掉，角色是繪者（正式站 5 筆被掛在 translator）
+    ['繪者：王小明', ['王小明'], ['illustrator']],
+    // 3 「原著：」當前綴要剝
+    ['原著：露意莎.梅.奧爾柯特', ['露意莎.梅.奧爾柯特'], ['author']],
+    // 4 切完不留直線符號
+    ['薄玉珍 | 譯者：肖濤', ['薄玉珍', '肖濤'], [null, 'translator']],
+];
+foreach ($labelCases as [$in, $wantNames, $wantRoles]) {
+    $got = pn_split_names($in);
+    $names = array_column($got, 'name');
+    ok($names === $wantNames, "切「{$in}」應得 [" . implode('｜', $wantNames) . ']', '[' . implode('｜', $names) . ']');
+    foreach ($wantRoles as $i => $r) {
+        if ($r === null) continue;
+        ok(($got[$i]['role'] ?? null) === $r, "「{$in}」第 " . ($i + 1) . " 人角色應為 {$r}", var_export($got[$i]['role'] ?? null, true));
+    }
+}
+// 5 「原文作者：」不能黏在人名裡；後面的譯者照切
+//   ★ 「吉姆．歌珥」與「James W. Goll」是同一人（原文名），要拆成兩人還是併成「吉姆．歌珥（James W. Goll）」，留待審查決定，這裡只測缺陷本身
+$got = pn_split_names("吉姆．歌珥\u{3000}原文作者： James W. Goll\u{3000}譯者： 劉如菁");
+ok(!array_filter(array_column($got, 'name'), fn($n) => mb_strpos($n, '原文作者') !== false),
+   '「原文作者：」不可留在人名裡', '[' . implode('｜', array_column($got, 'name')) . ']');
+ok(in_array(['劉如菁', 'translator'], array_map(fn($r) => [$r['name'], $r['role']], $got), true), '劉如菁 應為譯者');
+// 6 「出版社：」以後整段丟掉，前面的譯者照切
+$got = pn_split_names('提摩太‧凱勒&凱西‧凱勒 (Timothy Keller&Kathy Keller)譯者： 楊淑智出版社： 希望之聲');
+ok(!array_filter(array_column($got, 'name'), fn($n) => mb_strpos($n, '出版社') !== false),
+   '「出版社：」以後不可留在人名裡', '[' . implode('｜', array_column($got, 'name')) . ']');
+ok(in_array(['楊淑智', 'translator'], array_map(fn($r) => [$r['name'], $r['role']], $got), true), '楊淑智 應為譯者',
+   '[' . implode('｜', array_map(fn($r) => $r['name'] . '/' . var_export($r['role'], true), $got)) . ']');
+// 7 只有角色標籤、沒有人名 → 不建人（正式站 #53799「譯者：」）
+$got = pn_split_names('譯者：');
+ok($got === [], '「譯者：」不可建成人', '[' . implode('｜', array_column($got, 'name')) . ']');
+
+echo "\n== 角色標籤缺口 第二輪（正式站 70 筆實跑後剩下的形狀） ==\n";
+$labelCases2 = [
+    // 8 標籤緊黏英文字母（正式站 43417、43457）
+    ['Ed Silvoso譯者： 連皓晴', ['Ed Silvoso', '連皓晴'], [null, 'translator']],
+    // 9 全形直線當分隔（48214）
+    ['拿添．勒沙｜譯者：區可茵', ['拿添．勒沙', '區可茵'], [null, 'translator']],
+    // 10 標籤包在括號裡（53210、49075）
+    ['黃安榮（編者：李芷晴）', ['黃安榮', '李芷晴'], [null, 'editor']],
+    ["溫慧汶\n（繪圖：吳景霖）", ['溫慧汶', '吳景霖'], [null, 'illustrator']],
+    // 11 換行後接「中文版主編：」（48943）
+    ["蒙加里（Gary Moon）\n中文版主編：李耀全", ['蒙加里（Gary Moon）', '李耀全'], [null, 'editor']],
+];
+foreach ($labelCases2 as [$in, $wantNames, $wantRoles]) {
+    $got = pn_split_names($in);
+    $names = array_column($got, 'name');
+    ok($names === $wantNames, "切「{$in}」應得 [" . implode('｜', $wantNames) . ']', '[' . implode('｜', $names) . ']');
+    foreach ($wantRoles as $i => $r) {
+        if ($r === null) continue;
+        ok(($got[$i]['role'] ?? null) === $r, "「{$in}」第 " . ($i + 1) . " 人角色應為 {$r}", var_export($got[$i]['role'] ?? null, true));
+    }
+}
+// 12 「作繪者:」＝作者兼繪者，同一人掛兩個角色（45523）
+$got = pn_split_names('作繪者:潔西莎.貝格利');
+ok(array_values(array_unique(array_column($got, 'name'))) === ['潔西莎.貝格利'], '「作繪者:」只剩人名',
+   '[' . implode('｜', array_column($got, 'name')) . ']');
+$roles = array_column($got, 'role'); sort($roles);
+ok($roles === ['author', 'illustrator'], '「作繪者:」應掛作者＋繪者', '[' . implode('｜', array_map(fn($r) => var_export($r, true), $roles)) . ']');
+// 防誤傷：中間的直線／括號不是標籤時不能切
+// （括號裡沒有冒號＝不是標籤；中間的直線後面沒接角色詞＝不切。期望值是 12/16 修改前的實際行為）
+foreach (['王小明｜李四' => ['王小明｜李四'], '吳國傑（主編）' => ['吳國傑（主編）'], '王小明（Wang）' => ['王小明（Wang）']] as $in => $want) {
+    $names = array_column(pn_split_names($in), 'name');
+    ok($names === $want, "防誤傷：「{$in}」應維持 [" . implode('｜', $want) . ']', '[' . implode('｜', $names) . ']');
+}
+
+echo "\n== 33. 小布 12/18 審查（PR #63 aa5fb93）：原文作者併入前一位作者、作繪者在中間也要切 ==\n";
+// 擋項 1：「原文作者：」後面的原文名併進前一位作者，寫成「中文名（原文名）」（同「蒙加里（Gary Moon）」）
+$rows = fn($in) => array_map(fn($r) => [$r['name'], $r['role']], pn_split_names($in));
+$names = fn($in) => array_column(pn_split_names($in), 'name');
+$got = $names("吉姆．歌珥\u{3000}原文作者： James W. Goll\u{3000}譯者： 劉如菁");
+ok($got === ['吉姆．歌珥（James W. Goll）', '劉如菁'], '原文作者併入前一位作者（全形空白寫法）', '[' . implode('｜', $got) . ']');
+ok(in_array(['劉如菁', 'translator'], $rows("吉姆．歌珥\u{3000}原文作者： James W. Goll\u{3000}譯者： 劉如菁"), true), '併完後面的譯者照舊是 translator');
+$got = $names('黃安榮（原文作者：James W. Goll）');
+ok($got === ['黃安榮（James W. Goll）'], '原文作者併入前一位作者（括號寫法）', '[' . implode('｜', $got) . ']');
+//   前面沒有可併的人 → 單獨成列、角色 author
+$got = $rows('原文作者：James W. Goll');
+ok($got === [['James W. Goll', 'author']], '前面沒有人 → 原文名單獨成列', json_encode($got, JSON_UNESCAPED_UNICODE));
+//   前面是譯者（不是作者）→ 不可以併到譯者身上
+$got = $names("譯者：李四\u{3000}原文作者： James W. Goll");
+ok($got === ['李四', 'James W. Goll'], '前面是譯者 → 不併、原文名單獨成列', '[' . implode('｜', $got) . ']');
+// 擋項 2：「作繪者」在字串中間也要切，而且兩個角色都要掛上
+foreach (["王小明\u{3000}作繪者:李四", '王小明、作繪者：李四'] as $in) {
+    $got = $rows($in);
+    ok($got === [['王小明', null], ['李四', 'author'], ['李四', 'illustrator']], "「{$in}」→ 李四作者兼繪者",
+       json_encode($got, JSON_UNESCAPED_UNICODE));
+}
+
+// ─────────────────────────────────────────────────────────────
+echo "\n== 34. 小霏 12/20 看 PR #63 dry-run（正式庫 12/20 副本）：原文名一對一、credit 只留中文、(文)(圖)、轉碼錯誤、同人兩列 ==\n";
+$pn = fn (string $raw) => array_map(fn ($o) => $o['name'] . '|' . ($o['role'] ?? '-'), pn_split_names($raw));
+$cr = fn (string $raw) => array_map(fn ($o) => $o['credit'], pn_split_names($raw));
+
+// 1. 原文名數量 = 前面作者數量 → 照順序一對一併（#41935、#42046 原本全併到最後一位）
+$got = $pn('馬克．尉克勒, 崔洛逖．尉克勒．卡耶姆 原文作者： Mark Virkler, Charity Virkler Kayemb 譯者： 高倢');
+ok($got === ['馬克．尉克勒（Mark Virkler）|-', '崔洛逖．尉克勒．卡耶姆（Charity Virkler Kayemb）|-', '高倢|translator'],
+   '#41935 兩位作者兩個原文名照順序配', json_encode($got, JSON_UNESCAPED_UNICODE));
+$got = $pn("卜睿納, 蒲理查 原文作者： Bob Briner , Ray Pritchard\n譯者： 劉如菁");
+ok($got === ['卜睿納（Bob Briner）|-', '蒲理查（Ray Pritchard）|-', '劉如菁|translator'],
+   '#42046 兩位作者兩個原文名照順序配', json_encode($got, JSON_UNESCAPED_UNICODE));
+// 對照：數量對不起來 → 原文名整段不併也不建，中文名照建
+$got = $pn('王小明, 李四 原文作者： John Wang');
+ok($got === ['王小明|-', '李四|-'], '兩位作者一個原文名：不併、原文名不建', json_encode($got, JSON_UNESCAPED_UNICODE));
+$got = $pn('王小明 原文作者： John Wang, Mary Lee 譯者： 張三');
+ok($got === ['王小明|-', '張三|translator'], '一位作者兩個原文名：不併、原文名不建', json_encode($got, JSON_UNESCAPED_UNICODE));
+// 對照：前面是譯者（不是作者）→ 照舊單獨成列
+$got = $pn('譯者： 張三 原文作者： John Wang');
+ok(in_array('John Wang|author', $got, true) && in_array('張三|translator', $got, true), '前面是譯者：原文作者照舊單獨成列', json_encode($got, JSON_UNESCAPED_UNICODE));
+// 一位對一位（小布 12/18 那條）不變
+ok($pn('吉姆．歌珥　原文作者： James W. Goll　譯者： 劉如菁') === ['吉姆．歌珥（James W. Goll）|-', '劉如菁|translator'], '一位對一位照舊併');
+
+// 2. credit 只放中文名（不含原文名、不含「原文作者：」）
+ok($cr('吉姆．歌珥　原文作者： James W. Goll　譯者： 劉如菁')[0] === '吉姆．歌珥', '併入列 credit 只有中文名');
+$got = $cr('桑蒂．菲德翰（Shaunti Feldhahn） , 傑夫．菲德翰（Jeff Feldhahn）');
+ok($got === ['桑蒂．菲德翰', '傑夫．菲德翰'], '#45958 原本就寫「中文（English）」的 credit 也只留中文', json_encode($got, JSON_UNESCAPED_UNICODE));
+ok($cr('主編：貝內爾（David Benner）')[0] === '主編：貝內爾', '#69254 credit 拿掉英文括號、角色標籤留著');
+ok(pn_credit_drop_latin('王小明（譯）') === '王小明（譯）', '角色括號不是原文名，不拿掉');
+ok(pn_credit_drop_latin('Gary Moon') === 'Gary Moon', '整串英文沒有括號 → 不動');
+
+// 5. (文)/(圖) 是角色標記（#46259）
+$got = $pn('蘇緋雲(文),林翠君(圖)');
+ok($got === ['蘇緋雲|author', '林翠君|illustrator'], '#46259 (文)(圖) 拿掉、各掛一個角色', json_encode($got, JSON_UNESCAPED_UNICODE));
+ok($pn('王小明（圖）') === ['王小明|illustrator'], '全形括號也算');
+ok($pn('文心蘭') === ['文心蘭|-'], '名字裡的「文」不動');
+
+// 4. 轉碼錯誤不建人（#81512「文：酗硉寣A」；正式庫 12/20 掃到 9 筆都是這種）
+$r = pn_split_names('文：酗硉寣A圖：薛慧瑩');
+ok($r[0]['hold'] !== [] && $r[1]['name'] === '薛慧瑩' && $r[1]['role'] === 'illustrator', '#81512 亂碼那段 hold、繪者照建', json_encode($r, JSON_UNESCAPED_UNICODE));
+ok(pn_looks_mojibake('程秘M') && pn_looks_mojibake('蘇克.趙鬫X'), '中文黏一個大寫字母結尾 → 疑似轉碼錯誤');
+ok(!pn_looks_mojibake('懶鬼漫畫部同事s') && !pn_looks_mojibake('懶鬼KK') && !pn_looks_mojibake('王小明'), '小寫、兩個字母、純中文都不算');
+
+// 6. 同一本書同一人兩種寫法、兩個角色（#69254）→ 只留原文有標角色的那一列
+$w = [
+    "貝內爾\tauthor"                  => ['name' => '貝內爾', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "貝內爾（David Benner）\teditor"   => ['name' => '貝內爾（David Benner）', 'role' => 'editor', 'explicit' => true, 'hold' => false],
+    "克萊布\tauthor"                  => ['name' => '克萊布', 'role' => 'author', 'explicit' => false, 'hold' => false],
+];
+ok(array_keys(pn_drop_unlabeled_dupes($w)) === ["貝內爾（David Benner）\teditor", "克萊布\tauthor"], '#69254 沒標角色的「貝內爾」拿掉，主編那列留著');
+// 對照：名字完全一樣的兩個角色是真的兼兩職（「Emily Rand 繪者：Emily Rand」）→ 不動
+$w = [
+    "Emily Rand\tauthor"      => ['name' => 'Emily Rand', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "Emily Rand\tillustrator" => ['name' => 'Emily Rand', 'role' => 'illustrator', 'explicit' => true, 'hold' => false],
+];
+ok(count(pn_drop_unlabeled_dupes($w)) === 2, '同名兩個角色（作者兼繪者）兩列都留');
+// 對照：兩邊都沒標角色 → 不動（不知道哪個對）
+$w = [
+    "史考特\tauthor"                => ['name' => '史考特', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "史考特（Scott Aniol）\teditor" => ['name' => '史考特（Scott Aniol）', 'role' => 'editor', 'explicit' => false, 'hold' => false],
+];
+ok(count(pn_drop_unlabeled_dupes($w)) === 2, '兩邊都沒標角色 → 都留');
+// 對照：沒標的那列角色，原文也有標過（某來源「溫德著」＝作者）→ 留著，只拿掉原文沒標過的角色
+$w = [
+    "溫德（Ralph D. Winter）\tauthor" => ['name' => '溫德（Ralph D. Winter）', 'role' => 'author', 'explicit' => false, 'hold' => false],
+    "溫德\tauthor"                  => ['name' => '溫德', 'role' => 'author', 'explicit' => true, 'hold' => false],
+    "溫德\teditor"                  => ['name' => '溫德', 'role' => 'editor', 'explicit' => true, 'hold' => false],
+];
+ok(count(pn_drop_unlabeled_dupes($w)) === 3, '原文也標過作者 → 沒標的作者列留著');
+
+echo "\n== 35. 小雙 12/20 跨模型審 PR #63 v3（9ccbcf2）：兩個擋項＋兩個非擋項 ==\n";
+$names = fn ($raw) => array_map(fn ($a) => $a['name'], pn_split_names($raw));
+// 擋項一 1：跨來源覆寫 explicit（#42157）。前一個來源「溫德&賀斯德著」標過作者，後一個來源沒標 → 還是算有標
+$w = [];
+foreach (pn_split_names('溫德著') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('溫德') as $a) $w = pn_want_add($w, $a, 'author', false);
+ok($w["溫德\tauthor"]['explicit'] === true, '前面來源標過作者，後面來源沒標，explicit 不會被洗回 false');
+foreach (pn_split_names('溫德（Ralph D. Winter）') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('主編：溫德') as $a) $w = pn_want_add($w, $a, 'author', false);
+ok(isset(pn_drop_unlabeled_dupes($w)["溫德（Ralph D. Winter）\tauthor"]), '#42157 溫德（Ralph D. Winter）作者列留著（作者原文標過）');
+// 對照：反過來的順序（先沒標、後標）也一樣
+$w2 = [];
+foreach (pn_split_names('溫德') as $a) $w2 = pn_want_add($w2, $a, 'author', false);
+foreach (pn_split_names('溫德著') as $a) $w2 = pn_want_add($w2, $a, 'author', false);
+ok($w2["溫德\tauthor"]['explicit'] === true, '先沒標、後標 → 有標');
+// 擋項一 2：繪者欄本身就是角色欄，沒寫「繪者：」也算有標
+$w = [];
+foreach (pn_split_names('王小明著') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('王小明（John Wang）') as $a) $w = pn_want_add($w, $a, 'illustrator', true);
+$kept = pn_drop_unlabeled_dupes($w);
+ok(isset($kept["王小明\tauthor"], $kept["王小明（John Wang）\tillustrator"]), '小雙反例：作者欄「王小明著」＋繪者欄「王小明（John Wang）」→ 兩列都留');
+// 對照：作者欄沒標的那列，照舊可以被拿掉（#69254 的規則不變）
+$w = [];
+foreach (pn_split_names('貝內爾') as $a) $w = pn_want_add($w, $a, 'author', false);
+foreach (pn_split_names('主編：貝內爾（David Benner）') as $a) $w = pn_want_add($w, $a, 'author', false);
+ok(array_keys(pn_drop_unlabeled_dupes($w)) === ["貝內爾（David Benner）\teditor"], '#69254 作者欄沒標的「貝內爾」照舊拿掉');
+
+// 擋項二 1：原文名併入要過守衛
+ok($names('吉姆．歌珥 原文作者： James W. Goll出版社： 校園書房出版社') === ['吉姆．歌珥（James W. Goll）'], '原文名黏著書目尾巴：剪掉尾巴再併');
+ok($names('王小明（John Wang） 原文作者： John Wang') === ['王小明（John Wang）'], '已經有英文括號就不再加一次');
+ok($names('賽斯 & 蘿倫達爾 原文作者： Seth & Lauren Dahl') === ['賽斯 & 蘿倫達爾'], '#46292 併完超過長度 → 不併，只留中文名（不建 29 字的名字）');
+ok($names('王小明 原文作者： John/Wang') === ['王小明'], '原文名有斜線 → 不併');
+ok(pn_merge_orig_name('王小明', '(John Wang') === null && pn_merge_orig_name('王小明', 'John Wang)') === null, '原文名括號不成對 → 不併（整段層級的括號檢查擋不到時的第二道）');
+ok(pn_merge_orig_name('王小明', 'John Wang.') === null, '原文名結尾是標點 → 不併');
+ok(pn_merge_orig_name('王小明', 'John and Mary Wang') === null, '原文名是兩個人（and）→ 不併');
+ok(pn_merge_orig_name('崔洛逖．尉克勒．卡耶姆', 'Charity Virkler Kayemb') === '崔洛逖．尉克勒．卡耶姆（Charity Virkler Kayemb）', '#41935 併完超過 25 字照樣併（長度只看原文名）');
+// 擋項二 2：頓號／全形逗號／分號分隔的原文名
+ok($names('馬克．尉克勒、崔洛逖 原文作者： Mark Virkler、Charity Kayemb') === ['馬克．尉克勒（Mark Virkler）', '崔洛逖（Charity Kayemb）'], '頓號分隔：兩位都配上，第二位不會變成獨立作者');
+ok($names('馬克．尉克勒，崔洛逖 原文作者： Mark Virkler，Charity Kayemb') === ['馬克．尉克勒（Mark Virkler）', '崔洛逖（Charity Kayemb）'], '全形逗號分隔也一樣');
+ok($names('馬克．尉克勒、崔洛逖 原文作者： Mark Virkler、Charity Kayemb、Peter Pan') === ['馬克．尉克勒', '崔洛逖'], '數量對不起來 → 原文名整組不併也不建');
+// 對照：前面沒有作者時，後面的拉丁名照舊是獨立的人（不能被當成原文名吃掉）
+ok($names('譯者：林小美、John Wang') === ['林小美', 'John Wang'], '前面不是作者：拉丁名照舊是獨立的人');
+ok($names('John Smith、Mary Lee') === ['John Smith', 'Mary Lee'], '一般英文名單不受影響');
+
+// 非擋項 1：一個中文字＋大寫字母是真筆名，不 hold
+ok(pn_split_names('阿Q')[0]['hold'] === [], '「阿Q」不算轉碼錯誤');
+ok(pn_split_names('老K')[0]['hold'] === [], '「老K」不算轉碼錯誤');
+ok(pn_split_names('酗硉寣A')[0]['hold'] !== [], '「酗硉寣A」照舊 hold');
+// 非擋項 2：hold 時整段照原值（含 (文)），角色不給
+$h = pn_split_names('酗硉寣A(文)')[0];
+ok($h['name'] === '酗硉寣A(文)' && $h['role'] === null && $h['credit'] === '酗硉寣A(文)' && $h['hold'] !== [], 'hold 時名字、credit 都是原字串，角色 null');
+$h2 = pn_split_names('文：酗硉寣A')[0];
+ok($h2['role'] === null && $h2['hold'] !== [], '開頭有角色標籤（文：）但 hold → 角色還是 null（#81512 形狀）', json_encode($h2, JSON_UNESCAPED_UNICODE));
+$ok2 = pn_split_names('林翠君(圖)')[0];
+ok($ok2['name'] === '林翠君' && $ok2['role'] === 'illustrator', '對照：沒 hold 的 (圖) 照舊轉成繪者');
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
