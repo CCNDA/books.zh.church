@@ -27,6 +27,8 @@ jobs:
           git ls-files -z '*.json' | xargs -0 -r -n1 python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))'
       - name: 人名規則測試
         run: php tools/test_lib_person.php
+      - name: 頁尾廣告位置與 CSP（不連資料庫）
+        run: php tools/test_ad_slots.php
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
       - name: 找重複／書名鍵規則（lib_dupmatch）
