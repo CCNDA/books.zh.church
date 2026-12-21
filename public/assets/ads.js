@@ -13,7 +13,8 @@
     mobile: ['books_m_300x250'],
     size: [300, 250],
     desktopQuery: '(min-width: 660px)', // 兩個 300 寬並排＋間距放得下才算桌機
-    loadMargin: '600px' // 區塊離畫面多遠開始載 gpt.js
+    loadMargin: '600px', // 區塊離畫面多遠開始載 gpt.js
+    giveUpMs: 8000 // 區塊進到畫面後等多久沒有任何回應就收起
   };
 
   var box = document.querySelector('[data-ads]');
@@ -46,6 +47,9 @@
     ids.push({ id: el.id, path: '/' + CONFIG.network + '/' + unit });
   });
   box.hidden = false; // 先把高度留好（.ad-slot min-height），廣告回來時版面不跳
+  // 收起整塊（連「廣告」字樣）：沒填滿、gpt.js 載不到（廣告阻擋、連不上）、或一直沒有回應時都走這裡，不留空白框（小布 12/21 審查）
+  var settled = false;
+  function collapse() { box.hidden = true; }
 
   window.googletag = window.googletag || { cmd: [] };
   var googletag = window.googletag;
@@ -56,9 +60,11 @@
       var slot = googletag.defineSlot(s.path, CONFIG.size, s.id);
       if (slot) { slot.addService(pubads); defined++; }
     });
+    if (!defined) { collapse(); return; }
     var empty = 0;
     pubads.addEventListener('slotRenderEnded', function (e) {
-      if (e.isEmpty && ++empty >= defined) box.hidden = true; // 一個廣告都沒有：連「廣告」字樣一起收
+      settled = true;
+      if (e.isEmpty && ++empty >= defined) collapse(); // 一個廣告都沒有：連「廣告」字樣一起收
     });
     // 舊寫法 enableSingleRequest／collapseEmptyDivs／enableLazyLoad 已不建議用（GPT 訊息 #170），改用 setConfig 同樣三項：
     // 一次要齊（同官網）；沒填滿就收起空框（ON_NO_FILL＝collapseEmptyDivs()）；捲到附近才要、才畫
@@ -79,7 +85,19 @@
     s.async = true;
     s.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
     s.crossOrigin = 'anonymous';
+    s.onerror = collapse;
     document.head.appendChild(s);
+  }
+  // 保險：區塊真的進到畫面 CONFIG.giveUpMs 還沒有任何版位回應（被阻擋程式換成空殼等）就收起；
+  // 從「看得到」才起算，捲回上面時不會把還在等的廣告誤收掉
+  if ('IntersectionObserver' in window) {
+    var seen = new IntersectionObserver(function (entries) {
+      if (entries.some(function (en) { return en.isIntersecting; })) {
+        seen.disconnect();
+        setTimeout(function () { if (!settled) collapse(); }, CONFIG.giveUpMs);
+      }
+    });
+    seen.observe(box);
   }
   if ('IntersectionObserver' in window) {
     var io = new IntersectionObserver(function (entries) {

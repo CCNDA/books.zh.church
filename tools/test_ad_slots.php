@@ -91,6 +91,9 @@ check((bool) preg_match('/lazyLoad: \{ fetchMarginPercent/', $js), 'ads.js 延�
 check(str_contains($js, 'singleRequest: true'), 'ads.js 一次要齊（singleRequest，同官網）');
 check(!preg_match('/pubads\.(enableSingleRequest|collapseEmptyDivs|enableLazyLoad)\(/', $js), 'ads.js 沒用已不建議的舊寫法');
 check(str_contains($js, 'min-height:'), 'ads.js 預留高度（min-height）');
+check(str_contains($js, 's.onerror = collapse;'), 'ads.js gpt.js 載不到（廣告阻擋、連不上）就收起');
+check(str_contains($js, 'if (!defined) { collapse(); return; }'), 'ads.js 一個版位都沒定義成功就收起');
+check(str_contains($js, 'if (!settled) collapse();'), 'ads.js 進到畫面一段時間沒有回應就收起');
 check(str_contains($js, "'https://securepubads.g.doubleclick.net/tag/js/gpt.js'"), 'ads.js 載官方 gpt.js');
 
 // 4. nginx CSP
