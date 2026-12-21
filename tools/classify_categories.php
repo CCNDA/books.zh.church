@@ -27,6 +27,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit("CLI only\n"); }
 require dirname(__DIR__) . '/app/lib/db.php';
 require_once dirname(__DIR__) . '/app/lib/publish_lock.php'; // 後台恢復上架的書不再下架
+require_once dirname(__DIR__) . '/app/lib/category_locks.php'; // 人工分類的書不重分（Asana 1219443739920971）
 
 $opt   = getopt('', ['dry-run', 'all', 'campus-only', 'orphans', 'limit::', 'dump-catchall::']);
 $dry   = array_key_exists('dry-run', $opt);
@@ -200,6 +201,7 @@ if ($campusOnly) {
 } else {
     $where = 'b.is_published = 1' . ($all ? '' : ' AND b.category_id IS NULL');
 }
+$where .= category_lock_exclude_sql(db());   // 人工分類（book_category_locks）的書，任何模式都不重分
 $sql = "SELECT b.book_id, b.title, b.subtitle, b.author, b.publisher, b.keywords, b.summary_short, b.summary,
         (SELECT s.code  FROM book_subjects bs JOIN subjects s ON s.subject_id=bs.subject_id
          WHERE bs.book_id=b.book_id AND s.scheme='campus' ORDER BY s.code LIMIT 1) AS campus_code,
