@@ -14,9 +14,10 @@ $db = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
 if ($db !== 'books_dev') { echo "不是 books_dev（{$db}），停\n"; exit(2); }
 $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/migrations/2026-12-21_book_category_locks.sql'));
 $root = dirname(__DIR__);
-$run = function (string $s) use ($root): string {
-    $out = shell_exec('cd ' . escapeshellarg($root) . ' && php tools/apply_' . $s . '_categories.php 2>&1');
-    return (string) $out;
+$runRc = 0;
+$run = function (string $s) use ($root, &$runRc): string {
+    exec('cd ' . escapeshellarg($root) . ' && php tools/apply_' . $s . '_categories.php 2>&1', $lines, $runRc);
+    return implode("\n", $lines);
 };
 $stores = array_slice($argv, 1) ?: ['cosmiccare', 'bappress', 'btproduct', 'elim', 'grace'];
 
@@ -30,7 +31,7 @@ t('classify_categories.php 選書排除', str_contains(file_get_contents($root .
 foreach ($stores as $s) {
     echo "{$s}\n";
     $out = $run($s);
-    if (!str_contains($out, '人工分類鎖定')) { t("{$s} 第一次套用有跑完", false, mb_substr($out, -200)); continue; }
+    if ($runRc !== 0) { t("{$s} 第一次套用有跑完", false, mb_substr($out, -200)); continue; }
     $ids = $pdo->query("SELECT DISTINCT b.book_id FROM books b JOIN book_subjects bs ON bs.book_id = b.book_id
                           JOIN subjects su ON su.subject_id = bs.subject_id AND su.scheme = " . $pdo->quote($s) . "
                          WHERE b.is_published = 1 AND b.category_id IS NOT NULL AND b.source = " . $pdo->quote($s) . "
