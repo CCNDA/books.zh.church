@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 const ADMIN_NAV = [
     'index'    => ['/admin/', '書目審核'],
+    'books'    => ['/admin/books.php', '書目編修'],
     'dup'      => ['/admin/dup.php', '重複書複核'],
     'editions' => ['/admin/editions.php', '簡繁對照確認'],
     'reviews'  => ['/admin/reviews.php', '短評'],
