@@ -21,7 +21,7 @@
 用法(在 crawler/ 目錄執行以取用 common.py):
   python3 tecman_crawler.py --probe
   python3 tecman_crawler.py            # 增量(只抓 lastmod 有變的)
-  python3 tecman_crawler.py --full     # 全店重抓(約 1,419 頁,節流 2-3 秒)
+  python3 tecman_crawler.py --full     # 全店重抓,不吃快取(約 1,419 頁,節流 2-3 秒,約 1 小時)
 """
 from __future__ import annotations
 
@@ -116,6 +116,11 @@ def needs_refetch(state: dict, url: str, lastmod: str) -> bool:
     return url in state and state[url] != lastmod
 
 
+def want_force(full: bool, state: dict, url: str, lastmod: str) -> bool:
+    """--full 一律重抓(不吃快取);否則只重抓已收過且 lastmod 變了的。"""
+    return full or needs_refetch(state, url, lastmod)
+
+
 def build(url: str, lastmod: str, force: bool = False) -> dict | None:
     try:
         html = fetch(url, force=force)
@@ -185,7 +190,7 @@ def main():
     writer = JsonlWriter(DATA / f"{SOURCE}_books.jsonl", key_field=KEY_FIELD)
     n_zh = n_seen = 0
     for u, m in todo:
-        rec = build(u, m, force=needs_refetch(state, u, m))
+        rec = build(u, m, force=want_force(args.full, state, u, m))
         if rec is None:
             continue
         n_seen += 1

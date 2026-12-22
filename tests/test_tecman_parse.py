@@ -103,5 +103,17 @@ rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l
 check("改價多一列、同 lastmod 重跑不重複（共 2 列）", len(rows), 2)
 check("兩列價格依序為舊、新", [x["price_list"] for x in rows], ["10.00", "12.50"])
 
+print("--full 一律重抓（小芯 12/22 複審：原本 --full 只是用快取重讀）")
+t.session = FakeSession(page("15.00"))
+check("--full、state 空 ⇒ 要重抓", t.want_force(True, {}, url, "2026-12-22T00:00:00Z"), True)
+check("不帶 --full、state 空 ⇒ 不重抓（新上架用快取）", t.want_force(False, {}, url, "2026-12-22T00:00:00Z"), False)
+check("不帶 --full、lastmod 變了 ⇒ 重抓", t.want_force(False, state, url, "2026-12-22T00:00:00Z"), True)
+r_full = t.build(url, "2026-12-22T00:00:00Z", force=t.want_force(True, {}, url, "2026-12-22T00:00:00Z"))
+check("--full：發請求", t.session.calls, 1)
+check("--full：拿到新價", r_full["price_list"], "15.00")
+w = JsonlWriter(out, key_field=t.KEY_FIELD); wrote = w.write(r_full); w.close()
+rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+check("--full 同一個 lastmod 重跑：key 擋住不多寫", (wrote, len(rows)), (False, 2))
+
 print(f"\n{'全過' if not fail else f'失敗 {fail} 項'}")
 sys.exit(1 if fail else 0)
