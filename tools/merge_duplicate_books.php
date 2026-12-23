@@ -187,6 +187,18 @@ $stMoveSub   = $pdo->prepare('UPDATE IGNORE book_subjects SET book_id = :p WHERE
 $stMoveSer   = $pdo->prepare('UPDATE IGNORE book_series   SET book_id = :p WHERE book_id = :d');
 $stGetBook   = $pdo->prepare('SELECT * FROM books WHERE book_id = :id');
 $stDelBook   = $pdo->prepare('DELETE FROM books WHERE book_id = :id');
+// 人工分類（book_category_locks，Asana 1219443739920971）：副檔的鎖定改掛主檔，主檔分類照鎖定的分類；
+// 主檔自己已鎖定就以主檔為準。表不存在（migration 未跑）時整段略過。
+require_once dirname(__DIR__) . '/app/lib/category_locks.php';
+$hasCatLocks = category_locks_table_exists($pdo);
+if ($hasCatLocks) {
+    $stLockGet  = $pdo->prepare('SELECT category_id FROM book_category_locks WHERE book_id = :id');
+    $stLockMove = $pdo->prepare('INSERT IGNORE INTO book_category_locks (book_id, category_id, reason, locked_by, created_at)
+                                 SELECT :p, category_id, LEFT(CONCAT(reason, \'（併自 #\', :d2, \'）\'), 200), locked_by, created_at
+                                   FROM book_category_locks WHERE book_id = :d');
+    $stLockDel  = $pdo->prepare('DELETE FROM book_category_locks WHERE book_id = :d');
+    $stLockCat  = $pdo->prepare('UPDATE books SET category_id = :cid WHERE book_id = :id');
+}
 // 轉址表不在就不合併:併了卻沒記轉址,舊網址會變 404(先跑 database/migrations/2026-10-20_book_redirects.sql)
 if (!$pdo->query("SHOW TABLES LIKE 'book_redirects'")->fetchColumn()) {
     fwrite(STDERR, "找不到 book_redirects 表,先跑 database/migrations/2026-10-20_book_redirects.sql 再合併\n"); exit(1);
@@ -241,6 +253,10 @@ foreach ($plans as [$p, $dups]) {
             if (!isset($ex[$srcKey])) $ex[$srcKey] = $recRaw;
             else $ex[$srcKey . '_dup' . $d] = $recRaw;   // 不丟資料
         }
+        if ($hasCatLocks) {
+            $stLockMove->execute([':p' => (int) $p['book_id'], ':d' => $d, ':d2' => (string) $d]);
+            $stLockDel->execute([':d' => $d]);
+        }
         $stDelBook->execute([':id' => $d]);   // 殘餘撞鍵列由 FK CASCADE 清掉
         $stRedirFlat->execute([':p' => (int) $p['book_id'], ':d' => $d]);
         $stRedir->execute([':d' => $d, ':p' => (int) $p['book_id']]);
@@ -263,6 +279,11 @@ foreach ($plans as [$p, $dups]) {
         ':ex' => json_encode($ex, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ':id' => (int) $p['book_id'],
     ]);
+    if ($hasCatLocks) {   // 主檔有鎖定（自己的或剛從副檔搬來的）→ 主分類照鎖定
+        $stLockGet->execute([':id' => (int) $p['book_id']]);
+        $lockCid = $stLockGet->fetchColumn();
+        if ($lockCid !== false) $stLockCat->execute([':cid' => (int) $lockCid, ':id' => (int) $p['book_id']]);
+    }
     if (++$done % 100 === 0) { $pdo->commit(); $pdo->beginTransaction(); echo "  已合併 $done 組…\n"; }
 }
 if ($pdo->inTransaction()) $pdo->commit();

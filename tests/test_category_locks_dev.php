@@ -27,6 +27,7 @@ foreach (glob($root . '/tools/apply_*_categories.php') as $f) {
     t(basename($f), str_contains($src, 'category_locks($pdo)') && substr_count($src, 'isset($catLocked[$bid])') === 1);
 }
 t('classify_categories.php 選書排除', str_contains(file_get_contents($root . '/tools/classify_categories.php'), 'category_lock_exclude_sql('));
+t('merge_duplicate_books.php 合併時鎖定改掛主檔', (function () use ($root) { $m = file_get_contents($root . '/tools/merge_duplicate_books.php'); return str_contains($m, 'category_locks_table_exists($pdo)') && str_contains($m, 'INSERT IGNORE INTO book_category_locks') && str_contains($m, 'DELETE FROM book_category_locks WHERE book_id = :d'); })());
 
 foreach ($stores as $s) {
     echo "{$s}\n";
