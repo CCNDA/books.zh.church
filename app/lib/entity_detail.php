@@ -42,11 +42,15 @@ function person_detail(int $id): ?array
     $total = (int) $st->fetchColumn();
 
     // 合作過的人：同一本（上架）書上出現的其他人，依共同書數排序
+    // 2026-12-18（Asana 1221186469359288，小布審查）：同一位置的其他寫法（display_hidden）不算合作過的人；
+    //   從隱藏寫法的人名頁看，同位置保留的那一列也是同一人，同樣不算。
     $st = db()->prepare(
         'SELECT p2.person_id, p2.name, p2.name_en, COUNT(DISTINCT me.book_id) AS shared
            FROM book_persons me
            JOIN books b ON b.book_id = me.book_id AND b.is_published = 1
            JOIN book_persons other ON other.book_id = me.book_id AND other.person_id <> me.person_id
+                AND other.display_hidden = 0
+                AND NOT (me.display_hidden = 1 AND other.role = me.role AND other.role_order = me.role_order)
            JOIN persons p2 ON p2.person_id = other.person_id
           WHERE me.person_id = :id
           GROUP BY p2.person_id, p2.name, p2.name_en

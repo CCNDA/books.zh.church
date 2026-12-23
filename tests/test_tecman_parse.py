@@ -1,0 +1,119 @@
+"""Tecman（新加坡）爬蟲的簡轉繁與簡繁標記（Asana 1221580339963112，小芯 12/22 回 R-faye-1218-03）
+用法（在 crawler/ 目錄）：python3 ../tests/test_tecman_parse.py   全過 exit 0；沒裝 OpenCC 時 exit 1
+不連網：直接餵字串給 common.to_tw()／tecman_crawler.apply_script()。"""
+import sys, pathlib
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "crawler"))
+import common
+import tecman_crawler as t
+
+fail = 0
+def check(what, got, want):
+    global fail
+    ok = got == want
+    print(("  ✓ " if ok else "  ✗ ") + what + ("" if ok else f"：得到 {got!r}，應為 {want!r}"))
+    fail += not ok
+
+if common._CC is None:
+    print("  ✗ 沒裝 OpenCC，簡轉繁測不了")
+    sys.exit(1)
+
+print("共用函式搬到 common（小芯：不要 import ccsg_crawler，它一載入就建 session）")
+for fn in ("looks_hans", "fix_surname_fan", "s2t", "to_tw"):
+    check(f"common.{fn} 存在", callable(getattr(common, fn, None)), True)
+import ccsg_crawler as c
+check("ccsg_crawler.to_tw 就是 common.to_tw（只留一份）", c.to_tw is common.to_tw, True)
+check("tecman_crawler.to_tw 就是 common.to_tw", t.to_tw is common.to_tw, True)
+
+def rec_of(name):
+    r = {"name_raw": name}
+    if t.HAN.search(name):
+        r["title"] = name
+    return t.apply_script(r)
+
+print("商品名稱的簡繁標記決定 is_hans")
+check("SIMP（拼音書名）⇒ 簡體", rec_of("CUV CHINESE BIBLE 793 SIMP BLUE")["is_hans"], True)
+check("Simplif 截斷 ⇒ 簡體", rec_of("CUV Chinese Study Bible Qi Dao Ben Simplif 820")["is_hans"], True)
+check("(Simplified Script) ⇒ 簡體", rec_of("CUV (Simplified Script), NIV, Chinese/English Bilingual Bible")["is_hans"], True)
+check("TRAD ⇒ 繁體", rec_of("CUV GIANT TRAD HC CROSS REF CSB112-LR  QI DAO BEN FORMAT")["is_hans"], False)
+check("Traditional ⇒ 繁體", rec_of("CUV Qi Dao Index Traditional 520")["is_hans"], False)
+check("SIMP、TRAD 都有 ⇒ 不靠標記（拼音轉不到字 ⇒ 否）", rec_of("CUV SIMP TRAD PARALLEL")["is_hans"], False)
+check("TRADE 不算 TRAD", rec_of("CUV CHINESE BIBLE TRADE EDITION")["is_hans"], False)
+check("SIMPLE 不算 SIMP", rec_of("SIMPLE CHINESE PRAYERS")["is_hans"], False)
+
+print("有漢字的書名照 ccsg 規則轉繁，原文存 hans")
+r = rec_of("圣经．新普及译本．新旧约全书．精装．简体 Chinese Hardcover Bible")
+check("簡體書名轉繁", r["title"], "聖經．新普及譯本．新舊約全書．精裝．簡體 Chinese Hardcover Bible")
+check("原文存 hans", r.get("hans", {}).get("title"), "圣经．新普及译本．新旧约全书．精装．简体 Chinese Hardcover Bible")
+check("「简体」標記 ⇒ 簡體", r["is_hans"], True)
+check("name_raw 保留原文不轉", r["name_raw"], "圣经．新普及译本．新旧约全书．精装．简体 Chinese Hardcover Bible")
+r = rec_of("标 竿人生 RICK WARREN THE PURPOSE DRIVEN LIFE (CHINESE)")
+check("沒標記但書名簡體 ⇒ 轉繁", r["title"], "標 竿人生 RICK WARREN THE PURPOSE DRIVEN LIFE (CHINESE)")
+check("沒標記但書名簡體 ⇒ 簡體", r["is_hans"], True)
+r = rec_of("怎麼辦? - Billy Graham 葛培理 (Paperback)")
+check("繁體書名不動", r["title"], "怎麼辦? - Billy Graham 葛培理 (Paperback)")
+check("繁體書名 ⇒ 不是簡體", r["is_hans"], False)
+check("繁體書名不留 hans", "hans" in r, False)
+
+print("拼音書名沒標記：原樣留著")
+r = rec_of("HUN YIN DE YI YI TIMOTHY KELLER MEANING OF MARRIAGE")
+check("沒有 title", "title" in r, False)
+check("不是簡體", r["is_hans"], False)
+
+print("每日增量：lastmod 變了要重抓，每個 lastmod 寫一列（小芯 12/22 審 a53f0c5 擋項）")
+import gzip, json, tempfile, requests
+from pathlib import Path
+from common import JsonlWriter, _cache_path
+
+def page(price):
+    ld = {"@type": "Product", "name": "CUV CHINESE BIBLE 793 SIMP BLUE", "sku": "9789622932767",
+          "offers": {"price": price, "availability": "https://schema.org/InStock"}}
+    return f'<html><script type="application/ld+json">{json.dumps(ld)}</script></html>'
+
+class FakeSession:
+    def __init__(self, html): self.html, self.calls = html, 0
+    def get(self, url, timeout=60):
+        self.calls += 1
+        r = requests.Response(); r.status_code = 200; r.url = url
+        r._content = self.html.encode("utf-8"); r.headers["Content-Type"] = "text/html; charset=utf-8"
+        return r
+
+tmp = Path(tempfile.mkdtemp())
+t.CACHE, t.THROTTLE = tmp / "cache", (0, 0)
+url = "https://www.tecman.com.sg/product-page/cuv-793"
+cp = _cache_path(t.CACHE, url, None); cp.parent.mkdir(parents=True)
+cp.write_bytes(gzip.compress(page("10.00").encode("utf-8")))
+
+t.session = FakeSession(page("12.50"))
+state = {url: "2026-12-18T00:00:00Z"}
+check("lastmod 沒變 ⇒ 不重抓", t.needs_refetch(state, url, "2026-12-18T00:00:00Z"), False)
+check("新上架 ⇒ 不用重抓（照用快取）", t.needs_refetch(state, url + "-new", "2026-12-22T00:00:00Z"), False)
+check("lastmod 變了 ⇒ 要重抓", t.needs_refetch(state, url, "2026-12-22T00:00:00Z"), True)
+r_old = t.build(url, "2026-12-18T00:00:00Z", force=t.needs_refetch(state, url, "2026-12-18T00:00:00Z"))
+check("lastmod 沒變：0 次請求", t.session.calls, 0)
+check("lastmod 沒變：快取舊價", r_old["price_list"], "10.00")
+r_new = t.build(url, "2026-12-22T00:00:00Z", force=t.needs_refetch(state, url, "2026-12-22T00:00:00Z"))
+check("lastmod 變了：發 1 次請求", t.session.calls, 1)
+check("lastmod 變了：拿到新價", r_new["price_list"], "12.50")
+check("key＝pid|lastmod", r_new["key"], "cuv-793|2026-12-22T00:00:00Z")
+
+out = tmp / "tecman_books.jsonl"
+w = JsonlWriter(out, key_field=t.KEY_FIELD); w.write(r_old); w.write(r_new); w.close()
+w = JsonlWriter(out, key_field=t.KEY_FIELD); w.write(r_new); w.close()   # 同一個 lastmod 重跑
+rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+check("改價多一列、同 lastmod 重跑不重複（共 2 列）", len(rows), 2)
+check("兩列價格依序為舊、新", [x["price_list"] for x in rows], ["10.00", "12.50"])
+
+print("--full 一律重抓（小芯 12/22 複審：原本 --full 只是用快取重讀）")
+t.session = FakeSession(page("15.00"))
+check("--full、state 空 ⇒ 要重抓", t.want_force(True, {}, url, "2026-12-22T00:00:00Z"), True)
+check("不帶 --full、state 空 ⇒ 不重抓（新上架用快取）", t.want_force(False, {}, url, "2026-12-22T00:00:00Z"), False)
+check("不帶 --full、lastmod 變了 ⇒ 重抓", t.want_force(False, state, url, "2026-12-22T00:00:00Z"), True)
+r_full = t.build(url, "2026-12-22T00:00:00Z", force=t.want_force(True, {}, url, "2026-12-22T00:00:00Z"))
+check("--full：發請求", t.session.calls, 1)
+check("--full：拿到新價", r_full["price_list"], "15.00")
+w = JsonlWriter(out, key_field=t.KEY_FIELD); wrote = w.write(r_full); w.close()
+rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
+check("--full 同一個 lastmod 重跑：key 擋住不多寫", (wrote, len(rows)), (False, 2))
+
+print(f"\n{'全過' if not fail else f'失敗 {fail} 項'}")
+sys.exit(1 if fail else 0)

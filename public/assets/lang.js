@@ -115,6 +115,13 @@
     });
   }
 
+  // 本檔網址上的 ?v=版號；動態載入的自站檔案也帶同一個，換版換網址、不吃舊快取（本檔同步載入，currentScript 讀得到）
+  var SELF_V = (function () {
+    var s = document.currentScript, m = s && /[?&]v=([^&#]+)/.exec(s.src);
+    return m ? m[1] : "";
+  })();
+  function withV(u) { return SELF_V ? u + "?v=" + SELF_V : u; }
+
   function loadScript(src) {
     return new Promise(function (resolve, reject) {
       var s = document.createElement("script");
@@ -128,7 +135,7 @@
   function boot() {
     wireToggle();
     if (lang !== "hans") return;
-    loadScript("/assets/vendor/opencc-full.js")
+    loadScript(withV("/assets/vendor/opencc-full.js"))
       .catch(function () {
         return loadScript("https://cdn.jsdelivr.net/npm/opencc-js@1.4.1/dist/umd/full.js");
       })

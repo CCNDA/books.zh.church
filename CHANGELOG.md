@@ -11,7 +11,54 @@
 
 ---
 
-## [Unreleased]
+## [1.31.2] - 2026-12-24
+
+### 新加坡 Tecman 書房爬蟲（crawler/tecman_crawler.py；只動爬蟲，網站畫面不變）
+
+- 新爬蟲：依 sitemap lastmod 增量抓 Tecman 書房（新加坡）華文書，產 crawler/data/tecman_books.jsonl，不寫資料庫；純拼音書名標 needs_zh_title，交給 1.31.0 匯入端只准 ISBN 合併（小霏；Asana 1221580339963112）
+- 簡轉繁共用函式（s2t、to_tw、looks_hans 等）從 ccsg 爬蟲搬到 crawler/common.py，ccsg 行為不變
+- 匯入另跑：先在副本用全店 jsonl dry-run 對過，再上正式庫
+
+## [1.31.1] - 2026-12-24
+
+### 衛理書房爬蟲（crawler/methodist_crawler.py；只動爬蟲，網站畫面不變）
+
+- 詳細資料切割補標籤，出版社欄不再吃進後面的「出版年月／出版年／出版日／原作名／書系／印刷時間／裝訂／…」（「基督教文藝出版社 出版年月： 2026-08」→「基督教文藝出版社」，出版日期也取得到）；「出 版日期」字間斷開、「裝訂／」也認（Asana 1221799352428616）
+- 標籤表與匯入端（tools/lib_import.php）同一份 tools/pub_tail_labels.txt，兩邊測試互驗；新測試 tools/test_methodist_publisher.py 進 CI
+- 只對之後新抓的商品生效；已入檔的舊紀錄靠 1.31.0 匯入端去尾巴＋出版社清理 SQL
+
+## [1.31.0] - 2026-12-24
+
+### 匯入器（tools/import.php；只動匯入工具，網站畫面不變）
+
+- 規則判 hold 的人名（照原署名走、沒拆，例如「編繪:小秀」）站上沒有同名列就不建也不掛，跟 fix_person_names.php 同一條；原值仍在 books.author／extra，dry-run 與正式跑都列清單（Asana 1221699693119906）。注意：新匯入的書若只有部分署名被 hold，書目頁只顯示沒被 hold 的人（book.php 只在一個人都沒有時才退回 books.author），與 fix_person_names 重切的結果一致
+- 登記新加坡 Tecman 書房（source=tecman）：幣別 SGD、購書平台名「Tecman 書房(新加坡)」（跟 tecman_links.php 同名）、封面轉存清單；同一個商品網址多列只取 lastmod 最新那列；商品名是拼音（needs_zh_title）的只准用 ISBN 合併到既有的書，比不到就不匯；併進去時署名、出版社只掛站上已有的同名，不建新的拼音人名／出版社，也不拿拼音補書的作者欄；lastmod 用時間比（不是字串比）（Asana 1221580339963112）
+- 出版社欄去掉黏在後面的書目欄位（「群言出版社 出版時間 : 2014-01」→「群言出版社」；標籤前空白可有可無（但 出版社／出版／初版 前面要有空白）、標籤後接冒號才剝，剝完留下沒配對的括號就不剝；標籤表與衛理爬蟲同一份 tools/pub_tail_labels.txt），擋住新的髒出版社；既有 77 筆另案清理
+- 登記表（SOURCE_CURRENCY、SOURCE_PLATFORM）與上面幾條規則搬到 tools/lib_import.php，tools/test_lib_import.php 單元測試進 CI
+
+## [1.30.2] - 2026-12-23
+
+### 改版不吃舊快取
+
+- /assets/ 的 js 網址都帶 ?v=版號（PHP 頁用 asset_url()，靜態 html 寫死版號並由 tools/test_asset_version.php 檢查跟 VERSION 一致；1.30.1 的 lang.js 還是 ?v=1.30.0，就是這支測試抓到的）
+
+## [1.30.1] - 2026-12-23
+
+### 分享預覽（熊叔叔 12/23 TG：42551 在 TG 的預覽是網站圖示、不是書封）
+
+- 書頁 og:image 補 og:image:secure_url、og:image:type、og:image:alt，加 twitter:image／twitter:image:alt
+- og:description／description 的換行與連續空白收成一個空白（預覽一行）
+
+## [1.30.0] - 上線日
+
+### 頁尾廣告（Asana 1221697650481812；熊叔叔 12/21 TG 甲照版位草案做）
+
+- 書頁、作者頁、出版社頁、首頁（含搜尋與篩選結果）在內容全部之後、頁尾之前放 Google Ad Manager 300x250：桌機 books_pc_300x250＋books_pc_300x250_b 並排、手機 books_m_300x250（版位代碼與開關在 public/assets/ads.js 開頭）
+- 捲到附近才載 gpt.js、才要廣告（setConfig lazyLoad）；沒填滿收起空框（collapseDiv ON_NO_FILL），全部沒填滿連「廣告」字樣整塊收起；min-height 預留高度
+- 不放：登入、會員 me、後台、關於、API 說明、更新紀錄、找不到的頁面
+- nginx CSP：GPT 官方不支援網域白名單，script-src／connect-src 改 https:、新增 frame-src https:；object-src、frame-ancestors、base-uri、form-action 不變（上線要更新主機上的 nginx 設定）
+- 測試：tools/test_ad_slots.php（CI）、tests/test_ad_slots_dev.sh（開發庫實際頁面）
+- 給出版社的授權信草稿：「也不放廣告」改成「廣告只放在頁尾、不影響前往購買連結」（草稿尚未寄出）
 
 ## [1.29.0] - 2026-12-20
 
