@@ -12,7 +12,6 @@ declare(strict_types=1);
 function ads_block(): string
 {
     require_once __DIR__ . "/release.php";
-    $v = rawurlencode(app_version());
     return '<aside class="ad-foot" data-ads aria-label="廣告" hidden><p class="ad-lbl">廣告</p><div class="ad-row"></div></aside>' . "\n"
-        . '<script src="/assets/ads.js?v=' . $v . '"></script>' . "\n";
+        . '<script src="' . asset_url('/assets/ads.js') . '"></script>' . "\n";
 }

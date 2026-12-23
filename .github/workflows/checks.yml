@@ -29,6 +29,8 @@ jobs:
         run: php tools/test_lib_person.php
       - name: 頁尾廣告位置與 CSP（不連資料庫）
         run: php tools/test_ad_slots.php
+      - name: /assets/ js、css 網址帶 ?v=版號
+        run: php tools/test_asset_version.php
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
       - name: 找重複／書名鍵規則（lib_dupmatch）
