@@ -276,7 +276,7 @@ _DETAIL_SPLIT = re.compile(
     r"原作名|副標題|副标题|書系|书系|叢書名|丛书名|叢書|丛书|定價|定价|產品編號|产品编号|發行者|发行者|貨號|货号|出版)"
     r"\s*[" + _COLONS + r"]"
 )
-_BIND_SLASH = re.compile(r"(裝訂|装订)\s*／")
+_BIND_SLASH = re.compile(r"([裝装])\s*([訂订])\s*／")   # 字間可空白（同 PR #78 匯入端）
 # 2026-12-12(Asana 1221434669549783;檢核點 4 第二輪抽到 #47424):很多商品**沒有「详细资料」標題行**,
 # 作者/出版日期直接接在內容簡介後面(「作者: 朴主声」「出版日期:」換行「20161101」)。舊版只在
 # 詳細資料段落找 → 正式庫 1,791 個衛理版本沒出版日。補:沒有詳細資料段時,從簡介裡**第一個行首就是
@@ -307,7 +307,7 @@ def parse_detail_panel(text: str) -> dict:
     """详细资料面板文字 → 欄位 dict(值保留原文,轉繁由主流程統一處理)。
     以標籤字樣切割整段文字,不依賴斷行(部分商品欄位間無 <br>)。"""
     label_key = {want: key for key, want in DETAIL_LABELS}
-    parts = _DETAIL_SPLIT.split(_BIND_SLASH.sub(r"\1：", re.sub(r"\s+", " ", text)))
+    parts = _DETAIL_SPLIT.split(_BIND_SLASH.sub(r"\1\2：", re.sub(r"\s+", " ", text)))
     fields: dict = {}
     for i in range(1, len(parts) - 1, 2):
         lab = s2t(re.sub(r"\s+", "", parts[i])) or ""   # 「出 版日期」→「出版日期」

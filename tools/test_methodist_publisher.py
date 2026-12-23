@@ -71,6 +71,8 @@ cases = [
     ("出版社：某出版社 定價\ufe55NT$300", "某出版社", None),
     ("出版社：某出版社\u00a0出版年：2020", "某出版社", "2020"),
     ("出版社：浸信會出版社貨號：B11R125分類：本社書籍", "浸信會出版社", None),
+    ("出版社：某出版社 装订／", "某出版社", None),
+    ("出版社：某出版社 裝 訂／", "某出版社", None),
 ]
 # 共用標籤表（tools/pub_tail_labels.txt，PR #78 匯入端同一份）：每個標籤接冒號都要切開出版社
 for lab in (ROOT / "tools" / "pub_tail_labels.txt").read_text(encoding="utf-8").split("\n"):
