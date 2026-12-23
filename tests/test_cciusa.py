@@ -91,6 +91,16 @@ check("繁體書名配簡體作者 → 作者照轉、is_hans False", (r["author
 r = c.build(prod(name="壞鬼比喻：馬太福音篇", short_description="x<br>譯者：曾景恒"))
 check("繁體書名配簡體譯者 → is_hans False", r["is_hans"], False)
 check("書名裡的「里」照轉（只套人名欄）", c.build(prod(name="家里的祷告"))["title"], "家裡的禱告")
+print("小霏 12/24 核 PR #89")
+for raw, want in (("弗雷德里克·李海", "弗雷德里克·李海"), ("格思里", "格思里"), ("约翰·厄里", "約翰·厄里")):
+    check(f"人名欄「里」任何位置都不轉：{raw}", c.build(prod(name="书", short_description=f"x<br>作者：{raw}"))["authors_raw"], want)
+check("　譯者欄也套", c.build(prod(name="书", short_description="x<br>譯者：弗雷德里克"))["translators_raw"], "弗雷德里克")
+check("　出版社不套（里→裡照轉）", c.build(prod(name="书", short_description="x<br>出版社：家里出版社"))["publisher_raw"], "家裡出版社")
+for cat in ("十字架/聖地禮品", "Gift Card", "汽車貼/手機環"):
+    r = c.build(prod(name="十字架項鍊", categories=[{"id": 9, "name": cat}]))
+    check(f"不是書的分類「{cat}」、沒有 ISBN → not_book", c.skip_reason(r), "not_book")
+r = c.build(prod(name="聖地之旅", sku="c9789570491234", categories=[{"id": 9, "name": "十字架/聖地禮品"}]))
+check("　有 ISBN 就照收", c.skip_reason(r), None)
 r = c.build(prod(name="书", short_description="x<br>出版社：台湾福音书房"))
 check("出版社「台」不轉「臺」：台湾福音书房", r["publisher_raw"], "台灣福音書房")
 check("人名「朱台深」不變", c.build(prod(name="书", short_description="x<br>作者：朱台深"))["authors_raw"], "朱台深")

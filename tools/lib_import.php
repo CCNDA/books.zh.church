@@ -30,6 +30,8 @@ const SOURCE_CURRENCY = [
     'btproduct'  => 'HKD', 'bappress' => 'HKD',
     // 美國
     'akow'       => 'USD', 'ustiendao' => 'USD',
+    // 美國(休士頓證主 cc-us.org,2026-12-24;小霏爬蟲 crawler/cciusa_crawler.py,Asana 1221580746915272)
+    'cciusa'     => 'USD',
     // 馬來西亞(衛理書房,砂拉越;既有行為即 MYR 標價但先前落 TWD,一併更正)
     'methodist'  => 'MYR',
     // 新加坡(新加坡證主 cc-sg.org,2026-12)
@@ -62,6 +64,8 @@ const SOURCE_PLATFORM = [
     'ccsg' => '新加坡證主',
     // 新加坡 Tecman(2026-12-24;與 tecman_links.php TECMAN_PLATFORM 同名)
     'tecman' => 'Tecman 書房(新加坡)',
+    // 美國休士頓(2026-12-18 熊叔叔「4家都開」;名稱「地名＋證主」與新加坡證主一致,小芯 12/20;Asana 1221580746915272)
+    'cciusa' => '休士頓證主',
 ];
 
 /**
@@ -70,6 +74,35 @@ const SOURCE_PLATFORM = [
  * import.php 以 source_url 判斷「已匯入」,照檔案順序跑會吃到**最舊**那列 → 先在這裡挑最新。
  */
 const LATEST_ROW_SOURCES = ['tecman'];
+
+/**
+ * 簡體書的購書連結要標「(簡體)」的來源(爬蟲 is_hans=true)。轉繁後同名同 ISBN 會併成一本書,
+ * 簡繁兩條連結不標就看不出差別(小布 12/24 審 PR #89 擋 1 加 cciusa)。
+ * ★ ccsg 不放:它的 is_hans 是「商品頁文字是簡體」,全站幾乎都是簡體字,繁體版也是 true
+ *   (正式庫 539 筆 ccsg 版本 505 筆 true,例「恩典与荣耀(繁体)」),放進來會把繁體版標成簡體。
+ */
+const HANS_TAG_SOURCES = ['wdbook', 'methodist', 'cciusa'];
+
+/** 購書連結平台名後面的版本標註(含括號);沒有就回空字串。原本寫在 import.php,行為不變只多 cciusa。 */
+function buy_variant_tag(string $source, array $raw, bool $isEbook): string
+{
+    if (!empty($raw['variant_tag'])) {
+        // 同 import.php tidy():去頭尾空白;純標籤殘值(「出版社：」)當空
+        $t = trim((string) $raw['variant_tag']);
+        if (preg_match('/^[^:：]{0,8}[:：]$/u', $t)) $t = '';
+        return '(' . $t . ')';
+    }
+    if ($source === 'grace' && $isEbook) {
+        return '(電子書)';
+    }
+    if (in_array($source, HANS_TAG_SOURCES, true) && !empty($raw['is_hans'])) {
+        return '(簡體)';
+    }
+    if ($source === 'akow') {
+        return (($raw['script'] ?? '') === 'hans') ? '(簡體)' : '(正體)';
+    }
+    return '';
+}
 
 /**
  * 逐行讀 JSONL。不在 LATEST_ROW_SOURCES 的來源原樣一行一行給(行為跟改之前一樣,不整檔讀進記憶體)。

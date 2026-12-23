@@ -71,7 +71,8 @@ def strip_script_mark(title: str) -> tuple[str, str | None]:
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
 # 非書分類(12/19 實查 5,300 件的 API 分類;只在沒有 ISBN 時才擋,有 ISBN 的小冊子、月曆照收)
-_NONBOOK_CAT = re.compile(r"^(掛飾|金句卡|桌上擺設|月曆日曆|磁貼|福音傳單|網路學習平台|電子書)")
+# 小霏 12/24 核 PR #89 再補：十字架/聖地禮品、Gift Card、汽車貼/手機環（都沒有 ISBN 才算）
+_NONBOOK_CAT = re.compile(r"^(掛飾|金句卡|桌上擺設|月曆日曆|磁貼|福音傳單|網路學習平台|電子書|十字架/聖地禮品|Gift Card|汽車貼/手機環)")
 
 
 def skip_reason(rec: dict) -> str | None:
