@@ -5,6 +5,7 @@ name_en 只由人工審過的一次性 SQL 寫入（12/23 已上正式站 93 列
   再沿 require／include 遞迴展開（lib_title、lib_person、lib_import… 都會被帶進來）。
 只抓「寫入」：UPDATE … persons … SET … name_en =、INSERT／REPLACE INTO persons (… name_en …)；
 讀取（SELECT p.name_en、CONCAT_WS(…, name_en)）放行，因為 build_search_text.php 等每日步驟本來就會讀。
+限制：靠字面比對，欄名用變數組出來的（"name_" . $lang、"SET $col = ?"）抓不到。
 另用合成片段與暫存檔做陰性對照：寫入句一定要被抓到、讀取一定要放行、寫在被 require 的 lib 裡也要被抓到。
 用法：python3 tools/test_no_name_en_write.py   全過 exit 0（不連資料庫）"""
 import pathlib, re, sys, tempfile
@@ -24,6 +25,11 @@ WRITES = [
     re.compile(r"\bUPDATE\b[^;]*?\bpersons\b[^;]*?\bSET\b[^;]*?\bname_en\b\s*=", re.I | re.S),
     # INSERT／REPLACE INTO persons (… name_en …)
     re.compile(r"\b(?:INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+`?persons`?\s*\([^)]*\bname_en\b", re.I | re.S),
+    # INSERT／REPLACE INTO persons SET … name_en =
+    re.compile(r"\b(?:INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+`?persons`?\s+SET\b[^;]*?\bname_en\b\s*=", re.I | re.S),
+    # INSERT INTO persons … ON DUPLICATE KEY UPDATE … name_en =
+    re.compile(r"\bINSERT\s+(?:IGNORE\s+)?INTO\s+`?persons`?\b[^;]*?\bON\s+DUPLICATE\s+KEY\s+UPDATE\b[^;]*?\bname_en\b\s*=",
+               re.I | re.S),
 ]
 
 
@@ -54,21 +60,28 @@ def resolve(src: pathlib.Path, expr: str, text: str = ""):
 
 def expand(entries, root=ROOT):
     """從入口沿 require／include 遞迴展開；回傳 (檔案集合, 解不開的清單)。"""
-    seen, todo, unresolved = set(), [(root / e).resolve() for e in entries], []
+    def rel(p):
+        return p.relative_to(root).as_posix() if p.is_relative_to(root) else str(p)
+
+    seen, unresolved = set(), []
+    todo = [((root / e).resolve(), "入口") for e in entries]
     while todo:
-        f = todo.pop()
-        if f in seen or not f.is_file():
+        f, origin = todo.pop()
+        if f in seen:
+            continue
+        if not f.is_file():
+            # 路徑解得出來但檔案不在（打錯字、搬走）：也算不過，不能當作沒事
+            unresolved.append(f"{origin} → {rel(f)} 不存在")
             continue
         seen.add(f)
         text = strip_comments(f.read_text(encoding="utf-8", errors="replace"))
         for m in REQ.finditer(text):
             p = resolve(f, m.group(1), text)
             if p is None:
-                rel = f.relative_to(root).as_posix() if f.is_relative_to(root) else str(f)
-                if (rel, m.group(1).strip()) not in DYNAMIC_OK:
-                    unresolved.append(f"{rel}: {m.group(1).strip()}")
+                if (rel(f), m.group(1).strip()) not in DYNAMIC_OK:
+                    unresolved.append(f"{rel(f)}: {m.group(1).strip()}")
                 continue
-            todo.append(p)
+            todo.append((p, rel(f)))
     return seen, unresolved
 
 
@@ -103,6 +116,12 @@ check("跨行 UPDATE persons … name_en = 會被抓到",
       write_lines("$sql = \"UPDATE persons\n   SET name = :n,\n       name_en = :e\n WHERE id = :i\";") == [3])
 check("JOIN 別名 UPDATE … persons p SET p.name_en 會被抓到",
       write_lines("UPDATE book_persons bp JOIN persons p ON p.id = bp.person_id SET p.name_en = 'x'") != [])
+check("INSERT INTO persons SET … name_en = 會被抓到",
+      write_lines("INSERT INTO persons SET name = :n, name_en = :e") != [])
+check("REPLACE INTO persons SET … name_en = 會被抓到",
+      write_lines("REPLACE INTO persons SET name = :n, name_en = :e") != [])
+check("INSERT … ON DUPLICATE KEY UPDATE name_en = 會被抓到",
+      write_lines("INSERT INTO persons (name) VALUES (:n)\n ON DUPLICATE KEY UPDATE name_en = VALUES(name)") == [2])
 check("讀取 CONCAT_WS(' ', p.name, p.name_en) 放行",
       write_lines("SELECT CONCAT_WS(' ', p.name, p.name_en) FROM persons p") == [])
 check("沒提 name_en 的 INSERT INTO persons (name) 放行", write_lines("INSERT INTO persons (name) VALUES (:n)") == [])
@@ -117,6 +136,9 @@ with tempfile.TemporaryDirectory() as d:
     files, _ = expand(["tools/entry.php"], root=t.resolve())
     hit = [f.name for f in files if write_lines(f.read_text(encoding="utf-8"))]
     check("寫在兩層 require 之下的 lib_b.php 會被抓到", hit == ["lib_b.php"])
+    (t / "tools/entry2.php").write_text("<?php\nrequire_once __DIR__ . '/lib_typo.php';\n", encoding="utf-8")
+    _, unres = expand(["tools/entry2.php"], root=t.resolve())
+    check("require 的檔案不存在（lib_typo.php）會列為不過", any("lib_typo.php" in u for u in unres))
 
 print("每日排程會跑到的 PHP")
 entries = ENTRY + [e for e in daily_entries() if e not in ENTRY]
