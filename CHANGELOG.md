@@ -11,6 +11,23 @@
 
 ---
 
+## [1.31.1] - 2026-12-24
+
+### 衛理書房爬蟲（crawler/methodist_crawler.py；只動爬蟲，網站畫面不變）
+
+- 詳細資料切割補標籤，出版社欄不再吃進後面的「出版年月／出版年／出版日／原作名／書系／印刷時間／裝訂／…」（「基督教文藝出版社 出版年月： 2026-08」→「基督教文藝出版社」，出版日期也取得到）；「出 版日期」字間斷開、「裝訂／」也認（Asana 1221799352428616）
+- 標籤表與匯入端（tools/lib_import.php）同一份 tools/pub_tail_labels.txt，兩邊測試互驗；新測試 tools/test_methodist_publisher.py 進 CI
+- 只對之後新抓的商品生效；已入檔的舊紀錄靠 1.31.0 匯入端去尾巴＋出版社清理 SQL
+
+## [1.31.0] - 2026-12-24
+
+### 匯入器（tools/import.php；只動匯入工具，網站畫面不變）
+
+- 規則判 hold 的人名（照原署名走、沒拆，例如「編繪:小秀」）站上沒有同名列就不建也不掛，跟 fix_person_names.php 同一條；原值仍在 books.author／extra，dry-run 與正式跑都列清單（Asana 1221699693119906）。注意：新匯入的書若只有部分署名被 hold，書目頁只顯示沒被 hold 的人（book.php 只在一個人都沒有時才退回 books.author），與 fix_person_names 重切的結果一致
+- 登記新加坡 Tecman 書房（source=tecman）：幣別 SGD、購書平台名「Tecman 書房(新加坡)」（跟 tecman_links.php 同名）、封面轉存清單；同一個商品網址多列只取 lastmod 最新那列；商品名是拼音（needs_zh_title）的只准用 ISBN 合併到既有的書，比不到就不匯；併進去時署名、出版社只掛站上已有的同名，不建新的拼音人名／出版社，也不拿拼音補書的作者欄；lastmod 用時間比（不是字串比）（Asana 1221580339963112）
+- 出版社欄去掉黏在後面的書目欄位（「群言出版社 出版時間 : 2014-01」→「群言出版社」；標籤前空白可有可無（但 出版社／出版／初版 前面要有空白）、標籤後接冒號才剝，剝完留下沒配對的括號就不剝；標籤表與衛理爬蟲同一份 tools/pub_tail_labels.txt），擋住新的髒出版社；既有 77 筆另案清理
+- 登記表（SOURCE_CURRENCY、SOURCE_PLATFORM）與上面幾條規則搬到 tools/lib_import.php，tools/test_lib_import.php 單元測試進 CI
+
 ## [1.30.2] - 2026-12-23
 
 ### 改版不吃舊快取
