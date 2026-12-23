@@ -86,7 +86,7 @@ const BUY_PLATFORM_ORDER  = ['campus' => 1, '校園書房' => 1, 'logos' => 2, '
                              'ustiendao' => 19, '天道北美網路書房' => 19,
                              'tecman' => 20, 'Tecman 書房(新加坡)' => 20,
                              'ccsg' => 21, '新加坡證主' => 21,
-                             'cciusa' => 22, '休士頓證主' => 22];
+                             'cciusa' => 22, '休士頓證主' => 22, '休士頓證主(簡體)' => 22];
 
 function book_detail(int $id): ?array
 {

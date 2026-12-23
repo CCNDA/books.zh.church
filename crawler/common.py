@@ -282,11 +282,16 @@ _SURNAME_KEEP = {"范": "範", "于": "於", "余": "餘", "游": "遊",
 _KEEP_ANYWHERE = "祢台"
 
 
-def keep_anywhere(orig: str, conv: str) -> str:
-    """原文是 _KEEP_ANYWHERE 的位置改回原字（書名也套）。長度不同就不動。"""
+# 人名欄（作者、譯者）任何位置都不轉的字：譯名「弗雷德里克」「格思里」「厄里」的「里」s2tw 會轉「裡」
+# （小霏 12/24 核 PR #89：cciusa 快取 10 筆）。書名、出版社不套（「家里」→「家裡」是對的）。
+_KEEP_IN_NAME = "里"
+
+
+def keep_anywhere(orig: str, conv: str, chars: str = _KEEP_ANYWHERE) -> str:
+    """原文是 chars 的位置改回原字（預設 _KEEP_ANYWHERE，書名也套）。長度不同就不動。"""
     if len(orig) != len(conv):
         return conv
-    return "".join(o if o in _KEEP_ANYWHERE else c for o, c in zip(orig, conv))
+    return "".join(o if o in chars else c for o, c in zip(orig, conv))
 
 
 def fix_surname_fan(orig: str, conv: str) -> str:
@@ -315,6 +320,8 @@ def to_tw(rec: dict) -> dict:
         if not looks_hans(val):
             continue
         conv = keep_anywhere(val, _CC.convert(val))
+        if key in ("authors_raw", "translators_raw"):
+            conv = keep_anywhere(val, conv, _KEEP_IN_NAME)
         if key in ("authors_raw", "translators_raw", "publisher_raw"):
             conv = fix_surname_fan(val, conv)   # 出版社也會以姓開頭（「范氏文化」；小布 12/24 審 PR #88）
         if conv != val:

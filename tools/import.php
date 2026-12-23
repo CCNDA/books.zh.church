@@ -26,10 +26,11 @@ declare(strict_types=1);
  *   php tools/import.php --file=crawler/data/cosmiccare_books.jsonl --source=cosmiccare
  *   php tools/import.php --file=crawler/data/mezu_books.jsonl      --source=mezu
  *   php tools/import.php --file=crawler/data/tecman_books.jsonl    --source=tecman
- *   php tools/import.php --file=crawler/data/cciusa_books.jsonl    --source=cciusa
+ *   php tools/import.php --file=crawler/data/cciusa_books.jsonl    --source=cciusa --isbn-only
  *
  * cciusa(休士頓證主,美國,2026-12-24):WooCommerce Store API,爬蟲依 pid 去重(一個商品一列),
- * 簡體書已在爬蟲端轉繁、原文存 hans;購書連結標「休士頓證主」,不分簡繁(同 ccsg)。
+ * 簡體書已在爬蟲端轉繁、原文存 hans;購書連結標「休士頓證主」,簡體書標「休士頓證主(簡體)」(HANS_TAG_SOURCES)。
+ * 第一次正式匯入加 --isbn-only:無 ISBN 的先不匯(小霏 12/24;202 本只能模糊比對)。
  * 每日排程先不加(同 tecman):正式庫第一次全量匯入、數字核過之後,再決定要不要進 crawler/daily_new.sh。
  *
  * tecman(Tecman 書房,新加坡,2026-12-24):Wix 站,爬蟲每個 lastmod 寫一列 → 同一個商品網址
@@ -134,7 +135,10 @@ const NO_BUY_SOURCES = ['btproduct'];
  */
 const ISBN_NOT_UNIQUE_SOURCES = ['akow'];
 
-$opt    = getopt('', ['file:', 'source:', 'limit::', 'dry-run', 'fuzzy-all']);
+$opt    = getopt('', ['file:', 'source:', 'limit::', 'dry-run', 'fuzzy-all', 'isbn-only']);
+// --isbn-only：沒有 ISBN 的紀錄整筆不匯（記「無 ISBN 不匯」）。2026-12-24 小霏：cciusa 第一次正式匯入
+//   無 ISBN 的 202 本只能靠模糊比對、誤判風險最高，先只匯有 ISBN 的；之後要匯再拿掉這個選項重跑。
+$isbnOnly = array_key_exists('isbn-only', $opt);
 // --fuzzy-all：dry-run 時列出「全部」模糊比對命中（預設只列 30 筆樣本）。
 //   2026-10-12 海天書樓：沒有 ISBN、熊哥選「寬鬆比對，比到的先給我看過再合併」→ 要完整清單給人核對，不能只看樣本。
 $fuzzyCap = array_key_exists('fuzzy-all', $opt) ? PHP_INT_MAX : 30;
@@ -144,7 +148,7 @@ $limit  = (int) ($opt['limit'] ?? 0);
 $dry    = array_key_exists('dry-run', $opt);
 $SOURCES = array_keys(SOURCE_CURRENCY);
 if (!$file || !in_array($source, $SOURCES, true)) {
-    exit("用法:php tools/import.php --file=xxx.jsonl --source=" . implode('|', $SOURCES) . " [--limit=N] [--dry-run]\n");
+    exit("用法:php tools/import.php --file=xxx.jsonl --source=" . implode('|', $SOURCES) . " [--limit=N] [--dry-run] [--isbn-only]\n");
 }
 if (!is_file($file)) {
     exit("找不到檔案:$file\n");
@@ -549,7 +553,7 @@ $restockSamples = [];
 
 // ── 匯入主迴圈 ───────────────────────────────────────────
 
-$stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'new_book' => 0, 'merged' => 0, 'edition' => 0,
+$stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'skip_noisbn' => 0, 'new_book' => 0, 'merged' => 0, 'edition' => 0,
           // dry-run 合併明細(8/21 起):合併率異常高時要能當場分辨
           // 「ISBN 命中」與「書名+第一作者模糊比對」,後者才是誤併風險所在。
           'merge_isbn' => 0, 'merge_fuzzy' => 0, 'merge_infile' => 0, 'merge_titlepub' => 0,
@@ -581,6 +585,7 @@ foreach (imp_lines($fh, $source) as $line) {
     // 沒有中文書名(needs_zh_title)的紀錄書名本來就是空的,不算無效;下面只准 ISBN 合併
     $needsZh = !empty($raw['needs_zh_title']);
     if (($m['skip'] && !$needsZh) || !$m['source_url']) { $stats['skip_bad']++; continue; }
+    if ($isbnOnly && empty($m['isbn13'])) { $stats['skip_noisbn']++; continue; }
     if (isset($doneUrls[$m['source_url']])) {
         $stats['skip_done']++;
         // ★ 2026-12-18：已匯入的版本也要跟著書名庫存備註更新 availability（小布 12/18 三題）：
@@ -640,17 +645,8 @@ foreach (imp_lines($fh, $source) as $line) {
     //   兩條連結若不標註就完全看不出差別。
     //   ★ 爬蟲那邊的判準是「同 ISBN 有多筆且書名不同時才抽差異詞」——
     //     不是看到顏色詞就標,否則《藍色的天空》也會被標成「(藍色)」。
-    $variantTag = '';
-    if (!empty($raw['variant_tag'])) {
-        $variantTag = '(' . tidy((string) $raw['variant_tag']) . ')';
-    } elseif ($source === 'grace' && $isEbook) {
-        $variantTag = '(電子書)';
-    } elseif (in_array($source, ['wdbook', 'methodist'], true) && !empty($raw['is_hans'])) {
-        $variantTag = '(簡體)';
-    } elseif ($source === 'akow') {
-        $variantTag = (($raw['script'] ?? '') === 'hans') ? '(簡體)' : '(正體)';
-    }
-    $buyPlatform = $platformName . $variantTag;
+    // 規則搬到 lib_import.php buy_variant_tag()（2026-12-24 小布審 PR #89：cciusa 簡體書標「(簡體)」），才測得到。
+    $buyPlatform = $platformName . buy_variant_tag($source, $raw, $isEbook);
 
     // 1. 找/建 book(Work)
     $bookId = null;
@@ -993,7 +989,8 @@ fclose($fh);
 
 echo ($dry ? "[dry-run 模擬] " : "") . "完成:讀 {$stats['read']}、新書 {$stats['new_book']}、"
    . "合併 {$stats['merged']}、版本 {$stats['edition']}、已存在跳過 {$stats['skip_done']}、"
-   . "無效跳過 {$stats['skip_bad']}、庫存狀態更新 {$stats['restock']}\n";
+   . "無效跳過 {$stats['skip_bad']}、庫存狀態更新 {$stats['restock']}"
+   . ($isbnOnly ? "、無 ISBN 不匯 {$stats['skip_noisbn']}(--isbn-only)" : '') . "\n";
 echo "  規則 hold 不建人 {$stats['hold_skip']}、沒有中文書名又沒 ISBN 命中不匯 {$stats['skip_nozh']}、"
    . "出版社欄剝掉書目尾巴 {$stats['pub_cut']}、沒中文書名的署名／出版社站上沒有不掛 "
    . "{$stats['nozh_person_skip']}／{$stats['nozh_pub_skip']}\n";

@@ -40,6 +40,22 @@ t('cciusa 排序、後台標籤、地區、封面轉存都登記了',
   && str_contains((string) file_get_contents(dirname(__DIR__) . '/public/admin/index.php'), "'cciusa' => '休士頓證主'")
   && str_contains((string) file_get_contents(dirname(__DIR__) . '/public/api/index.php'), "'cciusa' => '美國'")
   && str_contains((string) file_get_contents(__DIR__ . '/covers_to_r2.php'), "'tecman', 'cciusa']"));
+t('cciusa 簡體書購書連結「休士頓證主(簡體)」（小布 12/24 擋 1）',
+  SOURCE_PLATFORM['cciusa'] . buy_variant_tag('cciusa', ['is_hans' => true], false) === '休士頓證主(簡體)');
+t('　cciusa 繁體書不加標註', SOURCE_PLATFORM['cciusa'] . buy_variant_tag('cciusa', ['is_hans' => false], false) === '休士頓證主');
+t('　書目頁排序「休士頓證主(簡體)」跟「休士頓證主」同位置',
+  str_contains((string) file_get_contents(dirname(__DIR__) . '/app/lib/book_detail.php'), "'休士頓證主(簡體)' => 22"));
+t('ccsg 不加簡體標註（is_hans 是頁面字形，繁體版也是 true）', buy_variant_tag('ccsg', ['is_hans' => true], false) === '');
+t('既有規則不變：wdbook／methodist 簡體、grace 電子書、akow 正簡、variant_tag 優先',
+  buy_variant_tag('wdbook', ['is_hans' => true], true) === '(簡體)'
+  && buy_variant_tag('methodist', ['is_hans' => true], false) === '(簡體)'
+  && buy_variant_tag('methodist', [], false) === ''
+  && buy_variant_tag('grace', [], true) === '(電子書)' && buy_variant_tag('grace', [], false) === ''
+  && buy_variant_tag('akow', ['script' => 'hans'], false) === '(簡體)' && buy_variant_tag('akow', [], false) === '(正體)'
+  && buy_variant_tag('bappress', ['variant_tag' => ' 藍色 '], false) === '(藍色)');
+t('import.php 用 buy_variant_tag、有 --isbn-only',
+  str_contains((string) file_get_contents(__DIR__ . '/import.php'), '$platformName . buy_variant_tag($source, $raw, $isEbook)')
+  && str_contains((string) file_get_contents(__DIR__ . '/import.php'), "if (\$isbnOnly && empty(\$m['isbn13']))"));
 t('爬蟲 SOURCE 跟登記代碼一致', str_contains((string) file_get_contents(dirname(__DIR__) . '/crawler/cciusa_crawler.py'), 'SOURCE = "cciusa"'));
 
 echo "── 同一個商品多列只取最新（tecman）\n";

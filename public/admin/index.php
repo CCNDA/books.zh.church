@@ -35,7 +35,7 @@ const SOURCE_LABELS = ['campus' => '校園書房', 'logos' => '基道', 'elim' =
                        'cclm' => '橄欖華宣', 'cosmiccare' => '宇宙光', 'mezu' => '真哪噠', 'twgbr' => '福音書房',
                        'pctpress' => '教會公報社', 'tiendao' => '天道書樓', 'btproduct' => '突破機構',
                        'bappress' => '浸信會出版社', 'akow' => '麥種傳道會', 'ustiendao' => '天道北美', 'tecman' => 'Tecman',
-                       'ccsg' => '證主', 'cciusa' => '休士頓證主'];
+                       'ccsg' => '新加坡證主', 'cciusa' => '休士頓證主'];
 const PAGE_SIZE = 30;
 
 function e(mixed $s): string
