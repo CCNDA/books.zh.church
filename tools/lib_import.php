@@ -97,13 +97,25 @@ function imp_lines($fh, string $source): Generator
         if (!isset($at[$u])) {
             $at[$u] = [$pos, $lm];
             $keep[$pos] = $line;
-        } elseif (strcmp($lm, $at[$u][1]) >= 0) {
+        } elseif (imp_lastmod_cmp($lm, $at[$u][1]) >= 0) {
             $keep[$at[$u][0]] = $line;      // 換成較新的那列,位置不變
             $at[$u][1] = $lm;
         }
     }
     ksort($keep);
     foreach ($keep as $line) yield $line;
+}
+
+/**
+ * lastmod 比新舊(小布 12/24:字串比會把沒補零的 2026-12-3 判成比 2026-12-20 新,Z 與 +08:00 混用也錯)。
+ * 兩邊都解析得了就比時間;有一邊解析不了才退回字串比。
+ */
+function imp_lastmod_cmp(string $a, string $b): int
+{
+    $ta = strtotime($a);
+    $tb = strtotime($b);
+    if ($ta !== false && $tb !== false) return $ta <=> $tb;
+    return strcmp($a, $b);
 }
 
 /**
@@ -126,10 +138,24 @@ function imp_nozh_skip(array $raw, ?string $mergeVia): bool
  * 不這樣做,匯入器會把「編輯:彭培剛法政牧師 出版:宗教教育中心」這種整段建成一個人,
  * 跟 fix_person_names 重切的結果不一致(Asana 1221699693119906)。
  */
-function imp_person_plan(array $a, array $personMap): string
+function imp_person_plan(array $a, array $personMap, bool $noCreate = false): string
 {
     if (isset($personMap[$a['name']])) return 'link';
-    return !empty($a['hold']) ? 'skip_hold' : 'create';
+    if (!empty($a['hold'])) return 'skip_hold';
+    // 小布 12/24:沒有中文書名的紀錄(needs_zh_title)用 ISBN 併進中文書時,署名多半也是拼音
+    //   (「Tang Chong Rong」)→ 只掛站上已有的同名人,不建新的,免得中文書頁多出拼音作者
+    return $noCreate ? 'skip_nozh' : 'create';
+}
+
+/**
+ * 出版社:needs_zh_title 的紀錄只掛站上已有的同名出版社,沒有就不掛(同上,免得多一家拼音社)。
+ * 回傳要用的名稱,null = 不掛。
+ */
+function imp_pub_name(?string $name, array $pubMap, bool $noCreate): ?string
+{
+    if ($name === null || $name === '') return null;
+    if ($noCreate && !isset($pubMap[$name])) return null;
+    return $name;
 }
 
 /**

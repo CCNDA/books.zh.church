@@ -388,6 +388,7 @@ function map_record(string $source, array $r): array
     $names = fn(?string $s): array => split_names(
         $source === 'elim' && $s !== null ? str_replace('/', '、', $s) : $s);
     $ts = strip_title_stock(strip_title_promo(tidy($r['title'] ?? null))['clean']);
+    $pubClean = imp_clean_publisher(tidy($r['publisher'] ?? null));
     $m = [
         // ★ 2026-09-29:剝掉站方寫進商品名稱的促銷詞(（新書79折）、(特價)、【瑕疵…】…)。
         //   書名是 fuzzy_key() 的輸入,促銷尾註會讓跨站比對比不中 → 站上長出重複書
@@ -406,8 +407,8 @@ function map_record(string $source, array $r): array
         'editors'        => $names($r['editors_raw'] ?? null),
         'authors_raw'    => cap(tidy($r['authors_raw'] ?? null), 255),
         // 2026-12-24:methodist 出版社欄黏著「出版時間 : 2014-01」「ISBN ： 978…」→ imp_clean_publisher() 剝掉(原值仍在 extra)
-        'publisher'      => cap(imp_clean_publisher(tidy($r['publisher'] ?? null))[0], 100), // books.publisher(100)、publishers.name_zh(150) 取小者
-        'publisher_cut'  => imp_clean_publisher(tidy($r['publisher'] ?? null))[1],
+        'publisher'      => cap($pubClean[0], 100), // books.publisher(100)、publishers.name_zh(150) 取小者
+        'publisher_cut'  => $pubClean[1],
         'book_date'      => $bDate,
         'edition_date'   => $eDate,
         'isbn13'         => $isbn13,
@@ -551,7 +552,9 @@ $stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'new_b
           // 若某次突然變多,代表站方又批次抄錯,要回頭看來源不是看程式
           'isbn_conflict' => 0,
           // 2026-12-24:規則 hold 且站上沒有同名列 → 不建人;沒有中文書名又沒 ISBN 命中 → 不匯;出版社欄剝掉書目尾巴
-          'hold_skip' => 0, 'skip_nozh' => 0, 'pub_cut' => 0];
+          'hold_skip' => 0, 'skip_nozh' => 0, 'pub_cut' => 0,
+          // 小布 12/24:needs_zh_title 併進中文書時,署名／出版社站上沒有同名的就不建不掛
+          'nozh_person_skip' => 0, 'nozh_pub_skip' => 0];
 $holdSamples = [];    // [書名, 人名, 角色]
 $nozhSamples = [];    // [商品名(拼音), ISBN, 網址]
 $pubCutSamples = [];  // [原值, 剝完]
@@ -714,6 +717,13 @@ foreach (imp_lines($fh, $source) as $line) {
         if (count($nozhSamples) < 100) $nozhSamples[] = [(string) ($raw['name_raw'] ?? ''), (string) ($m['isbn13'] ?? ''), $m['source_url']];
         continue;
     }
+    // needs_zh_title 併進中文書:書的平面作者欄不拿拼音署名去補空(原值仍在 extra)
+    if ($needsZh) $m['authors_raw'] = null;
+    if ($needsZh && $m['publisher'] !== null
+        && imp_pub_name($m['publisher'], $pubMap, true) === null) {
+        $stats['nozh_pub_skip']++;
+        $m['publisher'] = null;
+    }
     if ($m['publisher_cut']) {
         $stats['pub_cut']++;
         if (count($pubCutSamples) < 30) $pubCutSamples[] = [(string) tidy($raw['publisher'] ?? null), $m['publisher']];
@@ -730,8 +740,10 @@ foreach (imp_lines($fh, $source) as $line) {
         // dry-run 也要看得到「hold 不建人」幾筆(第 2 步實寫時同一條規則)
         foreach ([$m['authors'], $m['translators'], $m['illustrators'], $m['editors']] as $people) {
             foreach ($people as $a) {
-                $plan = imp_person_plan($a, $personMap);
-                if ($plan === 'skip_hold') {
+                $plan = imp_person_plan($a, $personMap, $needsZh);
+                if ($plan === 'skip_nozh') {
+                    $stats['nozh_person_skip']++;
+                } elseif ($plan === 'skip_hold') {
                     $stats['hold_skip']++;
                     if (count($holdSamples) < 30) $holdSamples[] = [(string) $m['title'], $a['name'], ''];
                 } elseif ($plan === 'create') {
@@ -845,7 +857,11 @@ foreach (imp_lines($fh, $source) as $line) {
         foreach ($people as $a) {
             // 2026-12-24:規則 hold(照原署名走、沒拆)而且站上沒有同名列 → 不建也不掛,
             //   原值還在 books.author 與 books.extra[來源];跟 fix_person_names.php 同一條(Asana 1221699693119906)
-            $plan = imp_person_plan($a, $personMap);
+            $plan = imp_person_plan($a, $personMap, $needsZh);
+            if ($plan === 'skip_nozh') {
+                $stats['nozh_person_skip']++;
+                continue;
+            }
             if ($plan === 'skip_hold') {
                 $stats['hold_skip']++;
                 if (count($holdSamples) < 30) $holdSamples[] = [(string) $m['title'], $a['name'], $role];
@@ -974,9 +990,11 @@ echo ($dry ? "[dry-run 模擬] " : "") . "完成:讀 {$stats['read']}、新書 {
    . "合併 {$stats['merged']}、版本 {$stats['edition']}、已存在跳過 {$stats['skip_done']}、"
    . "無效跳過 {$stats['skip_bad']}、庫存狀態更新 {$stats['restock']}\n";
 echo "  規則 hold 不建人 {$stats['hold_skip']}、沒有中文書名又沒 ISBN 命中不匯 {$stats['skip_nozh']}、"
-   . "出版社欄剝掉書目尾巴 {$stats['pub_cut']}\n";
+   . "出版社欄剝掉書目尾巴 {$stats['pub_cut']}、沒中文書名的署名／出版社站上沒有不掛 "
+   . "{$stats['nozh_person_skip']}／{$stats['nozh_pub_skip']}\n";
 if ($holdSamples) {
-    echo "  hold 不建人(前 " . count($holdSamples) . " 筆;原值仍在 books.author／extra,交人工看):\n";
+    echo "  hold 不建人(共 {$stats['hold_skip']} 筆,列前 " . count($holdSamples) . " 筆;原值仍在 books.author／extra,"
+       . "解除 hold 後 fix_person_names.php 可從 extra 補建):\n";
     foreach ($holdSamples as [$t, $n, $r]) echo "    「{$t}」 {$n}" . ($r !== '' ? "({$r})" : '') . "\n";
 }
 if ($nozhSamples) {

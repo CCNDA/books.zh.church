@@ -47,6 +47,16 @@ $out = lines_of([
     ['source_url' => $u1, 'lastmod' => '2026-12-01', 'price_list' => '10.5'],
 ], 'tecman');
 t('同 lastmod 留後面那列', count($out) === 1 && $out[0]['price_list'] === '10.5', json_encode($out));
+$out = lines_of([
+    ['source_url' => $u1, 'lastmod' => '2026-12-20', 'price_list' => '20'],
+    ['source_url' => $u1, 'lastmod' => '2026-12-3', 'price_list' => '3'],
+], 'tecman');
+t('lastmod 沒補零也比對（12-3 比 12-20 舊）', count($out) === 1 && $out[0]['price_list'] === '20', json_encode($out));
+$out = lines_of([
+    ['source_url' => $u1, 'lastmod' => '2026-12-20T01:00:00Z', 'price_list' => 'z'],
+    ['source_url' => $u1, 'lastmod' => '2026-12-20T08:30:00+08:00', 'price_list' => 'tw'],
+], 'tecman');
+t('Z 與 +08:00 混用照時間比（+08:00 那列是 00:30Z，較舊）', count($out) === 1 && $out[0]['price_list'] === 'z', json_encode($out));
 $out = lines_of(['不是 JSON', ['title' => '沒有網址'], ['source_url' => $u1, 'lastmod' => 'x']], 'tecman');
 t('解析不了／沒網址的行照樣給（交呼叫端算無效）', count($out) === 3 && $out[0] === '不是 JSON');
 $out = lines_of([
@@ -70,6 +80,13 @@ t('hold、站上已有同名 → link', imp_person_plan($hold, [$hold['name'] =>
 t('沒 hold、站上沒有 → create', imp_person_plan(['name' => '梁家麟', 'hold' => []], []) === 'create');
 t('沒 hold、站上已有 → link', imp_person_plan(['name' => '梁家麟', 'hold' => []], ['梁家麟' => 3]) === 'link');
 t('舊呼叫端沒帶 hold 鍵 → 當沒 hold', imp_person_plan(['name' => '梁家麟'], []) === 'create');
+// 小布 12/24：needs_zh_title 的拼音署名不建新人、只掛已有同名
+t('needs_zh、站上沒有 → skip_nozh（不建拼音人名）', imp_person_plan(['name' => 'Tang Chong Rong', 'hold' => []], [], true) === 'skip_nozh');
+t('needs_zh、站上已有同名 → link', imp_person_plan(['name' => '唐崇榮', 'hold' => []], ['唐崇榮' => 9], true) === 'link');
+t('needs_zh 出版社：站上沒有 → 不掛', imp_pub_name('Tien Dao Publishing', ['天道書樓' => 1], true) === null);
+t('needs_zh 出版社：站上已有 → 掛', imp_pub_name('天道書樓', ['天道書樓' => 1], true) === '天道書樓');
+t('一般紀錄出版社照舊（站上沒有也掛、交後面建）', imp_pub_name('新出版社', [], false) === '新出版社');
+t('import.php 第 2 步有帶 needsZh', substr_count((string) file_get_contents(__DIR__ . '/import.php'), 'imp_person_plan($a, $personMap, $needsZh)') === 2);
 // 真的走 pn_split_names：hold 的那段要被擋下、正常的照建（import.php split_names 會把 hold 帶出來）
 $segs = pn_split_names('王小明、編繪:小秀');   // 「編繪」不是角色詞 → 規則 hold
 $plans = array_map(fn($a) => imp_person_plan(['name' => $a['name'], 'hold' => $a['hold']], []), $segs);
