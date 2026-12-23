@@ -239,7 +239,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 <nav class="pager" id="pager" aria-label="分頁"></nav>
 <!-- 頁尾廣告：同 app/lib/ads.php 的 ads_block()，改一邊要改另一邊；?v= 要等於 VERSION（tools/test_ad_slots.php 會檢查） -->
 <aside class="ad-foot" data-ads aria-label="廣告" hidden><p class="ad-lbl">廣告</p><div class="ad-row"></div></aside>
-<script src="/assets/ads.js?v=1.31.0"></script>
+<script src="/assets/ads.js?v=1.31.1"></script>
 
 <footer><div class="ft">
   <span style="display:inline-flex;align-items:center;gap:8px"><img class="ft-logo" src="/assets/logo-ccnda.png" alt="CCNDA">© 2026 <a href="https://www.ccnda.org" target="_blank" rel="noopener">中華基督教網路發展協會(CCNDA)</a></span>
@@ -247,7 +247,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 </div></footer>
 <script>fetch("/api/version").then(r=>r.ok?r.json():null).then(j=>{const v=j&&j.data&&j.data.version;if(v)document.getElementById("ftVer").textContent="v"+v;}).catch(()=>{});</script>
 
-<script src="/assets/lang.js?v=1.31.0"></script>
+<script src="/assets/lang.js?v=1.31.1"></script>
 <script>
 "use strict";
 const API = "/api";
