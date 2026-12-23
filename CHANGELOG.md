@@ -13,6 +13,11 @@
 
 ## [Unreleased]
 
+### 分享預覽（熊叔叔 12/23 TG：42551 在 TG 的預覽是網站圖示、不是書封）
+
+- 書頁 og:image 補 og:image:secure_url、og:image:type、og:image:alt，加 twitter:image／twitter:image:alt
+- og:description／description 的換行與連續空白收成一個空白（預覽一行）
+
 ## [1.30.0] - 上線日
 
 ### 頁尾廣告（Asana 1221697650481812；熊叔叔 12/21 TG 甲照版位草案做）
