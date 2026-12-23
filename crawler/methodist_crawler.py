@@ -283,6 +283,30 @@ _BIND_SLASH = re.compile(r"([裝装])\s*([訂订])\s*／")   # 字間可空白�
 # 「標籤+冒號」的行**開始當詳細資料切;至少要中兩種標籤才算(避免簡介裡零星一句「作者:」被當欄位)。
 _DETAIL_LINE = re.compile(r"^\s*" + _DETAIL_SPLIT.pattern)
 
+# 2026-12-24（小霏第二審 PR #80 建議；Asana 1221801474622154）：與匯入端 imp_clean_publisher 同兩道防護。
+#   ① 出版社／出版／初版 前面要是空白或開頭才切（同 IMP_PUB_TAIL_NEED_SPACE）：
+#      「出版社：道聲出版社：台北」舊版切成「道聲」，匯入端救不回（是截短、不是多帶尾巴）。
+#   ② 前一段有沒配對的「(」「（」就不切：「天道書樓(分類：神學)」舊版切成「天道書樓(」。
+#   不改 _DETAIL_SPLIT 本身（標籤清單要跟 tools/pub_tail_labels.txt 逐字比對）。
+_NEED_SPACE = {"出版社", "出版", "初版"}
+
+
+def _split_detail(s: str) -> list[str]:
+    """同 _DETAIL_SPLIT.split(s)（[前段, 標籤, 值, 標籤, 值…]），但略過上面兩種不該切的位置。"""
+    parts: list[str] = []
+    last = 0
+    for mt in _DETAIL_SPLIT.finditer(s):
+        lab = re.sub(r"\s+", "", mt.group(1))
+        if lab in _NEED_SPACE and mt.start() > 0 and not s[mt.start() - 1].isspace():
+            continue
+        seg = s[last:mt.start()]
+        if seg.count("(") + seg.count("\uff08") > seg.count(")") + seg.count("\uff09"):
+            continue
+        parts += [seg, mt.group(1)]
+        last = mt.end()
+    parts.append(s[last:])
+    return parts
+
 
 def detail_from_text(text: str | None) -> dict:
     """內容簡介文字(多行)→ 詳細資料欄位;簡介沒有欄位行回 {}。"""
@@ -307,7 +331,7 @@ def parse_detail_panel(text: str) -> dict:
     """详细资料面板文字 → 欄位 dict(值保留原文,轉繁由主流程統一處理)。
     以標籤字樣切割整段文字,不依賴斷行(部分商品欄位間無 <br>)。"""
     label_key = {want: key for key, want in DETAIL_LABELS}
-    parts = _DETAIL_SPLIT.split(_BIND_SLASH.sub(r"\1\2：", re.sub(r"\s+", " ", text)))
+    parts = _split_detail(_BIND_SLASH.sub(r"\1\2：", re.sub(r"\s+", " ", text)))
     fields: dict = {}
     for i in range(1, len(parts) - 1, 2):
         lab = s2t(re.sub(r"\s+", "", parts[i])) or ""   # 「出 版日期」→「出版日期」
