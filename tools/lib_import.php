@@ -1,0 +1,156 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * import.php 的小規則（不連資料庫，tools/test_lib_import.php 單元測試）。
+ * 2026-12-24 從 import.php 拆出來：登記表（幣別、購書平台名）、hold 人名不建、
+ * 同一商品多列只取最新、沒有中文書名只准 ISBN 合併、出版社欄去掉尾巴的書目欄位。
+ */
+
+/**
+ * 來源 → 幣別對映(2026-09-01 決議 A,海外五站前置)。
+ *
+ * 原本是 import 內一行硬編碼三元式:`$source === 'logos' ? 'HKD' : 'TWD'`,
+ * 只認得基道一站是港幣、其餘一律台幣。海外站(天道、突破、海天、浸信會=港幣;
+ * 麥種=美金)接進來會被整批誤標成台幣,而 formats_prices.currency 一旦寫錯,
+ * 書目頁就會把 HK$128 顯示成「TWD 128」——數字對、幣別錯,比缺值更難察覺。
+ *
+ * 規則:爬蟲輸出的 currency 優先,本表只當 fallback;不做匯率換算,
+ * 書目頁直接標示原幣。新增來源務必在此登錄,漏登會靜默落回 TWD。
+ * 也是 import.php --source 的白名單。
+ */
+const SOURCE_CURRENCY = [
+    // 台灣
+    'campus'     => 'TWD', 'elim'    => 'TWD', 'grace'      => 'TWD',
+    'wdbook'     => 'TWD', 'osb'     => 'TWD', 'taosheng'   => 'TWD',
+    'cclm'       => 'TWD', 'cosmiccare' => 'TWD', 'mezu'    => 'TWD',
+    'twgbr'      => 'TWD', 'pctpress' => 'TWD',
+    // 香港
+    'logos'      => 'HKD', 'tiendao' => 'HKD', 'rockhouse'  => 'HKD',
+    'btproduct'  => 'HKD', 'bappress' => 'HKD',
+    // 美國
+    'akow'       => 'USD', 'ustiendao' => 'USD',
+    // 馬來西亞(衛理書房,砂拉越;既有行為即 MYR 標價但先前落 TWD,一併更正)
+    'methodist'  => 'MYR',
+    // 新加坡(新加坡證主 cc-sg.org,2026-12)
+    'ccsg'       => 'SGD',
+    // 新加坡(Tecman 書房,2026-12-24;小霏爬蟲 crawler/tecman_crawler.py,Asana 1221580339963112)
+    'tecman'     => 'SGD',
+];
+const DEFAULT_CURRENCY = 'TWD';
+
+/**
+ * 來源 → 購書連結的平台名(links.platform)。漏登 import.php 會當場中止,
+ * 寧可不匯也不要產出無名的購書鈕。
+ * tecman 要跟 tools/tecman_links.php 的 TECMAN_PLATFORM、app/lib/book_detail.php 的名稱一字不差,
+ * 書目頁才會把兩支工具寫的連結排在同一個位置。
+ */
+const SOURCE_PLATFORM = [
+    'campus' => '校園書房', 'logos' => '基道 BookFinder',
+    'elim' => '以琳書房', 'grace' => '天恩出版社',
+    'wdbook' => '微讀書城', 'methodist' => '衛理書房',
+    'osb' => '格子外面', 'taosheng' => '道聲', 'cclm' => '橄欖華宣',
+    'cosmiccare' => '宇宙光', 'mezu' => '真哪噠',
+    'twgbr' => '福音書房', 'pctpress' => '教會公報社',
+    // 海外(2026-09 起,一站一版 v1.11.0～v1.15.0)
+    'tiendao' => '天道書樓', 'btproduct' => '突破機構',
+    'rockhouse' => '海天書樓', 'bappress' => '浸信會出版社',
+    'akow' => '麥種傳道會',
+    // 北美(2026-11-10 熊叔叔 TG:當北美購書管道,新書也收)
+    'ustiendao' => '天道北美網路書房',
+    // 新加坡(2026-12-18 熊叔叔「4家都開」;Asana 1221584442428995)
+    'ccsg' => '新加坡證主',
+    // 新加坡 Tecman(2026-12-24;與 tecman_links.php TECMAN_PLATFORM 同名)
+    'tecman' => 'Tecman 書房(新加坡)',
+];
+
+/**
+ * 同一個商品在檔案裡有好幾列、要取最新那列的來源。
+ * tecman 爬蟲每個 lastmod 寫一列(key=pid|lastmod,改價、缺貨會多一列)。
+ * import.php 以 source_url 判斷「已匯入」,照檔案順序跑會吃到**最舊**那列 → 先在這裡挑最新。
+ */
+const LATEST_ROW_SOURCES = ['tecman'];
+
+/**
+ * 逐行讀 JSONL。不在 LATEST_ROW_SOURCES 的來源原樣一行一行給(行為跟改之前一樣,不整檔讀進記憶體)。
+ * 在清單裡的來源:同一個 source_url 只留 lastmod 最大的那列(同 lastmod 留檔案裡後面那列),
+ * 順序照該網址第一次出現的位置;解析不了或沒有 source_url 的行照樣給,交呼叫端算「無效跳過」。
+ *
+ * @param resource $fh
+ * @return Generator<int, string>
+ */
+function imp_lines($fh, string $source): Generator
+{
+    if (!in_array($source, LATEST_ROW_SOURCES, true)) {
+        while (($line = fgets($fh)) !== false) yield $line;
+        return;
+    }
+    $keep = [];   // 位置 → 行
+    $at = [];     // source_url → [位置, lastmod]
+    $i = 0;
+    while (($line = fgets($fh)) !== false) {
+        $pos = $i++;
+        $r = json_decode(trim($line), true);
+        $u = is_array($r) ? ($r['source_url'] ?? null) : null;
+        if (!is_string($u) || $u === '') { $keep[$pos] = $line; continue; }
+        $lm = (string) ($r['lastmod'] ?? '');
+        if (!isset($at[$u])) {
+            $at[$u] = [$pos, $lm];
+            $keep[$pos] = $line;
+        } elseif (strcmp($lm, $at[$u][1]) >= 0) {
+            $keep[$at[$u][0]] = $line;      // 換成較新的那列,位置不變
+            $at[$u][1] = $lm;
+        }
+    }
+    ksort($keep);
+    foreach ($keep as $line) yield $line;
+}
+
+/**
+ * 沒有中文書名的紀錄(爬蟲標 needs_zh_title:商品名稱是拼音)只准用 ISBN 合併到既有的書。
+ * 書名是拼音,開新書會在站上長出一本「HUN YIN DE YI YI」;模糊比對、書名＋出版社也不能用拼音比。
+ * $mergeVia:'isbn'(在庫 ISBN 命中)、'infile'(dry-run 同檔內前面那筆新書)才算。
+ */
+function imp_nozh_skip(array $raw, ?string $mergeVia): bool
+{
+    if (empty($raw['needs_zh_title'])) return false;
+    return !in_array($mergeVia, ['isbn', 'infile'], true);
+}
+
+/**
+ * 一個切出來的人名要怎麼處理(跟 tools/fix_person_names.php 同一條規則):
+ *   'link'      站上已有同名 person → 照掛(不損失資訊)
+ *   'create'    建新 person 再掛
+ *   'skip_hold' 規則判 hold(照原署名走、沒拆)而且站上沒有同名列 → **不建也不掛**,
+ *               原值還在 books.author 與 books.extra[來源],列進人工清單
+ * 不這樣做,匯入器會把「編輯:彭培剛法政牧師 出版:宗教教育中心」這種整段建成一個人,
+ * 跟 fix_person_names 重切的結果不一致(Asana 1221699693119906)。
+ */
+function imp_person_plan(array $a, array $personMap): string
+{
+    if (isset($personMap[$a['name']])) return 'link';
+    return !empty($a['hold']) ? 'skip_hold' : 'create';
+}
+
+/**
+ * 出版社欄去掉黏在後面的書目欄位(2026-12-24 小霏查出 63 家,全部來自 methodist):
+ *   「群言出版社 出版時間 : 2014-01」「上智文化事業 ISBN ： 9789866036972」
+ *   「華夏出版社 副標題 : … 原作名 : …」→ 只留前面的出版社名。
+ * 判準(寧可漏,不可誤傷):前面要有空白、標籤是下面這幾個、後面接冒號(全形半形都算)。
+ *   「志德印刷」這種名字本身帶「印刷」的沒有冒號,不動。剝完剩不到 2 字就不剝。
+ * @return array{0:?string, 1:bool}  [清好的名稱, 有沒有剝]
+ */
+const IMP_PUB_TAIL_LABELS = ['出版時間', '出版年月', '出版年', '出版日期', '印刷時間', '印刷日期',
+                             '原作名', '副標題', 'ISBN', '書系', '包裝', '裝幀', '頁數', '定價', '叢書'];
+
+function imp_clean_publisher(?string $s): array
+{
+    if ($s === null) return [null, false];
+    $labels = implode('|', array_map(fn($l) => preg_quote($l, '/'), IMP_PUB_TAIL_LABELS));
+    if (!preg_match('/^(.*?\S)[\s\x{3000}]+(?:' . $labels . ')[\s\x{3000}]*[:\x{FF1A}]/u', $s, $m)) {
+        return [$s, false];
+    }
+    $clean = preg_replace('/[\s\x{3000}]+$/u', '', $m[1]);
+    if (mb_strlen($clean, 'UTF-8') < 2) return [$s, false];
+    return [$clean, true];
+}

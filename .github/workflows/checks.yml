@@ -47,6 +47,8 @@ jobs:
         run: php tools/test_restock.php
       - name: Tecman 購書連結 SQL 產生器（不連資料庫）
         run: php tools/test_tecman_links.php
+      - name: 匯入器小規則：登記表、hold 人名不建、同商品取最新、沒中文書名只准 ISBN 合併、出版社欄去尾巴（不連資料庫）
+        run: php tools/test_lib_import.php
       - name: 通吃版對帳規則（不連資料庫、不連網路）
         run: |
           php tools/test_reconcile_source.php

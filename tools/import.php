@@ -25,6 +25,12 @@ declare(strict_types=1);
  *   php tools/import.php --file=crawler/data/cclm_books.jsonl  --source=cclm
  *   php tools/import.php --file=crawler/data/cosmiccare_books.jsonl --source=cosmiccare
  *   php tools/import.php --file=crawler/data/mezu_books.jsonl      --source=mezu
+ *   php tools/import.php --file=crawler/data/tecman_books.jsonl    --source=tecman
+ *
+ * tecman(Tecman 書房,新加坡,2026-12-24):Wix 站,爬蟲每個 lastmod 寫一列 → 同一個商品網址
+ * 只取最新那列(lib_import.php imp_lines)。商品名多是拼音、沒有中文書名的紀錄標 needs_zh_title,
+ * **只准用 ISBN 合併到既有的書**,比不到就不匯(不開拼音書名的新書;imp_nozh_skip)。
+ * 已經用 tools/tecman_links.php 掛過的 13 本(同一個商品網址)會被「已匯入」跳過,不會重複。
  *
  * elim(以琳書房,2026-07-31):紀錄含 categories 完整清單(一書多分類,
  * 路徑碼+名稱路徑),全部寫 subjects(scheme='elim')原樣存證;站內瀏覽分類
@@ -89,34 +95,10 @@ require_once __DIR__ . '/lib_person.php';
 require_once __DIR__ . '/lib_pubdate.php';   // parse_date()：出版日期（民國年、假日期）
 require_once __DIR__ . '/lib_restock.php';   // 重匯時更新書名庫存備註寫的 availability（Asana 1221265923846737）
 
-/**
- * 來源 → 幣別對映(2026-09-01 決議 A,海外五站前置)。
- *
- * 原本是 import 內一行硬編碼三元式:`$source === 'logos' ? 'HKD' : 'TWD'`,
- * 只認得基道一站是港幣、其餘一律台幣。海外站(天道、突破、海天、浸信會=港幣;
- * 麥種=美金)接進來會被整批誤標成台幣,而 formats_prices.currency 一旦寫錯,
- * 書目頁就會把 HK$128 顯示成「TWD 128」——數字對、幣別錯,比缺值更難察覺。
- *
- * 規則:爬蟲輸出的 currency 優先,本表只當 fallback;不做匯率換算,
- * 書目頁直接標示原幣。新增來源務必在此登錄,漏登會靜默落回 TWD。
- */
-const SOURCE_CURRENCY = [
-    // 台灣
-    'campus'     => 'TWD', 'elim'    => 'TWD', 'grace'      => 'TWD',
-    'wdbook'     => 'TWD', 'osb'     => 'TWD', 'taosheng'   => 'TWD',
-    'cclm'       => 'TWD', 'cosmiccare' => 'TWD', 'mezu'    => 'TWD',
-    'twgbr'      => 'TWD', 'pctpress' => 'TWD',
-    // 香港
-    'logos'      => 'HKD', 'tiendao' => 'HKD', 'rockhouse'  => 'HKD',
-    'btproduct'  => 'HKD', 'bappress' => 'HKD',
-    // 美國
-    'akow'       => 'USD', 'ustiendao' => 'USD',
-    // 馬來西亞(衛理書房,砂拉越;既有行為即 MYR 標價但先前落 TWD,一併更正)
-    'methodist'  => 'MYR',
-    // 新加坡(新加坡證主 cc-sg.org,2026-12)
-    'ccsg'       => 'SGD',
-];
-const DEFAULT_CURRENCY = 'TWD';
+// 登記表(SOURCE_CURRENCY 幣別、SOURCE_PLATFORM 購書平台名)與幾條小規則(hold 人名不建、同商品多列取最新、
+// 沒有中文書名只准 ISBN 合併、出版社欄去尾巴)在 lib_import.php,tools/test_lib_import.php 單元測試(2026-12-24)。
+// **新增來源先改 lib_import.php 的兩張表。**
+require_once __DIR__ . '/lib_import.php';
 
 // ★ 沒有線上購書管道的來源(熊哥 2026-09-05 裁示,起於突破機構)。
 //   這些站的商品頁網址不是購書連結,而是「書籍資訊」的一般外部連結
@@ -272,6 +254,8 @@ function split_names(?string $raw): array
             'name'   => cap($a['name'], 150),    // persons.name(150)
             'credit' => cap($a['credit'], 255),  // book_persons.credit_text(255)
             'role'   => $a['role'],              // null = 沿用欄位本身的角色
+            // 2026-12-24:hold 要帶出來,第 2 步才知道「站上沒有同名列就不建」(與 fix_person_names 一致;Asana 1221699693119906)
+            'hold'   => $a['hold'] ?? [],
         ];
     }
     return $out;
@@ -421,7 +405,9 @@ function map_record(string $source, array $r): array
         'illustrators'   => $names($r['illustrators_raw'] ?? null),
         'editors'        => $names($r['editors_raw'] ?? null),
         'authors_raw'    => cap(tidy($r['authors_raw'] ?? null), 255),
-        'publisher'      => cap(tidy($r['publisher'] ?? null), 100), // books.publisher(100)、publishers.name_zh(150) 取小者
+        // 2026-12-24:methodist 出版社欄黏著「出版時間 : 2014-01」「ISBN ： 978…」→ imp_clean_publisher() 剝掉(原值仍在 extra)
+        'publisher'      => cap(imp_clean_publisher(tidy($r['publisher'] ?? null))[0], 100), // books.publisher(100)、publishers.name_zh(150) 取小者
+        'publisher_cut'  => imp_clean_publisher(tidy($r['publisher'] ?? null))[1],
         'book_date'      => $bDate,
         'edition_date'   => $eDate,
         'isbn13'         => $isbn13,
@@ -563,14 +549,19 @@ $stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'new_b
           'merge_isbn' => 0, 'merge_fuzzy' => 0, 'merge_infile' => 0, 'merge_titlepub' => 0,
           // 站方 ISBN 不唯一而擋下的合併(akow)——正常應該只有個位數,
           // 若某次突然變多,代表站方又批次抄錯,要回頭看來源不是看程式
-          'isbn_conflict' => 0];
+          'isbn_conflict' => 0,
+          // 2026-12-24:規則 hold 且站上沒有同名列 → 不建人;沒有中文書名又沒 ISBN 命中 → 不匯;出版社欄剝掉書目尾巴
+          'hold_skip' => 0, 'skip_nozh' => 0, 'pub_cut' => 0];
+$holdSamples = [];    // [書名, 人名, 角色]
+$nozhSamples = [];    // [商品名(拼音), ISBN, 網址]
+$pubCutSamples = [];  // [原值, 剝完]
 $fuzzySamples = [];   // dry-run:模糊命中的前 N 筆,供人眼核對
 $newSamples   = [];   // dry-run:判定為新書的全部筆數,供抽查「新書真的是新書」
 $fh = fopen($file, 'r');
 $batch = 0;
 if (!$dry) $pdo->beginTransaction();
 
-while (($line = fgets($fh)) !== false) {
+foreach (imp_lines($fh, $source) as $line) {
     $line = trim($line);
     if ($line === '') continue;
     $raw = json_decode($line, true);
@@ -579,7 +570,9 @@ while (($line = fgets($fh)) !== false) {
     if ($limit && $stats['read'] > $limit) break;
 
     $m = map_record($source, $raw);
-    if ($m['skip'] || !$m['source_url']) { $stats['skip_bad']++; continue; }
+    // 沒有中文書名(needs_zh_title)的紀錄書名本來就是空的,不算無效;下面只准 ISBN 合併
+    $needsZh = !empty($raw['needs_zh_title']);
+    if (($m['skip'] && !$needsZh) || !$m['source_url']) { $stats['skip_bad']++; continue; }
     if (isset($doneUrls[$m['source_url']])) {
         $stats['skip_done']++;
         // ★ 2026-12-18：已匯入的版本也要跟著書名庫存備註更新 availability（小布 12/18 三題）：
@@ -610,23 +603,10 @@ while (($line = fgets($fh)) !== false) {
     // 購書連結:天恩電子書標「(電子書)」;微讀全站皆電子書故不加尾綴,
     // 惟簡體書標「(簡體)」,與繁體版本並列時可辨。
     $isEbook     = in_array($source, ['grace', 'wdbook'], true) && !empty($raw['is_ebook']);
-    $platformName = ['campus' => '校園書房', 'logos' => '基道 BookFinder',
-                    'elim' => '以琳書房', 'grace' => '天恩出版社',
-                    'wdbook' => '微讀書城', 'methodist' => '衛理書房',
-                    'osb' => '格子外面', 'taosheng' => '道聲', 'cclm' => '橄欖華宣',
-                    'cosmiccare' => '宇宙光', 'mezu' => '真哪噠',
-                    'twgbr' => '福音書房', 'pctpress' => '教會公報社',
-                    // 海外(2026-09 起,一站一版 v1.11.0～v1.15.0)
-                    'tiendao' => '天道書樓', 'btproduct' => '突破機構',
-                    'rockhouse' => '海天書樓', 'bappress' => '浸信會出版社',
-                    'akow' => '麥種傳道會',
-                    // 北美(2026-11-10 熊叔叔 TG:當北美購書管道,新書也收)
-                    'ustiendao' => '天道北美網路書房',
-                    // 新加坡(2026-12-18 熊叔叔「4家都開」;Asana 1221584442428995)
-                    'ccsg' => '新加坡證主'][$source] ?? null;
+    $platformName = SOURCE_PLATFORM[$source] ?? null;   // 登記表在 lib_import.php
     // 漏登名稱會讓購書鈕變成空標題,寧可當場中止也不要產出無名連結
     if ($platformName === null) {
-        exit("來源 $source 未登錄購書平台名稱,請補 \$platformName 對映表\n");
+        exit("來源 $source 未登錄購書平台名稱,請補 lib_import.php 的 SOURCE_PLATFORM\n");
     }
     // ★ 無購書管道的來源不進 buy_links 平面欄位。
     //   只改 links.link_type 是不夠的 —— api/index.php:499 的購書彙整是
@@ -728,6 +708,17 @@ while (($line = fgets($fh)) !== false) {
         }
     }
 
+    // 2026-12-24:沒有中文書名(商品名是拼音)只准 ISBN 合併到既有的書;比不到就不匯,等中文書名查到再說
+    if (imp_nozh_skip($raw, $mergeVia)) {
+        $stats['skip_nozh']++;
+        if (count($nozhSamples) < 100) $nozhSamples[] = [(string) ($raw['name_raw'] ?? ''), (string) ($m['isbn13'] ?? ''), $m['source_url']];
+        continue;
+    }
+    if ($m['publisher_cut']) {
+        $stats['pub_cut']++;
+        if (count($pubCutSamples) < 30) $pubCutSamples[] = [(string) tidy($raw['publisher'] ?? null), $m['publisher']];
+    }
+
     // 記住本次匯入已出現過的 ISBN(同檔內撞號時要拿來比對是不是同一作品)
     if ($m['isbn13'] && !isset($isbnSeen[$m['isbn13']])) {
         $isbnSeen[$m['isbn13']] = ['title'  => $m['title'],
@@ -736,6 +727,18 @@ while (($line = fgets($fh)) !== false) {
 
     $extraRec = $raw;
     if ($dry) {
+        // dry-run 也要看得到「hold 不建人」幾筆(第 2 步實寫時同一條規則)
+        foreach ([$m['authors'], $m['translators'], $m['illustrators'], $m['editors']] as $people) {
+            foreach ($people as $a) {
+                $plan = imp_person_plan($a, $personMap);
+                if ($plan === 'skip_hold') {
+                    $stats['hold_skip']++;
+                    if (count($holdSamples) < 30) $holdSamples[] = [(string) $m['title'], $a['name'], ''];
+                } elseif ($plan === 'create') {
+                    $personMap[$a['name']] = -1;   // 佔位:同一次匯入後面同名的算「已有」
+                }
+            }
+        }
         if (!$bookId) {
             $stats['new_book']++;
             // ★ 2026-09-22:新書要能逐筆查核。
@@ -840,7 +843,15 @@ while (($line = fgets($fh)) !== false) {
     ] as $role => $people) {
         $order = 0;
         foreach ($people as $a) {
-            if (!isset($personMap[$a['name']])) {
+            // 2026-12-24:規則 hold(照原署名走、沒拆)而且站上沒有同名列 → 不建也不掛,
+            //   原值還在 books.author 與 books.extra[來源];跟 fix_person_names.php 同一條(Asana 1221699693119906)
+            $plan = imp_person_plan($a, $personMap);
+            if ($plan === 'skip_hold') {
+                $stats['hold_skip']++;
+                if (count($holdSamples) < 30) $holdSamples[] = [(string) $m['title'], $a['name'], $role];
+                continue;
+            }
+            if ($plan === 'create') {
                 $st = $pdo->prepare("INSERT INTO persons (name) VALUES (:n)");
                 $st->execute([':n' => $a['name']]);
                 $personMap[$a['name']] = (int) $pdo->lastInsertId();
@@ -962,6 +973,20 @@ fclose($fh);
 echo ($dry ? "[dry-run 模擬] " : "") . "完成:讀 {$stats['read']}、新書 {$stats['new_book']}、"
    . "合併 {$stats['merged']}、版本 {$stats['edition']}、已存在跳過 {$stats['skip_done']}、"
    . "無效跳過 {$stats['skip_bad']}、庫存狀態更新 {$stats['restock']}\n";
+echo "  規則 hold 不建人 {$stats['hold_skip']}、沒有中文書名又沒 ISBN 命中不匯 {$stats['skip_nozh']}、"
+   . "出版社欄剝掉書目尾巴 {$stats['pub_cut']}\n";
+if ($holdSamples) {
+    echo "  hold 不建人(前 " . count($holdSamples) . " 筆;原值仍在 books.author／extra,交人工看):\n";
+    foreach ($holdSamples as [$t, $n, $r]) echo "    「{$t}」 {$n}" . ($r !== '' ? "({$r})" : '') . "\n";
+}
+if ($nozhSamples) {
+    echo "  沒有中文書名不匯(前 " . count($nozhSamples) . " 筆;查到中文書名再補):\n";
+    foreach ($nozhSamples as [$n, $i, $u]) echo "    " . ($i !== '' ? $i : '(無ISBN)') . "  {$n}  {$u}\n";
+}
+if ($pubCutSamples) {
+    echo "  出版社欄剝掉書目尾巴(前 " . count($pubCutSamples) . " 筆):\n";
+    foreach ($pubCutSamples as [$o, $c]) echo "    「{$o}」→「{$c}」\n";
+}
 if ($restockSamples) {
     echo "  庫存狀態更新明細（前 " . count($restockSamples) . " 筆）:\n" . implode("\n", $restockSamples) . "\n";
 }

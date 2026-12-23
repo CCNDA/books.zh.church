@@ -34,7 +34,7 @@ require dirname(__DIR__) . '/app/lib/db.php';
  * 新增來源時只改這一行。 */
 const COVER_SOURCES = ['campus', 'logos', 'elim', 'grace', 'wdbook', 'methodist',
                        'osb', 'taosheng', 'cclm', 'cosmiccare', 'mezu', 'twgbr',
-                       'pctpress', 'tiendao', 'btproduct', 'akow', 'bappress', 'rockhouse', 'ustiendao', 'ccsg'];
+                       'pctpress', 'tiendao', 'btproduct', 'akow', 'bappress', 'rockhouse', 'ustiendao', 'ccsg', 'tecman'];
 
 $opt   = getopt('', ['limit::', 'dry-run', 'source::', 'retry-dead']);
 $limit = (int) ($opt['limit'] ?? 0);
