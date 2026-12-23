@@ -11,6 +11,14 @@
 
 ---
 
+## [1.31.2] - 2026-12-24
+
+### 新加坡 Tecman 書房爬蟲（crawler/tecman_crawler.py；只動爬蟲，網站畫面不變）
+
+- 新爬蟲：依 sitemap lastmod 增量抓 Tecman 書房（新加坡）華文書，產 crawler/data/tecman_books.jsonl，不寫資料庫；純拼音書名標 needs_zh_title，交給 1.31.0 匯入端只准 ISBN 合併（小霏；Asana 1221580339963112）
+- 簡轉繁共用函式（s2t、to_tw、looks_hans 等）從 ccsg 爬蟲搬到 crawler/common.py，ccsg 行為不變
+- 匯入另跑：先在副本用全店 jsonl dry-run 對過，再上正式庫
+
 ## [1.31.1] - 2026-12-24
 
 ### 衛理書房爬蟲（crawler/methodist_crawler.py；只動爬蟲，網站畫面不變）
