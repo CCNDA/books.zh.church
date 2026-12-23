@@ -74,6 +74,24 @@ check("范 修正只動人名開頭或分隔符後",
 check("書名裡的「模范」照轉「模範」（書名不套用）",
       c.build(prod(name="模范丈夫"))["title"], "模範丈夫")
 
+print("小霏 12/24 用 5,300 件快取實跑抓到的轉錯（PR #88 87117d5 之後）")
+for name in ("沿路有祢", "除祢以外"):
+    r = c.build(prod(name=name))
+    check(f"「祢」不轉「禰」：{name}（書名不變、is_hans False）", (r["title"], r["is_hans"]), (name, False))
+r = c.build(prod(name="祢是我的力量啊"))
+check("簡體書名裡的「祢」也保留（其他字照轉）", r["title"], "祢是我的力量啊")
+r = c.build(prod(name="与祢同行"))
+check("　与→與、祢不動", (r["title"], r["is_hans"]), ("與祢同行", True))
+for raw, want in (("布雷斯汀 (Dee Brestin)", "布雷斯汀 (Dee Brestin)"), ("朴同成", "朴同成"),
+                  ("里克·约翰逊", "里克·約翰遜"), ("郁尼科", "郁尼科"), ("岳景梅", "岳景梅")):
+    check(f"人名開頭「{raw[0]}」不誤轉：{raw}",
+          c.build(prod(name="书", short_description=f"x<br>作者：{raw}"))["authors_raw"], want)
+r = c.build(prod(name="學人(宣教2) 從聖經看宣教", short_description="x<br>作者：李秀全 林静芝"))
+check("繁體書名配簡體作者 → 作者照轉、is_hans False", (r["authors_raw"], r["is_hans"]), ("李秀全 林靜芝", False))
+r = c.build(prod(name="壞鬼比喻：馬太福音篇", short_description="x<br>譯者：曾景恒"))
+check("繁體書名配簡體譯者 → is_hans False", r["is_hans"], False)
+check("書名裡的「里」照轉（只套人名欄）", c.build(prod(name="家里的祷告"))["title"], "家裡的禱告")
+
 print("書名版本標記")
 check("開頭 (简)", c.strip_script_mark("(简) 活道：出埃及记")[0], "活道：出埃及记")
 check("開頭全形（簡）", c.strip_script_mark("（簡）真神？無神？")[0], "真神？無神？")

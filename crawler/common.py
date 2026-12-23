@@ -273,8 +273,19 @@ def looks_hans(s: str | None) -> bool:
     return bool(_CC and s and _T2S.convert(s) == s and _CC.convert(s) != s)
 
 
-# 簡體原文 → OpenCC 會轉錯的繁體；人名開頭是姓時改回（小布 12/24 審 PR #88：于中旻→於中旻、余也鲁→餘也魯、游斌→遊斌）
-_SURNAME_KEEP = {"范": "範", "于": "於", "余": "餘", "游": "遊"}
+# 簡體原文 → OpenCC 會轉錯的繁體；人名開頭是姓時改回（小布 12/24 審 PR #88：于中旻→於中旻、余也鲁→餘也魯、游斌→遊斌；
+# 小霏 12/24 用 5,300 件快取實跑再補：布雷斯汀→佈、朴同成→樸、里克→裡、郁尼科→鬱、岳景梅→嶽）
+_SURNAME_KEEP = {"范": "範", "于": "於", "余": "餘", "游": "遊",
+                 "布": "佈", "朴": "樸", "里": "裡", "郁": "鬱", "岳": "嶽"}
+# 不論位置都不轉的字：「祢」是台灣教會通用的繁體字，s2tw 會轉成「禰」（小霏 12/24：「沿路有祢」→「沿路有禰」）
+_KEEP_ANYWHERE = "祢"
+
+
+def keep_anywhere(orig: str, conv: str) -> str:
+    """原文是 _KEEP_ANYWHERE 的位置改回原字（書名也套）。長度不同就不動。"""
+    if len(orig) != len(conv):
+        return conv
+    return "".join(o if o in _KEEP_ANYWHERE else c for o, c in zip(orig, conv))
 
 
 def fix_surname_fan(orig: str, conv: str) -> str:
@@ -292,7 +303,7 @@ def fix_surname_fan(orig: str, conv: str) -> str:
 
 def s2t(s: str | None) -> str | None:
     """分類名稱等不入 hans 的欄位用;同樣只轉整欄簡體的。"""
-    return _CC.convert(s) if looks_hans(s) else s
+    return keep_anywhere(s, _CC.convert(s)) if looks_hans(s) else s
 
 
 def to_tw(rec: dict) -> dict:
@@ -302,7 +313,7 @@ def to_tw(rec: dict) -> dict:
         val = rec.get(key)
         if not looks_hans(val):
             continue
-        conv = _CC.convert(val)
+        conv = keep_anywhere(val, _CC.convert(val))
         if key in ("authors_raw", "translators_raw", "publisher_raw"):
             conv = fix_surname_fan(val, conv)   # 出版社也會以姓開頭（「范氏文化」；小布 12/24 審 PR #88）
         if conv != val:

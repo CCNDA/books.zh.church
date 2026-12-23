@@ -228,7 +228,9 @@ def build(p: dict) -> dict | None:
     if "title" in rec.get("hans", {}):
         rec["hans"]["title"] = name   # 書名原文連版本標記一起留（「(简) 不一样的宣教」）
     # 店家在書名前標「(簡)」「(简)」表示簡體版;有些標了但書名本身打繁體字(「(簡) 簡樸生活真諦」)
-    rec["is_hans"] = rec["is_hans"] or bool(mark and re.search(r"[簡简]", mark))
+    # is_hans 只看書名有沒有轉到字或版本標記：繁體書配簡體作者／譯者不算簡體版
+    # （小霏 12/24：bool(hans) 讓 56 本繁體書被標成簡體版，例「壞鬼比喻：馬太福音篇」譯者「曾景恒」）
+    rec["is_hans"] = "title" in rec.get("hans", {}) or bool(mark and re.search(r"[簡简]", mark))
     return rec
 
 
