@@ -11,7 +11,78 @@
 
 ---
 
-## [Unreleased]
+## [1.31.3] - 2026-12-24
+
+### 書目頁版本資訊：購書管道版本沒有書名等主文字時，改顯示來源名稱
+
+- 購書管道版本列的主文字空白時（如 Tecman、天道北美的部分版本），改顯示來源書房名稱，名稱一律跳脫（小秘；大沈、小雙審過；Asana 1221429119431127）
+- 其他書的版本列不變；新增 tests/test_edition_label.php
+
+## [1.31.2] - 2026-12-24
+
+### 新加坡 Tecman 書房爬蟲（crawler/tecman_crawler.py；只動爬蟲，網站畫面不變）
+
+- 新爬蟲：依 sitemap lastmod 增量抓 Tecman 書房（新加坡）華文書，產 crawler/data/tecman_books.jsonl，不寫資料庫；純拼音書名標 needs_zh_title，交給 1.31.0 匯入端只准 ISBN 合併（小霏；Asana 1221580339963112）
+- 簡轉繁共用函式（s2t、to_tw、looks_hans 等）從 ccsg 爬蟲搬到 crawler/common.py，ccsg 行為不變
+- 匯入另跑：先在副本用全店 jsonl dry-run 對過，再上正式庫
+
+## [1.31.1] - 2026-12-24
+
+### 衛理書房爬蟲（crawler/methodist_crawler.py；只動爬蟲，網站畫面不變）
+
+- 詳細資料切割補標籤，出版社欄不再吃進後面的「出版年月／出版年／出版日／原作名／書系／印刷時間／裝訂／…」（「基督教文藝出版社 出版年月： 2026-08」→「基督教文藝出版社」，出版日期也取得到）；「出 版日期」字間斷開、「裝訂／」也認（Asana 1221799352428616）
+- 標籤表與匯入端（tools/lib_import.php）同一份 tools/pub_tail_labels.txt，兩邊測試互驗；新測試 tools/test_methodist_publisher.py 進 CI
+- 只對之後新抓的商品生效；已入檔的舊紀錄靠 1.31.0 匯入端去尾巴＋出版社清理 SQL
+
+## [1.31.0] - 2026-12-24
+
+### 匯入器（tools/import.php；只動匯入工具，網站畫面不變）
+
+- 規則判 hold 的人名（照原署名走、沒拆，例如「編繪:小秀」）站上沒有同名列就不建也不掛，跟 fix_person_names.php 同一條；原值仍在 books.author／extra，dry-run 與正式跑都列清單（Asana 1221699693119906）。注意：新匯入的書若只有部分署名被 hold，書目頁只顯示沒被 hold 的人（book.php 只在一個人都沒有時才退回 books.author），與 fix_person_names 重切的結果一致
+- 登記新加坡 Tecman 書房（source=tecman）：幣別 SGD、購書平台名「Tecman 書房(新加坡)」（跟 tecman_links.php 同名）、封面轉存清單；同一個商品網址多列只取 lastmod 最新那列；商品名是拼音（needs_zh_title）的只准用 ISBN 合併到既有的書，比不到就不匯；併進去時署名、出版社只掛站上已有的同名，不建新的拼音人名／出版社，也不拿拼音補書的作者欄；lastmod 用時間比（不是字串比）（Asana 1221580339963112）
+- 出版社欄去掉黏在後面的書目欄位（「群言出版社 出版時間 : 2014-01」→「群言出版社」；標籤前空白可有可無（但 出版社／出版／初版 前面要有空白）、標籤後接冒號才剝，剝完留下沒配對的括號就不剝；標籤表與衛理爬蟲同一份 tools/pub_tail_labels.txt），擋住新的髒出版社；既有 77 筆另案清理
+- 登記表（SOURCE_CURRENCY、SOURCE_PLATFORM）與上面幾條規則搬到 tools/lib_import.php，tools/test_lib_import.php 單元測試進 CI
+
+## [1.30.2] - 2026-12-23
+
+### 改版不吃舊快取
+
+- /assets/ 的 js 網址都帶 ?v=版號（PHP 頁用 asset_url()，靜態 html 寫死版號並由 tools/test_asset_version.php 檢查跟 VERSION 一致；1.30.1 的 lang.js 還是 ?v=1.30.0，就是這支測試抓到的）
+
+## [1.30.1] - 2026-12-23
+
+### 分享預覽（熊叔叔 12/23 TG：42551 在 TG 的預覽是網站圖示、不是書封）
+
+- 書頁 og:image 補 og:image:secure_url、og:image:type、og:image:alt，加 twitter:image／twitter:image:alt
+- og:description／description 的換行與連續空白收成一個空白（預覽一行）
+
+## [1.30.0] - 上線日
+
+### 頁尾廣告（Asana 1221697650481812；熊叔叔 12/21 TG 甲照版位草案做）
+
+- 書頁、作者頁、出版社頁、首頁（含搜尋與篩選結果）在內容全部之後、頁尾之前放 Google Ad Manager 300x250：桌機 books_pc_300x250＋books_pc_300x250_b 並排、手機 books_m_300x250（版位代碼與開關在 public/assets/ads.js 開頭）
+- 捲到附近才載 gpt.js、才要廣告（setConfig lazyLoad）；沒填滿收起空框（collapseDiv ON_NO_FILL），全部沒填滿連「廣告」字樣整塊收起；min-height 預留高度
+- 不放：登入、會員 me、後台、關於、API 說明、更新紀錄、找不到的頁面
+- nginx CSP：GPT 官方不支援網域白名單，script-src／connect-src 改 https:、新增 frame-src https:；object-src、frame-ancestors、base-uri、form-action 不變（上線要更新主機上的 nginx 設定）
+- 測試：tools/test_ad_slots.php（CI）、tests/test_ad_slots_dev.sh（開發庫實際頁面）
+- 給出版社的授權信草稿：「也不放廣告」改成「廣告只放在頁尾、不影響前往購買連結」（草稿尚未寄出）
+
+## [1.29.0] - 2026-12-20
+
+### 新來源：新加坡證主（ccsg，cc-sg.org）
+
+- 爬蟲 crawler/ccsg_crawler.py（小霏）：商品 API（WooCommerce Store API）＋sitemap；簡體欄位轉台灣字形、原文存 hans；英文書（no_zh）、紅包封／十字架／禮品（not_book）、沒有 ISBN 的期刊（periodical）不進主檔，記 data/ccsg_skipped.jsonl
+- 登記成來源：書目頁顯示「新加坡證主」（排序 21）、匯入幣別 SGD、後台簡稱「證主」、API 地區「新加坡」、封面搬 R2、關於本站加新加坡一列
+- 每日新品：new_arrivals.py --source ccsg（collect_new），daily_new.sh 加 run_source ccsg；一輪最多 300 本（這個來源的 --max-pages 是「一輪最多幾本」，不是頁數，同 bappress）
+  - pid 一律用商品 id：只在 sitemap 的書（多半缺貨）讀商品頁 <body> 的 postid-<id>（不用 data-product_id，那是相關商品）；缺貨↔補貨在 API 進出時 pid 不換、主檔不多一筆（小布 12/19 審查；cora-lab 快取 60 頁 postid＝API id 全符）
+  - 只在 sitemap 的書抓頁前用網址判斷看過沒（主檔＋skipped 的 source_url；sitemap 與 API 網址字串相同）
+  - 200 但沒有商品版面（沒有 postid：維護頁、驗證頁、改版）當成抓不到、刪掉那頁快取（polite_fetch 200 就寫快取，不刪永遠補不到）、下次補抓，不記 skipped；商品頁沒書名才記 no_title。非書照舊記 skipped
+  - 商品 API 每日強制重抓，任何一頁失敗整輪算失敗（沒走完的話，API 後面頁的書會被當成「只在 sitemap」、pid 改用網址，同一本書入檔兩次）
+  - sitemap 0 頁、這輪全部抓不到 → 排程記失敗，不記成「成功、0 本」
+- 每日新品實跑 dry-run（12/19）：API 4 頁＋sitemap 1 次、這輪做 5 本，偵測到 5 本新書、沒寫檔
+- books_dev 試匯入（--limit 60、--dry-run --fuzzy-all）：新書 16、合併 44；「同心同行」↔ #79447、「堅定不移的信心」↔ #105368 是書名相近、要人看的候選
+- 第一次全量要先在主機另外跑 `python3 crawler/ccsg_crawler.py`（12/19 實測 578 件：商品 API 364＋只在 sitemap 214），之後才交給每日排程
+- 測試：tests/test_ccsg_parse.py、tests/test_ccsg_collect.py（不連網）、tests/test_daily_new.sh 第 8b 節
 
 ### 作者欄：& ／＆ 與半形逗號有條件切人（Asana 1221230407641116）
 

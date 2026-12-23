@@ -160,9 +160,8 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
             // 不同步就會補出跟匯入器不一樣的人名。
             if ($src === 'elim') $raw = str_replace('/', "\u{3001}", $raw);
             foreach (pn_split_names($raw) as $a) {
-                $r = $a['role'] ?? $role;
-                $want[$a['name'] . "\t" . $r] = ['name' => $a['name'], 'role' => $r,
-                                                 'credit' => $a['credit'], 'hold' => (bool) $a['hold']];
+                // 譯者／繪者／主編欄本身就是分好角色的欄位：裡面沒寫「譯者：」也算原文有標（小雙 12/20 擋項一）
+                $want = pn_want_add($want, $a, $role, $field !== 'authors_raw');
                 if ($a['hold']) {
                     $nHold++;
                     if (count($holdRows) < 200) $holdRows[] = [$bid, $a['name'], implode(' / ', $a['hold'])];
@@ -173,11 +172,11 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
     // extra 裡沒有任何 *_raw(舊資料)→ 退回平面欄,只當作者
     if (!$sawRaw && trim((string) $b['author']) !== '') {
         foreach (pn_split_names((string) $b['author']) as $a) {
-            $r = $a['role'] ?? 'author';
-            $want[$a['name'] . "\t" . $r] = ['name' => $a['name'], 'role' => $r,
-                                             'credit' => $a['credit'], 'hold' => (bool) $a['hold']];
+            $want = pn_want_add($want, $a, 'author', false);
         }
     }
+    // 小霏 12/20（#69254）：同一人在不同來源寫法不同、角色也不同 → 只留原文有標角色的那一列
+    $want = pn_drop_unlabeled_dupes($want);
     if (!$want) {
         // 署名欄位解析後一個人都不剩(站方只填了「文」「作者」「其他」這類角色詞/佔位詞)。
         // ★ 不要靜默跳過 —— 這正是 A0 前置檢查會攔下來的那一類書,

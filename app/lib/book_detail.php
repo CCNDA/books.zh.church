@@ -26,7 +26,37 @@ const BUY_PLATFORM_LABELS = ['campus' => '校園書房', 'logos' => '基道 Book
                              'bappress' => '浸信會出版社',  // 香港,v1.15.0
                              'rockhouse' => '海天書樓',     // 香港,v1.16.0(先登錄備用)
                              'ustiendao' => '天道北美網路書房',  // 美國,北美購書管道(2026-11)
-                             'tecman' => 'Tecman 書房(新加坡)'];  // 新加坡,只補幾十本中文書的購書連結(2026-12,tools/tecman_links.php)
+                             'tecman' => 'Tecman 書房(新加坡)',  // 新加坡,只補幾十本中文書的購書連結(2026-12,tools/tecman_links.php)
+                             'ccsg' => '新加坡證主'];         // 新加坡,cc-sg.org(2026-12,熊叔叔 12/18「4家都開」;Asana 1221584442428995)
+
+/**
+ * 版本列的來源名稱(Asana 1221429119431127,小布 12/12 審 PR #43 建議一):
+ * 購書管道來源(tecman、ustiendao…)的版本沒有出版社/日期/版次/裝訂/頁數,主文字會全空,
+ * 讀者看不出這列是什麼;主文字空白時改顯示來源名稱。沒登記的來源回原代碼,沒有來源回 null。
+ */
+function edition_source_label(?string $source): ?string
+{
+    if ($source === null || $source === '') {
+        return null;
+    }
+    return BUY_PLATFORM_LABELS[$source] ?? $source;
+}
+
+/** 版本列主文字(未跳脫的片段陣列);出版社等全空時退回來源名稱。book.php 伺服器輸出用,前端 render() 同一規則。 */
+function edition_main_bits(array $ed): array
+{
+    $bits = array_values(array_filter([
+        $ed['publisher_name'] ?? null, $ed['publish_date'] ?? null, $ed['edition_statement'] ?? null,
+        $ed['binding'] ?? null, !empty($ed['page_count']) ? $ed['page_count'] . ' 頁' : null,
+    ], static fn($v) => $v !== null && $v !== ''));
+    if ($bits === []) {
+        $label = $ed['source_label'] ?? edition_source_label($ed['source'] ?? null);
+        if ($label !== null && $label !== '') {
+            $bits = [$label];
+        }
+    }
+    return $bits;
+}
 
 const BUY_PLATFORM_ORDER  = ['campus' => 1, '校園書房' => 1, 'logos' => 2, '基道 BookFinder' => 2, '基道' => 2,
                              'elim' => 3, '以琳書房' => 3, 'grace' => 4, '天恩出版社' => 4, '天恩出版社(電子書)' => 5,
@@ -53,7 +83,8 @@ const BUY_PLATFORM_ORDER  = ['campus' => 1, '校園書房' => 1, 'logos' => 2, '
                              'bappress' => 17, '浸信會出版社' => 17,
                              'rockhouse' => 18, '海天書樓' => 18,
                              'ustiendao' => 19, '天道北美網路書房' => 19,
-                             'tecman' => 20, 'Tecman 書房(新加坡)' => 20];
+                             'tecman' => 20, 'Tecman 書房(新加坡)' => 20,
+                             'ccsg' => 21, '新加坡證主' => 21];
 
 function book_detail(int $id): ?array
 {
@@ -94,7 +125,7 @@ function book_detail(int $id): ?array
     $stmt = db()->prepare(
         'SELECT bp.role, bp.role_order, bp.credit_text, p.person_id, p.name, p.name_en
          FROM book_persons bp JOIN persons p ON p.person_id = bp.person_id
-         WHERE bp.book_id = :id
+         WHERE bp.book_id = :id AND bp.display_hidden = 0   -- 同一位置的其他寫法不顯示（2026-12-18 甲案，Asana 1221186469359288）
          ORDER BY FIELD(bp.role, \'author\',\'editor\',\'translator\',\'illustrator\',
                         \'foreword\',\'advisor\',\'proofreader\',\'contributor\'), bp.role_order'
     );
@@ -152,6 +183,7 @@ function book_detail(int $id): ?array
             $e['page_count']    = $e['page_count'] !== null ? (int) $e['page_count'] : null;
             $e['identifiers']   = $idsByEd[$eid] ?? [];
             $e['formats']     = $fpByEd[$eid] ?? [];
+            $e['source_label']  = edition_source_label($e['source'] ?? null);
         }
         unset($e);
     }

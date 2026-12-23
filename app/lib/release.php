@@ -23,6 +23,17 @@ function app_version(): string
 }
 
 /**
+ * 自站 /assets/ 的 js、css 網址加 ?v=版號：/assets/ 會被 Cloudflare 與瀏覽器快取（lang.js max-age 14400），
+ * 不換網址，改版後讀者要等快取過期才拿到新檔。PHP 頁面一律用這個；靜態 .html 把同樣的 ?v= 寫死，
+ * tools/test_asset_version.php 檢查每一處都有、而且等於 VERSION。
+ */
+function asset_url(string $path): string
+{
+    $v = app_version();
+    return $v === '' ? $path : $path . '?v=' . rawurlencode($v);
+}
+
+/**
  * @return list<array{version: string, date: ?string, title: string, note: ?string}> 新到舊
  */
 function release_list(): array
