@@ -216,7 +216,7 @@ footer{margin-top:60px;border-top:1px solid var(--line);background:var(--card)}
   <span style="display:inline-flex;align-items:center;gap:8px"><img class="ft-logo" src="/assets/logo-ccnda.png" alt="CCNDA">© 2026 <a href="https://www.ccnda.org" target="_blank" rel="noopener">中華基督教網路發展協會(CCNDA)</a></span>
   <span><a href="/about.html">關於本站</a> ・ <a href="/api.html">開放 API</a> ・ <a href="/changelog.php" title="版本更新紀錄"><?= $ver !== '' ? 'v' . ent_e($ver) : '版本資訊' ?></a></span>
 </div></footer>
-<script src="/assets/lang.js"></script>
+<script src="<?= asset_url('/assets/lang.js') ?>"></script>
 </body>
 </html>
 <?php

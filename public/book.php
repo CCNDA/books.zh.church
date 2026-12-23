@@ -406,7 +406,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
   <span><a href="/about.html">關於本站</a> ・ <a href="/api.html">開放 API</a> ・ <a href="/changelog.php" title="版本更新紀錄"><?php require_once dirname(__DIR__) . '/app/lib/release.php'; $ver = app_version(); echo $ver !== '' ? 'v' . htmlspecialchars($ver, ENT_QUOTES, 'UTF-8') : '版本資訊'; ?></a></span>
 </div></footer>
 
-<script src="/assets/lang.js"></script>
+<script src="<?= asset_url('/assets/lang.js') ?>"></script>
 <script>
 "use strict";
 const API = "/api";
