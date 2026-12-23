@@ -37,7 +37,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from common import JsonlWriter, _cache_path, make_session, polite_fetch
+from common import (_CC, JsonlWriter, _cache_path, fix_surname_fan, looks_hans,  # noqa: F401
+                    make_session, polite_fetch, s2t, to_tw)
 
 BASE = "https://www.cc-us.org"
 API_PRODUCTS = BASE + "/wp-json/wc/store/v1/products"
@@ -49,41 +50,8 @@ THROTTLE = (2.0, 3.0)
 PER_PAGE = 100
 SOURCE = "cciusa"
 
-try:
-    from opencc import OpenCC
-    _CC = OpenCC("s2tw")
-    _T2S = OpenCC("t2s")
-except ImportError:
-    _CC = _T2S = None
-
-
-def looks_hans(text: str) -> bool:
-    """整筆是簡體才轉。★ 本店以繁體為主,逐欄無條件 s2tw 會改壞繁體人名:
-    實測「范德恩夫婦」→「範德恩夫婦」(范 是姓,s2tw 一律轉 範)。
-    判準:t2s 不變(沒有繁體專用字)且 s2tw 會變(有簡體專用字)。"""
-    if not (_CC and _T2S and text):
-        return False
-    return _T2S.convert(text) == text and _CC.convert(text) != text
-
-
-_NAME_SEP = "、丶,，/／;；&＆ 　‧·・．.。("  # 人名分隔符＋譯名間隔號
-
-
-def fix_surname_fan(orig: str, conv: str) -> str:
-    """人名開頭的「范」不可轉「範」(OpenCC s2t／s2tw／s2twp／s2hk 都會轉錯)。
-    用簡體原文判斷:原文該位置是「范」、且在欄首或分隔符後,轉完變「範」才改回。
-    書名不套用(「模范→模範」是對的)。與 ccsg_crawler.fix_surname_fan 相同。"""
-    if len(orig) != len(conv):
-        return conv
-    out = list(conv)
-    for i, ch in enumerate(orig):
-        if ch == "范" and out[i] == "範" and (i == 0 or orig[i - 1] in _NAME_SEP):
-            out[i] = "范"
-    return "".join(out)
-
-
-def s2t(s: str | None) -> str | None:
-    return _CC.convert(s) if (_CC and s) else s
+# 簡轉繁一律用 common.py（looks_hans／to_tw 逐欄判斷、fix_surname_fan）；小布 12/24 審 PR #88 擋 1：
+# 原本自己複製一份、用「整筆」判斷，簡體書名配繁體出版社時書名不轉（ccsg 也踩過，漏轉 70 本）。
 
 
 _MARK = r"[简簡繁](?:体|體|中文)?(?:版)?"
@@ -148,8 +116,13 @@ def walk_api(force: bool) -> list[dict]:
             # 不然下一輪不加 --force 會一直讀到同一份維護頁(同 ccsg,小布 12/19 審查)
             _cache_path(CACHE, url, None).unlink(missing_ok=True)
             raise SystemExit(f"[API] 第 {page} 頁不是 JSON,已刪快取、整輪停(已收 {len(out)}):{e}")
+        if not isinstance(data, list):
+            # 200、合法 JSON 但不是陣列（null、錯誤物件）：不能當「沒有下一頁」，也不能留在快取
+            # （小布 12/24 審 PR #88 擋 2）；比照維護頁：刪快取、整輪停
+            _cache_path(CACHE, url, None).unlink(missing_ok=True)
+            raise SystemExit(f"[API] 第 {page} 頁不是商品陣列（{type(data).__name__}）,已刪快取、整輪停(已收 {len(out)})")
         if not data:
-            break
+            break   # 只有空陣列才算走完
         out.extend(data)
         print(f"[API] 第 {page} 頁 {len(data)} 件,累計 {len(out)}", flush=True)
         if len(data) < PER_PAGE:
@@ -230,27 +203,14 @@ def build(p: dict) -> dict | None:
         rec["cover_url"] = imgs[0].get("src")
     cats = [htmlmod.unescape(c["name"]) for c in p.get("categories") or []]
     rec["cat_names"] = cats
-    rec["categories"] = [{"code": str(c["id"]), "path": s2t(n) if looks_hans(n) else n}
+    rec["categories"] = [{"code": str(c["id"]), "path": s2t(n)}
                          for c, n in zip(p.get("categories") or [], cats)]
-    keys = ("title", "authors_raw", "translators_raw", "publisher_raw")
-    text_hans = looks_hans("".join(rec.get(k) or "" for k in keys))
-    # 店家在書名前標「(簡)」「(简)」表示簡體版;有些標了但書名本身打繁體字
-    # (「(簡) 簡樸生活真諦」)⇒ is_hans 看版本標記或字形;轉字只在字形真的是簡體時做
-    rec["is_hans"] = text_hans or bool(mark and re.search(r"[簡简]", mark))
-    hans: dict = {}
-    if text_hans:
-        for key in keys:
-            val = rec.get(key)
-            if not val:
-                continue
-            conv = s2t(val)
-            if key in ("authors_raw", "translators_raw"):
-                conv = fix_surname_fan(val, conv)
-            if conv != val:
-                hans[key] = name if key == "title" else val
-            rec[key] = conv
-    if hans:
-        rec["hans"] = hans
+    # 逐欄判斷轉繁（common.to_tw）：書名、作者、譯者、出版社各自看是不是整欄簡體；人名與出版社開頭的「范」不轉「範」
+    to_tw(rec)
+    if "title" in rec.get("hans", {}):
+        rec["hans"]["title"] = name   # 書名原文連版本標記一起留（「(简) 不一样的宣教」）
+    # 店家在書名前標「(簡)」「(简)」表示簡體版;有些標了但書名本身打繁體字(「(簡) 簡樸生活真諦」)
+    rec["is_hans"] = rec["is_hans"] or bool(mark and re.search(r"[簡简]", mark))
     return rec
 
 

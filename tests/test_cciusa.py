@@ -39,7 +39,7 @@ check("ISBN 從 sku 去掉 c", r.get("isbn"), "9789570491234")
 check("沒有出版社欄 → 用 brands", c.build(prod(brands=[{"name": "證主"}])).get("publisher_raw"), "證主")
 check("sku 不是 ISBN（c962…）→ 無 isbn", "isbn" in c.build(prod(sku="c9620001234")), False)
 
-print("簡轉繁（整筆是簡體才轉＋姓氏范，小芯 12/20）")
+print("簡轉繁（逐欄判斷 common.to_tw＋姓氏范；小布 12/24 審 PR #88 擋 1）")
 r = c.build(prod(name="(简) 不一样的宣教", short_description="x<br>作者：范浩沙<br>出版社：福音证主协会"))
 check("書名轉繁、去掉開頭 (简)", r["title"], "不一樣的宣教")
 check("作者「范」是姓 → 不轉「範」", r["authors_raw"], "范浩沙")
@@ -53,6 +53,15 @@ r = c.build(prod(name="婚姻與家庭", short_description="x<br>出版社：范
 check("繁體筆出版社的「范」不轉（測整筆判斷這道關）", r["publisher_raw"], "范氏文化")
 r = c.build(prod(name="(簡) 簡樸生活真諦"))
 check("標了 (簡) 但字形是繁體 → is_hans 照設、字不轉", (r["is_hans"], r["title"]), (True, "簡樸生活真諦"))
+r = c.build(prod(name="属灵的人", short_description="x<br>出版社：基督教文藝出版社"))
+check("簡體書名＋繁體出版社 → 書名照轉（逐欄，不整筆）", r["title"], "屬靈的人")
+check("　出版社已是繁體 → 不動、不進 hans", (r["publisher_raw"], "publisher_raw" in r["hans"]), ("基督教文藝出版社", False))
+check("　is_hans（有轉到字）", r["is_hans"], True)
+r = c.build(prod(name="(简) 不一样的宣教", brands=[{"name": "福音證主協會"}]))
+check("(简) 簡體書名＋繁體品牌 → 書名照轉", r["title"], "不一樣的宣教")
+check("　原文留在 hans（含標記）", r["hans"]["title"], "(简) 不一样的宣教")
+r = c.build(prod(name="婚姻與家庭", short_description="x<br>作者：范德恩"))
+check("作者欄只有共用字＋范 → 仍是「范」、不進 hans", (r["authors_raw"], "hans" in r), ("范德恩", False))
 check("范 修正只動人名開頭或分隔符後",
       c.fix_surname_fan("约翰、范浩沙", "約翰、範浩沙"), "約翰、范浩沙")
 check("書名裡的「模范」照轉「模範」（書名不套用）",
@@ -92,6 +101,10 @@ class FakeSession:
         code, n = self.seq.pop(0)
         if n == "html":
             return Resp(code, "<html>維護中</html>")
+        if n == "null":
+            return Resp(code, "null")
+        if n == "obj":
+            return Resp(code, json.dumps({"code": "rest_error", "message": "x"}))
         return Resp(code, json.dumps([prod(id=i) for i in range(n)]) if code == 200 else "busy")
 
 def walk(seq, per=3, cache=None):
@@ -113,6 +126,20 @@ check("第 1 頁就 403 → 整輪停", walk([(403, 0)] * 5)[0], "STOP")
 tmp = pathlib.Path(tempfile.mkdtemp())
 check("200 但不是 JSON（維護頁）→ 整輪停", walk([(200, "html")], cache=tmp), ("STOP", 1))
 check("下一輪不加 --force 也要重打那一頁（維護頁不可留在快取）", walk([(200, 1)], cache=tmp), (1, 1))
+
+# 小布 12/24 審 PR #88 擋 2：合法 JSON 但不是陣列
+tmp = pathlib.Path(tempfile.mkdtemp())
+check("第 2 頁回 null → 整輪停（不可當成走完、截斷清單）", walk([(200, 3), (200, "null")], cache=tmp), ("STOP", 2))
+check("　下一輪不加 --force：第 1 頁讀快取、第 2 頁要重打", walk([(200, 1)], cache=tmp), (4, 1))
+tmp = pathlib.Path(tempfile.mkdtemp())
+check("第 1 頁回 JSON 物件（錯誤訊息）→ 整輪停、不丟 AttributeError", walk([(200, "obj")], cache=tmp), ("STOP", 1))
+check("　下一輪不加 --force 也要重打那一頁", walk([(200, 1)], cache=tmp), (1, 1))
+# 小布 12/24 建議的兩項
+tmp = pathlib.Path(tempfile.mkdtemp())
+walk([(200, 3), (200, 1)], cache=tmp)
+check("快取都在、不加 --force → 打網路 0 次", walk([], cache=tmp), (4, 0))
+check("第 2 頁一直 503 → 共打 6 次（第 1 頁 1＋重試 5）後停",
+      walk([(200, 3)] + [(503, 0)] * 5), ("STOP", 6))
 
 print()
 print("全過" if not fail else f"✗ {fail} 項失敗")

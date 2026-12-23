@@ -299,8 +299,8 @@ def to_tw(rec: dict) -> dict:
         if not looks_hans(val):
             continue
         conv = _CC.convert(val)
-        if key in ("authors_raw", "translators_raw"):
-            conv = fix_surname_fan(val, conv)
+        if key in ("authors_raw", "translators_raw", "publisher_raw"):
+            conv = fix_surname_fan(val, conv)   # 出版社也會以姓開頭（「范氏文化」；小布 12/24 審 PR #88）
         if conv != val:
             hans[key] = val
             rec[key] = conv
