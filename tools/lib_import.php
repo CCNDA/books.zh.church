@@ -171,6 +171,8 @@ function imp_pub_name(?string $name, array $pubMap, bool $noCreate): ?string
  * 12/24 小布審 PR #80 補:標籤清單改成和衛理爬蟲 _DETAIL_SPLIT 完全同一份(含簡體、作者/譯者等欄位標籤、
  *   出品方/叢書名/丛书名/出版年份);ISBN 不分大小寫、可接 -13/13/10;冒號多收 U+FE55「﹕」。
  *   貨號/货号(正式庫 5382「浸信會出版社貨號：B11R125分類：…」,不收的話只剝到分類、留下貨號)。
+ *   小布審 be2e3d5:標籤前沒空白時不收 出版社／出版／初版;剝完留下沒配對的「(」「（」就不剝;
+ *   「裝訂／」簡繁都收、字間可空白(與爬蟲對齊)。
  *   「定 價」「出 版社」這種字間斷開的只有「出版日期」收(其他沒有實例,寧可漏)。
  * @return array{0:?string, 1:bool}  [清好的名稱, 有沒有剝]
  */
@@ -183,21 +185,30 @@ const IMP_PUB_TAIL_LABELS = [
     '定價', '定价', '產品編號', '产品编号', '發行者', '发行者', '貨號', '货号', '出版',
 ];
 
+// 這三個標籤前面一定要有空白才剝(小布 12/24 審 be2e3d5 建議 1)
+const IMP_PUB_TAIL_NEED_SPACE = ['出版社', '出版', '初版'];
+
 function imp_clean_publisher(?string $s): array
 {
     if ($s === null) return [null, false];
     // 長的排前面;只有「出版日期」字間允許空白(「出 版日期」,同 PR #80 爬蟲),其他照字面
     $list = IMP_PUB_TAIL_LABELS;
     usort($list, fn($a, $b) => mb_strlen($b, 'UTF-8') <=> mb_strlen($a, 'UTF-8'));
-    $labels = implode('|', array_map(
-        fn($l) => $l === '出版日期' ? '出[\s\x{3000}]*版[\s\x{3000}]*日[\s\x{3000}]*期'
-            : ($l === 'ISBN' ? '(?i:ISBN)(?:-?1[03])?' : preg_quote($l, '/')),
-        $list));
-    $tail = '(?:(?:' . $labels . ')[\s\x{3000}]*[:\x{FF1A}\x{2236}\x{FE55}]|裝[\s\x{3000}]*訂[\s\x{3000}]*\x{FF0F})';
-    if (!preg_match('/^(.*?\S)[\s\x{3000}]*' . $tail . '/u', $s, $m)) {
+    $re = fn($l) => $l === '出版日期' ? '出[\s\x{3000}]*版[\s\x{3000}]*日[\s\x{3000}]*期'
+        : ($l === 'ISBN' ? '(?i:ISBN)(?:-?1[03])?' : preg_quote($l, '/'));
+    $colon = '[\s\x{3000}]*[:\x{FF1A}\x{2236}\x{FE55}]';
+    $bind = '[裝装][\s\x{3000}]*[訂订][\s\x{3000}]*\x{FF0F}';   // 「裝訂／」「装订／」,字間可空白(同 PR #80 爬蟲)
+    $all = implode('|', array_map($re, $list));
+    // 標籤前沒有空白時不收 出版社／出版／初版:社名本身常以這幾個字結尾(「道聲出版社：台北」「主流出版：主流」)
+    $tight = implode('|', array_map($re, array_values(array_diff($list, IMP_PUB_TAIL_NEED_SPACE))));
+    $tail = '(?:[\s\x{3000}]+(?:(?:' . $all . ')' . $colon . '|' . $bind . ')|(?:' . $tight . ')' . $colon . '|' . $bind . ')';
+    if (!preg_match('/^(.*?\S)' . $tail . '/u', $s, $m)) {
         return [$s, false];
     }
     $clean = preg_replace('/[\s\x{3000}]+$/u', '', $m[1]);
     if (mb_strlen($clean, 'UTF-8') < 2) return [$s, false];
+    // 剝完留下沒配對的括號 → 標籤在括號裡(「天道書樓(分類：神學)」),不剝
+    if (substr_count($clean, '(') > substr_count($clean, ')')
+        || mb_substr_count($clean, '（', 'UTF-8') > mb_substr_count($clean, '）', 'UTF-8')) return [$s, false];
     return [$clean, true];
 }
