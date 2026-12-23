@@ -249,3 +249,79 @@ class State:
             json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8"
         )
         tmp.replace(self.path)
+
+
+# ── 簡轉繁(ccsg、tecman 共用;小芯 12/22:從 ccsg_crawler 搬來,別直接 import 爬蟲模組,它一載入就建 session)──
+try:
+    from opencc import OpenCC
+    _CC = OpenCC("s2tw")  # 照 wdbook_crawler.py:逐字轉台灣字形,簡體原文存 hans
+except ImportError:
+    _CC = None
+
+
+_T2S = None
+if _CC:
+    _T2S = OpenCC("t2s")
+
+_NAME_SEP = "、丶,，/／;；&＆ 　‧·・．.。("  # 人名分隔符＋譯名間隔號(「罗伯特‧范诺伊」「柯克.范土沃」,這站也用「。」)
+
+
+def looks_hans(s: str | None) -> bool:
+    """整欄是簡體才轉:t2s 不改(沒有繁體字)且 s2tw 會改(有簡體字)。
+    ★ 已含繁體字的欄位不轉,否則「祕」會被 s2tw 改成「秘」(12/19 實測 578 筆中書名 3 筆)。
+    ★ 逐欄判斷不逐筆:這站書名多簡體、作者多繁體,逐筆判斷會漏轉 70 本書名(12/19 實測)。"""
+    return bool(_CC and s and _T2S.convert(s) == s and _CC.convert(s) != s)
+
+
+# 簡體原文 → OpenCC 會轉錯的繁體；人名開頭是姓時改回（小布 12/24 審 PR #88：于中旻→於中旻、余也鲁→餘也魯、游斌→遊斌；
+# 小霏 12/24 用 5,300 件快取實跑再補：布雷斯汀→佈、朴同成→樸、里克→裡、郁尼科→鬱、岳景梅→嶽）
+_SURNAME_KEEP = {"范": "範", "于": "於", "余": "餘", "游": "遊",
+                 "布": "佈", "朴": "樸", "里": "裡", "郁": "鬱", "岳": "嶽"}
+# 不論位置都不轉的字：「祢」是台灣教會通用的繁體字，s2tw 會轉成「禰」（小霏 12/24：「沿路有祢」→「沿路有禰」）；
+# 「台」s2tw 會轉「臺」，台灣出版社名多用「台」、人名「朱台深」也會轉錯（小霏 12/24：快取 8 處，颱／檯影響 0）
+_KEEP_ANYWHERE = "祢台"
+
+
+def keep_anywhere(orig: str, conv: str) -> str:
+    """原文是 _KEEP_ANYWHERE 的位置改回原字（書名也套）。長度不同就不動。"""
+    if len(orig) != len(conv):
+        return conv
+    return "".join(o if o in _KEEP_ANYWHERE else c for o, c in zip(orig, conv))
+
+
+def fix_surname_fan(orig: str, conv: str) -> str:
+    """人名開頭的「范」不可轉「範」(OpenCC s2t／s2tw／s2twp／s2hk 都會轉錯)。
+    用簡體原文判斷:原文該位置是「范」、且在欄首或分隔符後,轉完變「範」才改回。
+    書名不套用(「模范→模範」是對的)。"""
+    if len(orig) != len(conv):
+        return conv
+    out = list(conv)
+    for i, ch in enumerate(orig):
+        if _SURNAME_KEEP.get(ch) == out[i] and (i == 0 or orig[i - 1] in _NAME_SEP):
+            out[i] = ch
+    return "".join(out)
+
+
+def s2t(s: str | None) -> str | None:
+    """分類名稱等不入 hans 的欄位用;同樣只轉整欄簡體的。"""
+    return keep_anywhere(s, _CC.convert(s)) if looks_hans(s) else s
+
+
+def to_tw(rec: dict) -> dict:
+    """主欄位轉繁入庫,原文存 hans;設定 is_hans。(小芯 12/18:爬蟲端 s2tw、原文存 hans)"""
+    hans: dict = {}
+    for key in ("title", "authors_raw", "translators_raw", "publisher_raw", "language"):
+        val = rec.get(key)
+        if not looks_hans(val):
+            continue
+        conv = keep_anywhere(val, _CC.convert(val))
+        if key in ("authors_raw", "translators_raw", "publisher_raw"):
+            conv = fix_surname_fan(val, conv)   # 出版社也會以姓開頭（「范氏文化」；小布 12/24 審 PR #88）
+        if conv != val:
+            hans[key] = val
+            rec[key] = conv
+    if hans:
+        rec["hans"] = hans
+    _lang = rec.get("language") or ""
+    rec["is_hans"] = ("簡體" in _lang) if _lang else bool(hans)
+    return rec
