@@ -202,6 +202,7 @@ if ($campusOnly) {
     $where = 'b.is_published = 1' . ($all ? '' : ' AND b.category_id IS NULL');
 }
 $where .= category_lock_exclude_sql(db());   // 人工分類（book_category_locks）的書，任何模式都不重分
+// ★ 行為改變：鎖定的書整本不選，所以 --all／--orphans 也不會對它們做下面的非書下架判斷（apply_* 的下架照常）
 $sql = "SELECT b.book_id, b.title, b.subtitle, b.author, b.publisher, b.keywords, b.summary_short, b.summary,
         (SELECT s.code  FROM book_subjects bs JOIN subjects s ON s.subject_id=bs.subject_id
          WHERE bs.book_id=b.book_id AND s.scheme='campus' ORDER BY s.code LIMIT 1) AS campus_code,

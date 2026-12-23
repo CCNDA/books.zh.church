@@ -17,8 +17,16 @@ INSERT INTO jm_ids VALUES (37743),(37745),(37964),(37965),(38229),(38273),(38971
 -- ── 主分類還原（貼 undo: 行）──
 -- UPDATE books SET category_id = 18 WHERE book_id = 12345 AND category_id = @cid;
 
--- 不用 jm_ids 對：期間若有書被合併，鎖定列與標籤已跟著搬到主檔
-DELETE FROM book_subjects WHERE subject_id = @sid;
+-- 標籤只刪「名單上的書」∪「鎖定表 reason 是這支寫的書」（期間被合併的書，鎖定列已搬到主檔，靠 reason 找到）；
+-- 別的途徑歸到職場工作的書不動，先印本數。
+SELECT 'cat_subject_other_kept', COUNT(*) FROM book_subjects bs
+ WHERE bs.subject_id = @sid
+   AND bs.book_id NOT IN (SELECT book_id FROM jm_ids)
+   AND bs.book_id NOT IN (SELECT book_id FROM book_category_locks WHERE category_id = @cid AND reason LIKE '職場工作人工分類%');
+DELETE FROM book_subjects
+ WHERE subject_id = @sid
+   AND (book_id IN (SELECT book_id FROM jm_ids)
+        OR book_id IN (SELECT book_id FROM book_category_locks WHERE category_id = @cid AND reason LIKE '職場工作人工分類%'));
 SELECT 'cat_subject_deleted', ROW_COUNT();
 DELETE FROM book_category_locks WHERE category_id = @cid AND reason LIKE '職場工作人工分類%';
 SELECT 'locks_deleted', ROW_COUNT();

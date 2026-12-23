@@ -22,7 +22,9 @@ $run = function (string $s) use ($root, &$runRc): string {
 $stores = array_slice($argv, 1) ?: ['cosmiccare', 'bappress', 'btproduct', 'elim', 'grace'];
 
 echo "靜態：17 支套用腳本都有接 category_locks\n";
-foreach (glob($root . '/tools/apply_*_categories.php') as $f) {
+$applyFiles = glob($root . '/tools/apply_*_categories.php');
+t('套用腳本共 17 支（少一支要發現）', count($applyFiles) === 17, (string) count($applyFiles));
+foreach ($applyFiles as $f) {
     $src = file_get_contents($f);
     t(basename($f), str_contains($src, 'category_locks($pdo)') && substr_count($src, 'isset($catLocked[$bid])') === 1);
 }

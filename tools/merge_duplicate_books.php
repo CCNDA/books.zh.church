@@ -254,6 +254,14 @@ foreach ($plans as [$p, $dups]) {
             else $ex[$srcKey . '_dup' . $d] = $recRaw;   // 不丟資料
         }
         if ($hasCatLocks) {
+            // 主檔已有鎖定、副檔也鎖在不同分類 → 以主檔為準，副檔的鎖定丟掉；印一行讓人知道
+            $stLockGet->execute([':id' => $d]);
+            $dupLock = $stLockGet->fetchColumn();
+            $stLockGet->execute([':id' => (int) $p['book_id']]);
+            $primLock = $stLockGet->fetchColumn();
+            if ($dupLock !== false && $primLock !== false && (int) $dupLock !== (int) $primLock) {
+                echo "  人工分類衝突：副檔 #{$d} 鎖分類 {$dupLock}、主檔 #{$p['book_id']} 鎖分類 {$primLock}，以主檔為準\n";
+            }
             $stLockMove->execute([':p' => (int) $p['book_id'], ':d' => $d, ':d2' => (string) $d]);
             $stLockDel->execute([':d' => $d]);
         }
