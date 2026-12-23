@@ -55,6 +55,8 @@ jobs:
         run: |
           php tools/test_reconcile_source.php
           python3 tools/test_source_list.py
+      - name: 匯入器不得寫 persons.name_en（不連資料庫）
+        run: python3 tools/test_no_name_en_write.py
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
