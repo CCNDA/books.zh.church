@@ -170,7 +170,7 @@ if ($book) {
         $desc = $book['author'] . '著。' . $desc;
     }
     // 分享預覽（TG／LINE／FB）的描述一行就好：簡介裡的換行、連續空白收成一個空白（熊叔叔 2026-12-23 TG 傳 42551 預覽）
-    $desc = trim(preg_replace('/\s+/u', ' ', $desc));
+    $desc = trim(preg_replace('/\s+/u', ' ', $desc) ?? $desc); // 簡介有不合法 UTF-8 時 preg_replace 回 null：保留原文（小布 12/23）
 }
 // 分享預覽用的圖：有書封用書封，沒有用網站預設圖。補 secure_url／type／alt 和 twitter:image，
 // 讓 TG 等抓預覽的程式更確定這張是主圖（熊叔叔 12/23：TG 預覽出現網站圖示、不是書封）
