@@ -162,18 +162,29 @@ function imp_pub_name(?string $name, array $pubMap, bool $noCreate): ?string
  * 出版社欄去掉黏在後面的書目欄位(2026-12-24 小霏查出 63 家,全部來自 methodist):
  *   「群言出版社 出版時間 : 2014-01」「上智文化事業 ISBN ： 9789866036972」
  *   「華夏出版社 副標題 : … 原作名 : …」→ 只留前面的出版社名。
- * 判準(寧可漏,不可誤傷):前面要有空白、標籤是下面這幾個、後面接冒號(全形半形都算)。
+ * 判準(寧可漏,不可誤傷):標籤是下面這幾個、後面接冒號(全形半形、∶ 都算)。
  *   「志德印刷」這種名字本身帶「印刷」的沒有冒號,不動。剝完剩不到 2 字就不剝。
+ * 12/24 小布審清理 SQL 補(Asana 1221799352428616):
+ *   - 標籤前的空白改成可有可無(「平安基金會出版日期：2018-06-01」)
+ *   - 補 出版日／書號／產品編號／發行者(與 PR #80 衛理爬蟲 _DETAIL_SPLIT 一致)、裝訂
+ *   - 「出 版日期」字間斷開也算;「裝訂」後面接「／」也算(「華文出版社 裝訂／」)
  * @return array{0:?string, 1:bool}  [清好的名稱, 有沒有剝]
  */
-const IMP_PUB_TAIL_LABELS = ['出版時間', '出版年月', '出版年', '出版日期', '印刷時間', '印刷日期',
-                             '原作名', '副標題', 'ISBN', '書系', '包裝', '裝幀', '頁數', '定價', '叢書'];
+const IMP_PUB_TAIL_LABELS = ['出版時間', '出版年月', '出版年', '出版日期', '出版日', '印刷時間', '印刷日期',
+                             '原作名', '副標題', 'ISBN', '書號', '產品編號', '發行者', '書系', '包裝', '裝幀',
+                             '裝訂', '頁數', '定價', '叢書'];
 
 function imp_clean_publisher(?string $s): array
 {
     if ($s === null) return [null, false];
-    $labels = implode('|', array_map(fn($l) => preg_quote($l, '/'), IMP_PUB_TAIL_LABELS));
-    if (!preg_match('/^(.*?\S)[\s\x{3000}]+(?:' . $labels . ')[\s\x{3000}]*[:\x{FF1A}]/u', $s, $m)) {
+    // 長的排前面;只有「出版日期」字間允許空白(「出 版日期」,同 PR #80 爬蟲),其他照字面
+    $list = IMP_PUB_TAIL_LABELS;
+    usort($list, fn($a, $b) => mb_strlen($b, 'UTF-8') <=> mb_strlen($a, 'UTF-8'));
+    $labels = implode('|', array_map(
+        fn($l) => $l === '出版日期' ? '出[\s\x{3000}]*版[\s\x{3000}]*日[\s\x{3000}]*期' : preg_quote($l, '/'),
+        $list));
+    $tail = '(?:(?:' . $labels . ')[\s\x{3000}]*[:\x{FF1A}\x{2236}]|裝[\s\x{3000}]*訂[\s\x{3000}]*\x{FF0F})';
+    if (!preg_match('/^(.*?\S)[\s\x{3000}]*' . $tail . '/u', $s, $m)) {
         return [$s, false];
     }
     $clean = preg_replace('/[\s\x{3000}]+$/u', '', $m[1]);
