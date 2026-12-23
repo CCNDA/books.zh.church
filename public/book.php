@@ -169,7 +169,14 @@ if ($book) {
     if ($book['author']) {
         $desc = $book['author'] . '著。' . $desc;
     }
+    // 分享預覽（TG／LINE／FB）的描述一行就好：簡介裡的換行、連續空白收成一個空白（熊叔叔 2026-12-23 TG 傳 42551 預覽）
+    $desc = trim(preg_replace('/\s+/u', ' ', $desc) ?? $desc); // 簡介有不合法 UTF-8 時 preg_replace 回 null：保留原文（小布 12/23）
 }
+// 分享預覽用的圖：有書封用書封，沒有用網站預設圖。補 secure_url／type／alt 和 twitter:image，
+// 讓 TG 等抓預覽的程式更確定這張是主圖（熊叔叔 12/23：TG 預覽出現網站圖示、不是書封）
+$ogImage = ($book && $book['cover_url']) ? $book['cover_url'] : 'https://books.zh.church/assets/og-image.png';
+$ogImageType = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif'][strtolower(pathinfo((string) parse_url($ogImage, PHP_URL_PATH), PATHINFO_EXTENSION))] ?? '';
+$ogImageAlt = $book ? $title . ' 書封' : '屬靈共同書目';
 $ogUrl = 'https://books.zh.church/book/' . $id;
 ?>
 <!DOCTYPE html>
@@ -187,12 +194,17 @@ $ogUrl = 'https://books.zh.church/book/' . $id;
 <meta property="og:title" content="<?= e($title) ?>">
 <meta property="og:description" content="<?= e($desc) ?>">
 <meta property="og:url" content="<?= e($ogUrl) ?>">
-<?php if ($book && $book['cover_url']): ?>
-<meta property="og:image" content="<?= e($book['cover_url']) ?>">
-<?php else: ?>
-<meta property="og:image" content="https://books.zh.church/assets/og-image.png">
+<meta property="og:image" content="<?= e($ogImage) ?>">
+<?php if (str_starts_with($ogImage, 'https://')): ?>
+<meta property="og:image:secure_url" content="<?= e($ogImage) ?>">
 <?php endif; ?>
+<?php if ($ogImageType !== ''): ?>
+<meta property="og:image:type" content="<?= e($ogImageType) ?>">
+<?php endif; ?>
+<meta property="og:image:alt" content="<?= e($ogImageAlt) ?>">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="<?= e($ogImage) ?>">
+<meta name="twitter:image:alt" content="<?= e($ogImageAlt) ?>">
 <link rel="canonical" href="<?= e($ogUrl) ?>">
 <link rel="icon" type="image/svg+xml" href="/assets/logo-books.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png">
