@@ -31,6 +31,7 @@ DELETE FROM book_category_locks WHERE category_id = @cid AND reason LIKE '職場
 SELECT 'locks_deleted', ROW_COUNT();
 
 SELECT 'still_in_cat', COUNT(*) FROM books WHERE category_id = @cid;
+SELECT 'still_in_cat_id', book_id FROM books WHERE category_id = @cid ORDER BY book_id;
 DELETE FROM categories WHERE category_id = @cid AND NOT EXISTS (SELECT 1 FROM books WHERE category_id = @cid);
 SELECT 'category_deleted', ROW_COUNT();
 DELETE FROM schema_migrations WHERE version = '2026-12-24_workplace_category.sql';
