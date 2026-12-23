@@ -29,7 +29,18 @@ t('每個收得進來的來源都有平台名（漏登 import 會中止）', arr
   json_encode(array_values(array_diff(array_keys(SOURCE_CURRENCY), array_keys(SOURCE_PLATFORM)))));
 t('既有來源幣別沒動（抽 4 個）', SOURCE_CURRENCY['logos'] === 'HKD' && SOURCE_CURRENCY['akow'] === 'USD'
   && SOURCE_CURRENCY['methodist'] === 'MYR' && SOURCE_CURRENCY['ccsg'] === 'SGD');
-t('封面轉存清單有 tecman', str_contains((string) file_get_contents(__DIR__ . '/covers_to_r2.php'), "'ccsg', 'tecman']"));
+t('封面轉存清單有 tecman', str_contains((string) file_get_contents(__DIR__ . '/covers_to_r2.php'), "'ccsg', 'tecman'"));
+echo "── 登記表：cciusa（休士頓證主，Asana 1221580746915272）\n";
+t('cciusa 幣別 USD（--source=cciusa 進白名單）', (SOURCE_CURRENCY['cciusa'] ?? null) === 'USD');
+t('cciusa 平台名「休士頓證主」跟 book_detail.php 一字不差',
+  (SOURCE_PLATFORM['cciusa'] ?? null) === '休士頓證主'
+  && str_contains((string) file_get_contents(dirname(__DIR__) . '/app/lib/book_detail.php'), "'cciusa' => '休士頓證主'"));
+t('cciusa 排序、後台標籤、地區、封面轉存都登記了',
+  str_contains((string) file_get_contents(dirname(__DIR__) . '/app/lib/book_detail.php'), "'cciusa' => 22, '休士頓證主' => 22")
+  && str_contains((string) file_get_contents(dirname(__DIR__) . '/public/admin/index.php'), "'cciusa' => '休士頓證主'")
+  && str_contains((string) file_get_contents(dirname(__DIR__) . '/public/api/index.php'), "'cciusa' => '美國'")
+  && str_contains((string) file_get_contents(__DIR__ . '/covers_to_r2.php'), "'tecman', 'cciusa']"));
+t('爬蟲 SOURCE 跟登記代碼一致', str_contains((string) file_get_contents(dirname(__DIR__) . '/crawler/cciusa_crawler.py'), 'SOURCE = "cciusa"'));
 
 echo "── 同一個商品多列只取最新（tecman）\n";
 $u1 = 'https://www.tecman.com.sg/product-page/a';

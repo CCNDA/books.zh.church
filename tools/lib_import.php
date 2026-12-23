@@ -30,6 +30,8 @@ const SOURCE_CURRENCY = [
     'btproduct'  => 'HKD', 'bappress' => 'HKD',
     // 美國
     'akow'       => 'USD', 'ustiendao' => 'USD',
+    // 美國(休士頓證主 cc-us.org,2026-12-24;小霏爬蟲 crawler/cciusa_crawler.py,Asana 1221580746915272)
+    'cciusa'     => 'USD',
     // 馬來西亞(衛理書房,砂拉越;既有行為即 MYR 標價但先前落 TWD,一併更正)
     'methodist'  => 'MYR',
     // 新加坡(新加坡證主 cc-sg.org,2026-12)
@@ -62,6 +64,8 @@ const SOURCE_PLATFORM = [
     'ccsg' => '新加坡證主',
     // 新加坡 Tecman(2026-12-24;與 tecman_links.php TECMAN_PLATFORM 同名)
     'tecman' => 'Tecman 書房(新加坡)',
+    // 美國休士頓(2026-12-18 熊叔叔「4家都開」;名稱「地名＋證主」與新加坡證主一致,小芯 12/20;Asana 1221580746915272)
+    'cciusa' => '休士頓證主',
 ];
 
 /**

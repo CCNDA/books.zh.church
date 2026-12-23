@@ -26,6 +26,11 @@ declare(strict_types=1);
  *   php tools/import.php --file=crawler/data/cosmiccare_books.jsonl --source=cosmiccare
  *   php tools/import.php --file=crawler/data/mezu_books.jsonl      --source=mezu
  *   php tools/import.php --file=crawler/data/tecman_books.jsonl    --source=tecman
+ *   php tools/import.php --file=crawler/data/cciusa_books.jsonl    --source=cciusa
+ *
+ * cciusa(休士頓證主,美國,2026-12-24):WooCommerce Store API,爬蟲依 pid 去重(一個商品一列),
+ * 簡體書已在爬蟲端轉繁、原文存 hans;購書連結標「休士頓證主」,不分簡繁(同 ccsg)。
+ * 每日排程先不加(同 tecman):正式庫第一次全量匯入、數字核過之後,再決定要不要進 crawler/daily_new.sh。
  *
  * tecman(Tecman 書房,新加坡,2026-12-24):Wix 站,爬蟲每個 lastmod 寫一列 → 同一個商品網址
  * 只取最新那列(lib_import.php imp_lines)。商品名多是拼音、沒有中文書名的紀錄標 needs_zh_title,

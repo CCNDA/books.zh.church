@@ -27,7 +27,8 @@ const BUY_PLATFORM_LABELS = ['campus' => '校園書房', 'logos' => '基道 Book
                              'rockhouse' => '海天書樓',     // 香港,v1.16.0(先登錄備用)
                              'ustiendao' => '天道北美網路書房',  // 美國,北美購書管道(2026-11)
                              'tecman' => 'Tecman 書房(新加坡)',  // 新加坡,只補幾十本中文書的購書連結(2026-12,tools/tecman_links.php)
-                             'ccsg' => '新加坡證主'];         // 新加坡,cc-sg.org(2026-12,熊叔叔 12/18「4家都開」;Asana 1221584442428995)
+                             'ccsg' => '新加坡證主',          // 新加坡,cc-sg.org(2026-12,熊叔叔 12/18「4家都開」;Asana 1221584442428995)
+                             'cciusa' => '休士頓證主'];       // 美國,cc-us.org(2026-12,同上「4家都開」;Asana 1221580746915272)
 
 /**
  * 版本列的來源名稱(Asana 1221429119431127,小布 12/12 審 PR #43 建議一):
@@ -84,7 +85,8 @@ const BUY_PLATFORM_ORDER  = ['campus' => 1, '校園書房' => 1, 'logos' => 2, '
                              'rockhouse' => 18, '海天書樓' => 18,
                              'ustiendao' => 19, '天道北美網路書房' => 19,
                              'tecman' => 20, 'Tecman 書房(新加坡)' => 20,
-                             'ccsg' => 21, '新加坡證主' => 21];
+                             'ccsg' => 21, '新加坡證主' => 21,
+                             'cciusa' => 22, '休士頓證主' => 22];
 
 function book_detail(int $id): ?array
 {
