@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
 const m = html.match(/function seoSync\(\)\{[\s\S]*?\n\}\n/);
 if (!m) { console.error('找不到 seoSync()'); process.exit(1); }
 
