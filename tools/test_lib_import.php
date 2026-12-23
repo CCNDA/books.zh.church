@@ -121,6 +121,28 @@ $cases = [
     '某出版社 裝訂：平裝' => '某出版社',
     '某出版社 頁數∶ 320' => '某出版社',
 ];
+// 12/24 小布審 PR #80:跨測試案例(與 tools/test_methodist_publisher.py 同一批)
+$cases += [
+    '群言出版社 印刷时间：2014-01' => '群言出版社',
+    '新星出版社 出品方: 理想国' => '新星出版社',
+    '某出版社 丛书名：新知文库' => '某出版社',
+    '某出版社 叢書名：聖經研究' => '某出版社',
+    '某出版社 出版年份：2014' => '某出版社',
+    '某出版社 开度：16开' => '某出版社',
+    '某出版社 isbn: 9787100000000' => '某出版社',
+    '某出版社 ISBN13：9787100000000' => '某出版社',
+    '某出版社 ISBN-13: 9787100000000' => '某出版社',
+    "某出版社 定價\u{FE55}NT$300" => '某出版社',
+    "某出版社\u{00A0}出版年：2020" => '某出版社',
+    '某出版社 作者：某人' => '某出版社',
+    '某出版社 尺寸：21cm' => '某出版社',
+    '浸信會出版社貨號：B11R125分類：本社書籍, 新標點和合本' => '浸信會出版社',
+];
+// 共用標籤表:每個標籤接冒號都要切
+foreach (preg_split('/\R/u', trim(file_get_contents(__DIR__ . '/pub_tail_labels.txt'))) as $lab) {
+    if ($lab === '' || $lab[0] === '#') continue;
+    $cases["某出版社 {$lab}：x"] = '某出版社';
+}
 foreach ($cases as $in => $want) {
     [$got, $cut] = imp_clean_publisher($in);
     t("「{$in}」→「{$want}」", $got === $want && $cut === true, "got={$got}");
@@ -128,10 +150,19 @@ foreach ($cases as $in => $want) {
 foreach (['志德印刷', '校園書房出版社', 'Editor: Geoffrey W. Bromiley', '道聲出版社', 'ISBN出版社',
           '出版年：2020', '甲 出版年：2020', '中國 ISBN 中心',
           '研道社：聖經研究及應用中心', '人 光 出 版 社', '提攜文創(供應商:前程出版社)', '裝訂廠出版社',
-          '出版日：2020', '某出版社 裝訂', 'Editors: E. P. Sanders et al.', '書號出版社', '甲書號：1'] as $keep) {
+          '出版日：2020', '某出版社 裝訂', 'Editors: E. P. Sanders et al.', '書號出版社', '甲書號：1',
+          // 小布 12/24 誤砍探針(社名含標籤字、後面沒冒號)
+          '中華福音神學院出版社', '天恩出版社', '主流出版', '中國出版年鑑社', '橄欖書系出版', '福音證主協會發行部',
+          '基督教叢書社', '開度文化', '平定價書局', '出版日報社', '作者出版社', '中國ISBN中心', '出品方文化'] as $keep) {
     [$got, $cut] = imp_clean_publisher($keep);
     t("不動「{$keep}」", $got === $keep && $cut === false, "got={$got}");
 }
+$shared = array_values(array_filter(preg_split('/\R/u', trim(file_get_contents(__DIR__ . '/pub_tail_labels.txt'))),
+    fn($l) => $l !== '' && $l[0] !== '#'));
+$mine = IMP_PUB_TAIL_LABELS;
+sort($shared); sort($mine);
+t('IMP_PUB_TAIL_LABELS 與 pub_tail_labels.txt 完全一致', $shared === $mine,
+  '多:' . implode(',', array_diff($mine, $shared)) . ' 少:' . implode(',', array_diff($shared, $mine)));
 t('null 照回 null', imp_clean_publisher(null) === [null, false]);
 
 echo "\n通過 {$ok}、失敗 {$bad}\n";
