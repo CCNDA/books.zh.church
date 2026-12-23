@@ -256,7 +256,8 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
     <a href="/book/<?= (int) $editing['book_id'] ?>" target="_blank" rel="noopener" style="font-size:.86rem;font-weight:400">前台書目頁 ↗</a>
   </h3>
   <p class="meta">來源：<?= e($editing['source'] ?: '—') ?> ・ ISBN13：<?= e($editing['isbn13'] ?: '—') ?> ・ 最後更新：<?= e($editing['updated_at']) ?></p>
-  <p class="meta">註：本頁編修 <code>books</code> 平面欄位與上下架狀態；人名關聯（<code>book_persons</code>）與重複書合併仍由維運工具處理。</p>
+  <p class="meta">前台顯示（唯讀）：作者「<?= e($editing['author'] ?: '—') ?>」・譯者「<?= e($editing['translator'] ?: '—') ?>」・出版社「<?= e($editing['publisher'] ?: '—') ?>」・出版日「<?= e($editing['publish_date'] ?: '—') ?>」</p>
+  <p class="meta">註：作者／譯者／出版社／出版日由正規化表（<code>book_persons</code>／<code>editions</code>／<code>publishers</code>）優先決定，本頁僅供唯讀檢視（避免只改 <code>books</code> 平面欄造成前台不同步）；正規化資料編修與重複書合併另行處理。</p>
 
   <form method="post" action="?id=<?= (int) $editing['book_id'] ?><?= $q !== '' ? '&amp;q=' . e(rawurlencode($q)) : '' ?><?= $status !== 'all' ? '&amp;status=' . e(rawurlencode($status)) : '' ?><?= $page > 1 ? '&amp;p=' . $page : '' ?>">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
@@ -275,22 +276,6 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
     </div>
 
     <div class="grid">
-      <div class="fg">
-        <label for="f-author">作者（多人以、分隔）</label>
-        <input id="f-author" name="author" type="text" maxlength="255" value="<?= e($v['author'] ?? '') ?>">
-      </div>
-      <div class="fg">
-        <label for="f-translator">譯者</label>
-        <input id="f-translator" name="translator" type="text" maxlength="255" value="<?= e($v['translator'] ?? '') ?>">
-      </div>
-      <div class="fg">
-        <label for="f-publisher">出版社（100 字內）</label>
-        <input id="f-publisher" name="publisher" type="text" maxlength="100" value="<?= e($v['publisher'] ?? '') ?>">
-      </div>
-      <div class="fg">
-        <label for="f-pubdate">出版日（YYYY、YYYY-MM 或 YYYY-MM-DD）</label>
-        <input id="f-pubdate" name="publish_date" type="text" maxlength="10" placeholder="例如 2025-06" value="<?= e($v['publish_date'] ?? '') ?>">
-      </div>
       <div class="fg">
         <label for="f-cat">主分類</label>
         <select id="f-cat" name="category_id">

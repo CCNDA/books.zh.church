@@ -4,14 +4,14 @@ declare(strict_types=1);
 /**
  * 後台：書目編修共用邏輯（M2-4；Asana 1218124616097280）。
  *
- * - 只改 books 平面欄位與上下架狀態（is_published = 0/1），絕不刪除任何書目列。
+ * - 只改 books 中直接決定前台顯示的欄位（title／subtitle／category_id／language／keywords／summary）與上下架狀態（is_published = 0/1），
+ *   絕不刪除任何書目列；作者／譯者／出版社／出版日由正規化關聯表優先決定，本頁僅唯讀檢視不寫入平面欄。
  * - 上架／下架異動同步寫入 nonbook_guard_log（與 public/admin/index.php 及 app/lib/publish_lock.php 同一套機制）。
  * - 儲存後同步更新該書的 books.search_key、books.search_text 與 book_search.search_key，讓前台搜尋立即反映。
  */
 
 const ADMIN_BOOK_EDIT_FIELDS = [
-    'title', 'subtitle', 'author', 'translator', 'publisher',
-    'publish_date', 'category_id', 'language', 'keywords', 'summary', 'is_published',
+    'title', 'subtitle', 'category_id', 'language', 'keywords', 'summary', 'is_published',
 ];
 
 const ADMIN_BOOK_DELIST_REASONS = [
@@ -24,7 +24,6 @@ const ADMIN_BOOK_DELIST_REASONS = [
 ];
 
 const ADMIN_BOOK_SEARCH_KEY_MAX = 1500;
-const ADMIN_BOOK_SUMMARY_SEARCH_MAX = 2000;
 
 /**
  * 從編號或書目網址取出 book_id（與 public/admin/index.php 的 parse_book_ids 同規則，避免誤抓網址主機數字）。
@@ -50,32 +49,8 @@ function admin_book_like_escape(string $s): string
     return addcslashes($s, '\\%_');
 }
 
-/** 驗證出版日（空值、YYYY、YYYY-MM 或 YYYY-MM-DD 真實日期）。 */
-function admin_book_valid_publish_date(string $s): bool
-{
-    if ($s === '') {
-        return true;
-    }
-    if (preg_match('/^(\d{4})$/', $s, $m)) {
-        $y = (int) $m[1];
-        return $y >= 1800 && $y <= 2100;
-    }
-    if (preg_match('/^(\d{4})-(\d{2})$/', $s, $m)) {
-        $y = (int) $m[1];
-        $mo = (int) $m[2];
-        return $y >= 1800 && $y <= 2100 && $mo >= 1 && $mo <= 12;
-    }
-    if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $s, $m)) {
-        $y = (int) $m[1];
-        $mo = (int) $m[2];
-        $d = (int) $m[3];
-        return $y >= 1800 && $y <= 2100 && checkdate($mo, $d, $y);
-    }
-    return false;
-}
-
 /**
- * 驗證並正規化後台書目編修表單資料。
+ * 驗證並正規化後台書目編修表單資料（不含由正規化表優先決定的作者／譯者／出版社／出版日）。
  *
  * @param array<string,mixed> $input
  * @param list<int> $validCategoryIds
@@ -94,13 +69,10 @@ function admin_book_validate_fields(array $input, array $validCategoryIds): arra
     }
 
     $optLimits = [
-        'subtitle'   => ['副書名', 255],
-        'author'     => ['作者', 255],
-        'translator' => ['譯者', 255],
-        'publisher'  => ['出版社', 100],
-        'language'   => ['語言', 50],
-        'keywords'   => ['關鍵字', 500],
-        'summary'    => ['書介', 10000],
+        'subtitle' => ['副書名', 255],
+        'language' => ['語言', 50],
+        'keywords' => ['關鍵字', 500],
+        'summary'  => ['書介', 10000],
     ];
     $clean = ['title' => $title];
     foreach ($optLimits as $key => [$label, $max]) {
@@ -110,12 +82,6 @@ function admin_book_validate_fields(array $input, array $validCategoryIds): arra
         }
         $clean[$key] = $v === '' ? null : $v;
     }
-
-    $pubDate = $str('publish_date');
-    if (!admin_book_valid_publish_date($pubDate)) {
-        $errors[] = '出版日格式需為 YYYY、YYYY-MM 或 YYYY-MM-DD（有效日期），或留空。';
-    }
-    $clean['publish_date'] = $pubDate === '' ? null : $pubDate;
 
     $catRaw = $str('category_id');
     if ($catRaw === '') {
@@ -201,14 +167,11 @@ function admin_book_build_search_fields(
             $parts[] = $v;
         }
     }
-    $searchKey = mb_substr(implode(' ', $parts), 0, ADMIN_BOOK_SEARCH_KEY_MAX, 'UTF-8');
+    $fullKey = implode(' ', $parts);
+    $searchKey = mb_substr($fullKey, 0, ADMIN_BOOK_SEARCH_KEY_MAX, 'UTF-8');
     $summary = trim((string) ($book['summary'] ?? ''));
-    if ($summary !== '') {
-        $summary = mb_substr($summary, 0, ADMIN_BOOK_SUMMARY_SEARCH_MAX, 'UTF-8');
-        $searchText = trim($searchKey . "\n\n" . $summary);
-    } else {
-        $searchText = $searchKey;
-    }
+    // 與 tools/build_search_text.php 一致：search_text = CONCAT_WS(' ', 完整 key, 完整 summary)
+    $searchText = implode(' ', array_filter([$fullKey, $summary], static fn (string $s): bool => $s !== ''));
     return [$searchKey, $searchText];
 }
 
@@ -285,21 +248,39 @@ function admin_book_search(PDO $pdo, string $q, string $status, int $page, int $
     ];
 }
 
-/** 載入單本書完整編修資料。 */
+/** 載入單本書完整編修資料（作者／譯者／出版社／出版日優先取 v_book_list 前台實際顯示值供唯讀檢視）。 */
 function admin_book_load(PDO $pdo, int $bookId): ?array
 {
     if ($bookId <= 0) {
         return null;
     }
-    $st = $pdo->prepare(
-        'SELECT b.book_id, b.title, b.subtitle, b.original_title, b.author, b.translator,
-                b.publisher, b.publish_date, b.isbn13, b.isbn10, b.category_id, b.language,
-                b.series, b.keywords, b.summary, b.source, b.is_published, b.created_at, b.updated_at,
-                c.name AS category_name
-           FROM books b
-           LEFT JOIN categories c ON c.category_id = b.category_id
-          WHERE b.book_id = :id'
-    );
+    if (admin_book_has_table($pdo, 'v_book_list')) {
+        $st = $pdo->prepare(
+            'SELECT b.book_id, b.title, b.subtitle, b.original_title,
+                    COALESCE(v.author, b.author) AS author,
+                    COALESCE(v.translator, b.translator) AS translator,
+                    COALESCE(v.publisher, b.publisher) AS publisher,
+                    COALESCE(v.publish_date, b.publish_date) AS publish_date,
+                    COALESCE(v.isbn13, b.isbn13) AS isbn13,
+                    b.isbn10, b.category_id, b.language,
+                    b.series, b.keywords, b.summary, b.source, b.is_published, b.created_at, b.updated_at,
+                    c.name AS category_name
+               FROM books b
+               LEFT JOIN v_book_list v ON v.book_id = b.book_id
+               LEFT JOIN categories c ON c.category_id = b.category_id
+              WHERE b.book_id = :id'
+        );
+    } else {
+        $st = $pdo->prepare(
+            'SELECT b.book_id, b.title, b.subtitle, b.original_title, b.author, b.translator,
+                    b.publisher, b.publish_date, b.isbn13, b.isbn10, b.category_id, b.language,
+                    b.series, b.keywords, b.summary, b.source, b.is_published, b.created_at, b.updated_at,
+                    c.name AS category_name
+               FROM books b
+               LEFT JOIN categories c ON c.category_id = b.category_id
+              WHERE b.book_id = :id'
+        );
+    }
     $st->execute([':id' => $bookId]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     return $row ?: null;
@@ -353,6 +334,9 @@ function admin_book_sync_publish_log(PDO $pdo, int $bookId, int $newPub, string 
 /** 同步單書的 books.search_key、books.search_text 與 book_search.search_key。 */
 function admin_book_sync_search(PDO $pdo, int $bookId, array $mergedBook): void
 {
+    // 與 tools/build_search_text.php 一致：先放寬 GROUP_CONCAT 上限，避免人名／ISBN 多的書在 1024 bytes 被靜默截斷
+    $pdo->exec('SET SESSION group_concat_max_len = 1000000');
+
     $persons = '';
     if (admin_book_has_table($pdo, 'book_persons') && admin_book_has_table($pdo, 'persons')) {
         $st = $pdo->prepare(
@@ -447,10 +431,6 @@ function admin_book_save(
             'UPDATE books
                 SET title = :title,
                     subtitle = :subtitle,
-                    author = :author,
-                    translator = :translator,
-                    publisher = :publisher,
-                    publish_date = :publish_date,
                     category_id = :category_id,
                     language = :language,
                     keywords = :keywords,
@@ -460,10 +440,6 @@ function admin_book_save(
         )->execute([
             ':title'        => $clean['title'],
             ':subtitle'     => $clean['subtitle'],
-            ':author'       => $clean['author'],
-            ':translator'   => $clean['translator'],
-            ':publisher'    => $clean['publisher'],
-            ':publish_date' => $clean['publish_date'],
             ':category_id'  => $clean['category_id'],
             ':language'     => $clean['language'],
             ':keywords'     => $clean['keywords'],
