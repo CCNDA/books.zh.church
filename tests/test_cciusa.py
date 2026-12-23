@@ -37,7 +37,11 @@ check("出版日期", r.get("pub_date"), "2003-05")
 check("頁數只留數字", r.get("page_count"), "352")
 check("ISBN 從 sku 去掉 c", r.get("isbn"), "9789570491234")
 check("沒有出版社欄 → 用 brands", c.build(prod(brands=[{"name": "證主"}])).get("publisher_raw"), "證主")
-check("sku 不是 ISBN（c962…）→ 無 isbn", "isbn" in c.build(prod(sku="c9620001234")), False)
+check("sku 是香港 ISBN-10（c962…，檢查碼對）→ 轉 ISBN-13（小布 12/24）", c.build(prod(sku="c9627409898")).get("isbn"), "9789627409892")
+check("ISBN-10 檢查碼不對 → 無 isbn", "isbn" in c.build(prod(sku="c9620001234")), False)
+check("ISBN-13 檢查碼不對 → 無 isbn", "isbn" in c.build(prod(sku="c9789570491235")), False)
+check("978＋ISBN-10（尾碼 X）→ 重算成 ISBN-13", c.isbn_of("978962208107X"), "9789622081079")
+check("ISBN-10 尾碼 X", c.isbn_of("962208107X"), "9789622081079")
 
 print("簡轉繁（逐欄判斷 common.to_tw＋姓氏范；小布 12/24 審 PR #88 擋 1）")
 r = c.build(prod(name="(简) 不一样的宣教", short_description="x<br>作者：范浩沙<br>出版社：福音证主协会"))
@@ -62,6 +66,9 @@ check("(简) 簡體書名＋繁體品牌 → 書名照轉", r["title"], "不一�
 check("　原文留在 hans（含標記）", r["hans"]["title"], "(简) 不一样的宣教")
 r = c.build(prod(name="婚姻與家庭", short_description="x<br>作者：范德恩"))
 check("作者欄只有共用字＋范 → 仍是「范」、不進 hans", (r["authors_raw"], "hans" in r), ("范德恩", False))
+for raw, want in (("于中旻", "于中旻"), ("余也鲁", "余也魯"), ("游斌", "游斌"), ("约翰、余也鲁", "約翰、余也魯")):
+    check(f"姓氏「{raw[0] if raw[0] in '于余游' else raw[3]}」開頭不誤轉：{raw}", c.build(prod(name="书", short_description=f"x<br>作者：{raw}"))["authors_raw"], want)
+check("書名裡的「于」照轉（不套姓氏修正）", c.build(prod(name="关于祷告"))["title"], "關於禱告")
 check("范 修正只動人名開頭或分隔符後",
       c.fix_surname_fan("约翰、范浩沙", "約翰、範浩沙"), "約翰、范浩沙")
 check("書名裡的「模范」照轉「模範」（書名不套用）",
@@ -71,6 +78,8 @@ print("書名版本標記")
 check("開頭 (简)", c.strip_script_mark("(简) 活道：出埃及记")[0], "活道：出埃及记")
 check("開頭全形（簡）", c.strip_script_mark("（簡）真神？無神？")[0], "真神？無神？")
 check("結尾 (簡)", c.strip_script_mark("重軛(簡)")[0], "重軛")
+check("結尾 (简体字版)（小布 12/24）", c.strip_script_mark("标竿人生(简体字版)")[0], "标竿人生")
+check("開頭【简】（小布 12/24）", c.strip_script_mark("【简】活道")[0], "活道")
 check("書名本身的括號不動", c.strip_script_mark("(不)可能的復和")[0], "(不)可能的復和")
 check("非簡繁括號不動", c.strip_script_mark("十字架與己生命 (小冊子)")[0], "十字架與己生命 (小冊子)")
 

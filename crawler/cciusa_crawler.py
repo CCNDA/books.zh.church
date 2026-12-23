@@ -54,9 +54,9 @@ SOURCE = "cciusa"
 # 原本自己複製一份、用「整筆」判斷，簡體書名配繁體出版社時書名不轉（ccsg 也踩過，漏轉 70 本）。
 
 
-_MARK = r"[简簡繁](?:体|體|中文)?(?:版)?"
-_LEAD_MARK = re.compile(r"^\s*[（(]\s*" + _MARK + r"\s*[）)]\s*")
-_TAIL_MARK = re.compile(r"\s*[（(]\s*" + _MARK + r"\s*[）)]\s*$")
+_MARK = r"[简簡繁](?:体|體)?(?:字)?(?:中文)?(?:版)?"   # 也收「(简体字版)」（小布 12/24）
+_LEAD_MARK = re.compile(r"^\s*[（(【\[]\s*" + _MARK + r"\s*[）)】\]]\s*")
+_TAIL_MARK = re.compile(r"\s*[（(【\[]\s*" + _MARK + r"\s*[）)】\]]\s*$")
 
 
 def strip_script_mark(title: str) -> tuple[str, str | None]:
@@ -154,11 +154,29 @@ def parse_short_desc(sd: str) -> dict:
     return out
 
 
+def _isbn13_ok(s: str) -> bool:
+    return s.isdigit() and sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(s)) % 10 == 0
+
+
+def _isbn10_ok(s: str) -> bool:
+    if not re.fullmatch(r"\d{9}[\dX]", s):
+        return False
+    return sum((10 - i) * (10 if d == "X" else int(d)) for i, d in enumerate(s)) % 11 == 0
+
+
 def isbn_of(*cands: str | None) -> str | None:
+    """取 ISBN-13。檢查碼要對；ISBN-10（香港舊書 sku「c962…」）檢查碼對就轉成 978 開頭的 ISBN-13
+    （小布 12/24 審 PR #88：原本不驗檢查碼、不收 ISBN-10，5,300 件快取裡 c962 開頭 167 件）。"""
     for c in cands:
         s = re.sub(r"[^0-9Xx]", "", c or "").upper()
-        if len(s) == 13 and s[:3] in ("978", "979"):
+        if len(s) == 13 and s[:3] in ("978", "979") and _isbn13_ok(s):
             return s
+        if len(s) == 13 and s[:3] == "978" and _isbn10_ok(s[3:]):
+            s = s[3:]   # 店家把 978 接在 ISBN-10（含尾碼 X）前面：「978962881012X」
+        if len(s) == 10 and _isbn10_ok(s):
+            body = "978" + s[:9]
+            chk = (10 - sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(body)) % 10) % 10
+            return body + str(chk)
     return None
 
 

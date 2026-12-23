@@ -273,6 +273,10 @@ def looks_hans(s: str | None) -> bool:
     return bool(_CC and s and _T2S.convert(s) == s and _CC.convert(s) != s)
 
 
+# 簡體原文 → OpenCC 會轉錯的繁體；人名開頭是姓時改回（小布 12/24 審 PR #88：于中旻→於中旻、余也鲁→餘也魯、游斌→遊斌）
+_SURNAME_KEEP = {"范": "範", "于": "於", "余": "餘", "游": "遊"}
+
+
 def fix_surname_fan(orig: str, conv: str) -> str:
     """人名開頭的「范」不可轉「範」(OpenCC s2t／s2tw／s2twp／s2hk 都會轉錯)。
     用簡體原文判斷:原文該位置是「范」、且在欄首或分隔符後,轉完變「範」才改回。
@@ -281,8 +285,8 @@ def fix_surname_fan(orig: str, conv: str) -> str:
         return conv
     out = list(conv)
     for i, ch in enumerate(orig):
-        if ch == "范" and out[i] == "範" and (i == 0 or orig[i - 1] in _NAME_SEP):
-            out[i] = "范"
+        if _SURNAME_KEEP.get(ch) == out[i] and (i == 0 or orig[i - 1] in _NAME_SEP):
+            out[i] = ch
     return "".join(out)
 
 
