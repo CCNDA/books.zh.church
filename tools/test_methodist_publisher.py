@@ -5,7 +5,7 @@
   805  「甘肅人民美術出版社 原作名 : 比雪更白 出版年 : 2017-1」
   6313 「道風山基督教叢林出 版日期： 2006 年 3 月」（商品頁把「出版日期」斷開）
 另加正式資料裡出現過的其他標籤字串，以及原本正常的寫法（不能被新標籤切壞）。"""
-import gzip, pathlib, sys
+import gzip, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "crawler"))
@@ -59,7 +59,24 @@ cases = [
     ("出版社：上海辭書 出版時間：2021-04-01 印刷時間：2021-04-01 包裝：平裝", "上海辭書", "2021-04-01"),
     ("出版社：某出版社 印刷日期：2020-01 裝幀：精裝", "某出版社", None),
     ("出版社：某出版社 装订：平装", "某出版社", None),
+    # 12/24 小布審 PR #80：跨測試案例（與 tools/test_lib_import.php 同一批）
+    ("出版社：群言出版社 印刷时间：2014-01", "群言出版社", None),
+    ("出版社：新星出版社 出品方: 理想国", "新星出版社", None),
+    ("出版社：某出版社 丛书名：新知文库", "某出版社", None),
+    ("出版社：某出版社 叢書名：聖經研究", "某出版社", None),
+    ("出版社：某出版社 出版年份：2014", "某出版社", None),
+    ("出版社：某出版社 isbn: 9787100000000", "某出版社", None),
+    ("出版社：某出版社 ISBN13：9787100000000", "某出版社", None),
+    ("出版社：某出版社 ISBN-13: 9787100000000", "某出版社", None),
+    ("出版社：某出版社 定價\ufe55NT$300", "某出版社", None),
+    ("出版社：某出版社\u00a0出版年：2020", "某出版社", "2020"),
+    ("出版社：浸信會出版社貨號：B11R125分類：本社書籍", "浸信會出版社", None),
 ]
+# 共用標籤表（tools/pub_tail_labels.txt，PR #78 匯入端同一份）：每個標籤接冒號都要切開出版社
+for lab in (ROOT / "tools" / "pub_tail_labels.txt").read_text(encoding="utf-8").split("\n"):
+    lab = lab.strip()
+    if lab and not lab.startswith("#"):
+        cases.append((f"出版社：某出版社 {lab}：x", "某出版社", None))
 for text, pub, pd in cases:
     d = m.parse_detail_panel(text)
     check(f"{pub[:12]} 出版社", d.get("publisher_page"), pub)
@@ -80,6 +97,20 @@ check("「裝訂方式」照常進 binding（不被「裝訂」切短）", d.get
 check("「印刷方式」照常", d.get("print_method"), "黑白")
 d = m.parse_detail_panel("出版社：中國年鑑出版社 出版日期：2020")
 check("出版社名稱裡有「年」不被切（沒接冒號）", d.get("publisher_page"), "中國年鑑出版社")
+
+print("誤砍探針（社名含標籤字、後面沒冒號，小布 12/24）")
+for name in ["中華福音神學院出版社", "校園書房出版社", "道聲出版社", "天恩出版社", "主流出版", "中國出版年鑑社",
+             "橄欖書系出版", "福音證主協會發行部", "基督教叢書社", "開度文化", "平定價書局", "出版日報社",
+             "作者出版社", "中國ISBN中心", "出品方文化", "裝訂廠出版社"]:
+    d = m.parse_detail_panel(f"出版社：{name} 出版日期：2020-01-01")
+    check(f"不切「{name}」", d.get("publisher_page"), name)
+
+print("標籤清單與共用基準檔一致")
+shared = {l.strip() for l in (ROOT / "tools" / "pub_tail_labels.txt").read_text(encoding="utf-8").split("\n")
+          if l.strip() and not l.strip().startswith("#")}
+alts = set(re.sub(r"\\s\*", "", m._DETAIL_SPLIT.pattern.split("(", 1)[1].rsplit(")", 1)[0]
+                  .replace("(?i:ISBN)(?:-?1[03])?", "ISBN")).replace("\n", "").split("|")) - {""}
+check("_DETAIL_SPLIT 標籤＝pub_tail_labels.txt", (sorted(alts - shared), sorted(shared - alts)), ([], []))
 
 print("\n全部通過" if not fail else f"\n有 {fail} 條不過")
 sys.exit(1 if fail else 0)
