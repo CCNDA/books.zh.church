@@ -91,6 +91,11 @@ check("繁體書名配簡體作者 → 作者照轉、is_hans False", (r["author
 r = c.build(prod(name="壞鬼比喻：馬太福音篇", short_description="x<br>譯者：曾景恒"))
 check("繁體書名配簡體譯者 → is_hans False", r["is_hans"], False)
 check("書名裡的「里」照轉（只套人名欄）", c.build(prod(name="家里的祷告"))["title"], "家裡的禱告")
+r = c.build(prod(name="书", short_description="x<br>出版社：台湾福音书房"))
+check("出版社「台」不轉「臺」：台湾福音书房", r["publisher_raw"], "台灣福音書房")
+check("人名「朱台深」不變", c.build(prod(name="书", short_description="x<br>作者：朱台深"))["authors_raw"], "朱台深")
+r = c.build(prod(name="台上台下Easy Talk"))
+check("書名「台上台下」不變、is_hans False", (r["title"], r["is_hans"]), ("台上台下Easy Talk", False))
 
 print("書名版本標記")
 check("開頭 (简)", c.strip_script_mark("(简) 活道：出埃及记")[0], "活道：出埃及记")
