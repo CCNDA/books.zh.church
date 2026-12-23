@@ -19,6 +19,11 @@
 - merge_duplicate_books.php：合併時鎖定改掛主檔（主檔已鎖以主檔為準、衝突印一行）
 - 資料：新增分類 U「職場工作」，小霏書單 778 本掛上並寫進人工分類表（2026-12-24_workplace_category.sql；還原 _undo.sql）
 
+### 首頁只篩一位作者／出版社時 canonical 指向作者頁／出版社頁（Asana 1221696867820294 GSC；PR #77 小布、小雙審過 608394）
+
+- public/index.html seoSync()：只剩單一 person／publisher、第 1 頁、沒有其他篩選時，canonical 改指 person.php?id=N／publisher.php?id=N；其餘照舊
+- tools/test_home_seo.js 12 項，掛進 CI
+
 ## [1.31.3] - 2026-12-24
 
 ### 書目頁版本資訊：購書管道版本沒有書名等主文字時，改顯示來源名稱
