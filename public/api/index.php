@@ -21,9 +21,10 @@ require dirname(__DIR__, 2) . '/app/lib/release.php';
 require dirname(__DIR__, 2) . '/app/lib/book_detail.php';
 require dirname(__DIR__, 2) . '/app/lib/entity_detail.php'; // 作者頁／出版社頁資料
 require dirname(__DIR__, 2) . '/app/lib/lang_group.php';   // LANG_GROUPS（語言篩選）
-require dirname(__DIR__, 2) . '/app/lib/member.php';       // M2-1 會員登入與 CSRF
-require dirname(__DIR__, 2) . '/app/lib/reviews.php';      // M2-3 評分與短評
-require dirname(__DIR__, 2) . '/app/lib/review_reports.php'; // M2-4 短評檢舉與自動隱藏
+require_once dirname(__DIR__, 2) . '/app/lib/member.php';       // M2-1 會員登入與 CSRF
+require_once dirname(__DIR__, 2) . '/app/lib/shelves.php';      // M2-2 我的書庫
+require_once dirname(__DIR__, 2) . '/app/lib/reviews.php';      // M2-3 評分與短評
+require_once dirname(__DIR__, 2) . '/app/lib/review_reports.php'; // M2-4 短評檢舉與自動隱藏
 
 /**
  * 購書平台顯示名與排序(新增來源時在此擴充即可;platform 代碼由匯入器寫入
@@ -120,6 +121,24 @@ try {
     }
     if ($method === 'POST' && preg_match('#^/reviews/(\d+)/report$#', $path, $m)) {
         post_review_report((int) $m[1]);
+    }
+    if ($method === 'GET' && $path === '/me/books') {
+        get_me_books();
+    }
+    if ($method === 'GET' && preg_match('#^/me/books/(\d+)$#', $path, $m)) {
+        get_me_book((int) $m[1]);
+    }
+    if ($method === 'PUT' && preg_match('#^/me/books/(\d+)$#', $path, $m)) {
+        put_me_book((int) $m[1]);
+    }
+    if ($method === 'DELETE' && preg_match('#^/me/books/(\d+)$#', $path, $m)) {
+        delete_me_book((int) $m[1]);
+    }
+    if ($method === 'PUT' && $path === '/me/shelf') {
+        put_me_shelf();
+    }
+    if ($method === 'GET' && preg_match('#^/members/(\d+)/books$#', $path, $m)) {
+        get_member_books((int) $m[1]);
     }
     if ($method === 'GET' && preg_match('#^/books/(\d+)$#', $path, $m)) {
         get_book((int) $m[1]);
@@ -740,7 +759,6 @@ function get_book(int $id): never
     }
     json_data($book);
 }
-
 // ── M2-3 評分與短評端點（Asana 1218125899210184）────────────────────────
 
 function json_review_error(string $code, string $message, int $status = 400): never
@@ -902,4 +920,183 @@ function post_review_report(int $reviewId): never
     }
     // 依規格不告訴檢舉人是否觸發自動隱藏或是否重複計數
     json_data(['ok' => true]);
+}
+
+// ── M2-2 會員書庫端點（Asana 1218125899197458）────────────────────────────
+
+function json_shelf_error(string $code, string $message, int $status = 400): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['error' => ['code' => $code, 'message' => $message]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function shelf_read_json_body(): array
+{
+    $raw = file_get_contents('php://input');
+    $decoded = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+    return is_array($decoded) ? $decoded : [];
+}
+
+function shelf_require_member(array $body, bool $needCsrf = true): array
+{
+    header_remove('Access-Control-Allow-Origin');
+    header('Cache-Control: no-store');
+    $m = member_current();
+    if (!$m) {
+        json_shelf_error('unauthorized', '請先登入會員', 401);
+    }
+    if ($needCsrf) {
+        $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+        $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+        if ($origin !== '' && $host !== '' && !in_array($origin, ["https://{$host}", "http://{$host}"], true)) {
+            json_shelf_error('origin_invalid', '來源網域不符', 403);
+        }
+        $tok = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($body['csrf'] ?? ''));
+        $expected = (string) ($_SESSION['csrf'] ?? '');
+        if ($tok === '' || $expected === '' || !hash_equals($expected, $tok)) {
+            json_shelf_error('csrf_invalid', '安全驗證失效，請重新整理頁面後再試', 403);
+        }
+    }
+    return $m;
+}
+
+function shelf_handle_pdo_missing(PDOException $e): never
+{
+    if ((string) $e->getCode() === '42S02' || (string) $e->getCode() === '42S22') {
+        json_shelf_error('unavailable', '書庫功能尚未啟用', 503);
+    }
+    throw $e;
+}
+
+/** GET /api/me/books?state=want|reading|read&page=N */
+function get_me_books(): never
+{
+    $m = shelf_require_member([], false);
+    $mid = (int) $m['member_id'];
+    $rawState = (string) ($_GET['state'] ?? '');
+    if ($rawState !== '' && shelf_valid_state($rawState) === null) {
+        json_shelf_error('bad_state', '狀態只能為 want（想讀）、reading（在讀）或 read（已讀）', 400);
+    }
+    $state = $rawState !== '' ? $rawState : 'want';
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    try {
+        $res = shelf_list_books(db(), $mid, $state, $page, SHELF_PER_PAGE, true);
+        $settings = shelf_get_settings(db(), $mid);
+    } catch (PDOException $e) {
+        shelf_handle_pdo_missing($e);
+    }
+    $res['shelf'] = [
+        'public'    => $settings ? $settings['public'] : false,
+        'indexable' => $settings ? $settings['indexable'] : true,
+    ];
+    $res['csrf'] = (string) ($_SESSION['csrf'] ?? '');
+    json_data($res);
+}
+
+/** GET /api/me/books/{id} — 書目頁每次都會問；未登入回 200 {login:false}，且不對匿名訪客寫入 session cookie */
+function get_me_book(int $bookId): never
+{
+    header_remove('Access-Control-Allow-Origin');
+    header('Cache-Control: no-store');
+    if (!isset($_COOKIE['books_member'])) {
+        json_data(['login' => false, 'state' => null]);
+    }
+    $m = member_current();
+    if (!$m) {
+        json_data(['login' => false, 'state' => null]);
+    }
+    try {
+        $state = shelf_get_book_state(db(), (int) $m['member_id'], $bookId);
+    } catch (PDOException $e) {
+        shelf_handle_pdo_missing($e);
+    }
+    json_data([
+        'login' => true,
+        'state' => $state,
+        'csrf'  => (string) ($_SESSION['csrf'] ?? ''),
+    ]);
+}
+
+/** PUT /api/me/books/{id} — {state: want|reading|read} */
+function put_me_book(int $bookId): never
+{
+    $body = shelf_read_json_body();
+    $m = shelf_require_member($body, true);
+    $mid = (int) $m['member_id'];
+    if (!shelf_rate_limit($mid)) {
+        json_shelf_error('rate_limited', '每小時變更書庫次數已達上限，請稍後再試', 429);
+    }
+    try {
+        $res = shelf_set_book_state(db(), $mid, $bookId, $body['state'] ?? null);
+    } catch (PDOException $e) {
+        shelf_handle_pdo_missing($e);
+    }
+    if (!$res['ok']) {
+        json_shelf_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+/** DELETE /api/me/books/{id} — 移出書庫 */
+function delete_me_book(int $bookId): never
+{
+    $body = shelf_read_json_body();
+    $m = shelf_require_member($body, true);
+    $mid = (int) $m['member_id'];
+    if (!shelf_rate_limit($mid)) {
+        json_shelf_error('rate_limited', '每小時變更書庫次數已達上限，請稍後再試', 429);
+    }
+    try {
+        $res = shelf_remove_book(db(), $mid, $bookId);
+    } catch (PDOException $e) {
+        shelf_handle_pdo_missing($e);
+    }
+    if (!$res['ok']) {
+        json_shelf_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+/** PUT /api/me/shelf — {public: bool, indexable?: bool} */
+function put_me_shelf(): never
+{
+    $body = shelf_read_json_body();
+    $m = shelf_require_member($body, true);
+    $mid = (int) $m['member_id'];
+    if (!shelf_rate_limit($mid)) {
+        json_shelf_error('rate_limited', '每小時變更書庫次數已達上限，請稍後再試', 429);
+    }
+    $public = $body['public'] ?? null;
+    $indexable = array_key_exists('indexable', $body) ? $body['indexable'] : null;
+    try {
+        $res = shelf_update_settings(db(), $mid, $public, $indexable);
+    } catch (PDOException $e) {
+        shelf_handle_pdo_missing($e);
+    }
+    if (!$res['ok']) {
+        json_shelf_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+/** GET /api/members/{member_id}/books?state=...&page=N — 公開書庫（未公開或不存在一律 404） */
+function get_member_books(int $memberId): never
+{
+    $rawState = (string) ($_GET['state'] ?? '');
+    if ($rawState !== '' && shelf_valid_state($rawState) === null) {
+        json_shelf_error('bad_state', '狀態只能為 want（想讀）、reading（在讀）或 read（已讀）', 400);
+    }
+    $state = $rawState !== '' ? $rawState : 'want';
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    try {
+        $view = shelf_public_view(db(), $memberId, $state, $page, SHELF_PER_PAGE);
+    } catch (PDOException $e) {
+        shelf_handle_pdo_missing($e);
+    }
+    if ($view === null) {
+        json_shelf_error('not_found', '找不到這個書庫', 404);
+    }
+    json_data($view);
 }

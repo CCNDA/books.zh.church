@@ -199,6 +199,9 @@ if ($hasCatLocks) {
     $stLockDel  = $pdo->prepare('DELETE FROM book_category_locks WHERE book_id = :d');
     $stLockCat  = $pdo->prepare('UPDATE books SET category_id = :cid WHERE book_id = :id');
 }
+// 會員書庫（M2-2；Asana 1218125899197458）：合併重複書時把 member_books 搬到主檔（同一會員兩本都有時留 updated_at 較新者）；表未建時略過
+require_once dirname(__DIR__) . '/app/lib/shelves.php';
+$hasMemberBooks = shelf_table_exists($pdo, 'member_books');
 // 轉址表不在就不合併:併了卻沒記轉址,舊網址會變 404(先跑 database/migrations/2026-10-20_book_redirects.sql)
 if (!$pdo->query("SHOW TABLES LIKE 'book_redirects'")->fetchColumn()) {
     fwrite(STDERR, "找不到 book_redirects 表,先跑 database/migrations/2026-10-20_book_redirects.sql 再合併\n"); exit(1);
@@ -264,6 +267,9 @@ foreach ($plans as [$p, $dups]) {
             }
             $stLockMove->execute([':p' => (int) $p['book_id'], ':d' => $d, ':d2' => (string) $d]);
             $stLockDel->execute([':d' => $d]);
+        }
+        if ($hasMemberBooks) {
+            shelf_merge_book($pdo, (int) $p['book_id'], $d);
         }
         $stDelBook->execute([':id' => $d]);   // 殘餘撞鍵列由 FK CASCADE 清掉
         $stRedirFlat->execute([':p' => (int) $p['book_id'], ':d' => $d]);

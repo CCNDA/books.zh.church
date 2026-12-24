@@ -1,8 +1,9 @@
 <?php
 declare(strict_types=1);
-// 我的帳號：暱稱、頭像、我的短評、登出、刪除帳號（M2-1／M2-3）。登出、刪除都只收 POST＋CSRF。
-require dirname(__DIR__) . '/app/lib/member.php';
-require dirname(__DIR__) . '/app/lib/reviews.php';
+// 我的帳號：暱稱、頭像、我的書庫、我的短評、登出、刪除帳號（M2-1／M2-2／M2-3）。登出、刪除都只收 POST＋CSRF。
+require_once dirname(__DIR__) . '/app/lib/member.php';
+require_once dirname(__DIR__) . '/app/lib/shelves.php';
+require_once dirname(__DIR__) . '/app/lib/reviews.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex');
@@ -47,6 +48,14 @@ try {
 } catch (Throwable $ex) {
     $myReviews = []; // 資料表尚未建立時不影響帳號頁
 }
+$shelfCounts = null;
+try {
+    if (shelf_table_exists(db(), 'member_books')) {
+        $shelfCounts = shelf_counts(db(), (int) $m['member_id']);
+    }
+} catch (Throwable $ex) {
+    $shelfCounts = null;
+}
 ?>
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -85,6 +94,15 @@ label{display:block;margin:10px 0}
 <section class="card who" aria-label="我的資料">
   <?php if ($m['avatar_url']): ?><img src="<?= member_e($m['avatar_url']) ?>" alt=""><?php else: ?><div class="ph" aria-hidden="true"><?= member_e(mb_substr((string) $m['name'], 0, 1, 'UTF-8')) ?></div><?php endif; ?>
   <div><h1><?= member_e($m['name']) ?></h1><div class="note">用台灣聖經網帳號登入。暱稱和頭像跟著台灣聖經網，下次登入時更新。</div></div>
+</section>
+<section class="card" aria-labelledby="hShelf">
+  <h2 id="hShelf" style="font-size:1.05rem;margin:0 0 6px">我的書庫</h2>
+  <?php if ($shelfCounts !== null): ?>
+  <p class="note" style="margin:0 0 10px">共 <?= (int) $shelfCounts['total'] ?> 本（想讀 <?= (int) $shelfCounts['want'] ?>・在讀 <?= (int) $shelfCounts['reading'] ?>・已讀 <?= (int) $shelfCounts['read'] ?>）</p>
+  <?php else: ?>
+  <p class="note" style="margin:0 0 10px">管理你的想讀、在讀、已讀書單與公開設定。</p>
+  <?php endif; ?>
+  <p style="margin:0"><a href="/shelf.php">前往我的書庫 →</a></p>
 </section>
 <section class="card" aria-labelledby="hPriv">
   <h2 id="hPriv" style="font-size:1.05rem;margin:0 0 6px">本站存了什麼</h2>
