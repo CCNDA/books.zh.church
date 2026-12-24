@@ -20,6 +20,19 @@
 - 每日排程先不加（同 Tecman）：正式庫第一次全量匯入、數字核過後再決定
 - 使用者看得到的改變要等匯入正式庫以後才出現（書目頁多出「休士頓證主」購書連結、關於本站多一個來源）
 
+## [1.32.0] - 2026-12-24
+
+### 新分類「職場工作」＋人工分類表（Asana 1219443739920971；熊叔叔 12/21 TG 甲；PR #82 小布、小雙審過 ca32b79）
+
+- 新表 book_category_locks（人工分類）：17 支 apply_*_categories.php 遇到表上的書，瀏覽分類整段不動；classify_categories.php 選書排除（鎖定的書也不走非書下架判斷）
+- merge_duplicate_books.php：合併時鎖定改掛主檔（主檔已鎖以主檔為準、衝突印一行）
+- 資料：新增分類 U「職場工作」，小霏書單 778 本掛上並寫進人工分類表（2026-12-24_workplace_category.sql；還原 _undo.sql）
+
+### 首頁只篩一位作者／出版社時 canonical 指向作者頁／出版社頁（Asana 1221696867820294 GSC；PR #77 小布、小雙審過 608394）
+
+- public/index.html seoSync()：只剩單一 person／publisher、第 1 頁、沒有其他篩選時，canonical 改指 person.php?id=N／publisher.php?id=N；其餘照舊
+- tools/test_home_seo.js 12 項，掛進 CI
+
 ## [1.31.3] - 2026-12-24
 
 ### 書目頁版本資訊：購書管道版本沒有書名等主文字時，改顯示來源名稱
