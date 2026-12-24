@@ -106,6 +106,10 @@ $catSid = function (string $name) use (&$catSubjId, &$upSubjCat, $catCode, $pdo)
 $stats = []; $labelStats = []; $graceOnly = 0; $merged = 0; $multi = 0; $downs = 0; $done = 0;
 
 if (!$dry) $pdo->beginTransaction();
+// 人工分類（熊叔叔 12/21 TG 甲，Asana 1219443739920971）：表上的書整段分類都不動，只留各書房原生標籤
+require_once dirname(__DIR__) . '/app/lib/category_locks.php';
+$catLocked = category_locks($pdo);
+$catLockSkip = 0;
 foreach ($byBook as $bid => $d) {
     $isGraceOnly = ($d['source'] === 'grace');
     $isGraceOnly ? $graceOnly++ : $merged++;
@@ -135,16 +139,21 @@ foreach ($byBook as $bid => $d) {
     if ($dry) continue;
 
     $replace = $isGraceOnly || $overrideAll;
-    if ($replace) $delCat->execute([':b' => $bid]);
-    foreach ($mapped as $i => $name) {
-        $insBS->execute([':b' => $bid, ':s' => $catSid($name), ':w' => $i === 0 ? 10 : 5]);
+    if (isset($catLocked[$bid])) {
+        $catLockSkip++;
+    } else {
+        if ($replace) $delCat->execute([':b' => $bid]);
+        foreach ($mapped as $i => $name) {
+            $insBS->execute([':b' => $bid, ':s' => $catSid($name), ':w' => $i === 0 ? 10 : 5]);
+        }
+        if ($replace) $updBook->execute([':cid' => $cats[$primary], ':bid' => $bid]);
     }
-    if ($replace) $updBook->execute([':cid' => $cats[$primary], ':bid' => $bid]);
     if ($willDown) $downPub->execute([':bid' => $bid]);
 
     if (++$done % 500 === 0) { $pdo->commit(); $pdo->beginTransaction(); echo "  已處理 {$done}…\n"; }
 }
 if (!$dry && $pdo->inTransaction()) $pdo->commit();
+echo '人工分類鎖定（不動分類）：' . ($dry ? count(array_intersect_key($byBook, $catLocked)) . ' 本在本次對照內（試跑）' : $catLockSkip . ' 本') . "\n";
 
 // ── 報表 ───────────────────────────────────────────────────
 arsort($stats); arsort($labelStats);

@@ -15,7 +15,10 @@
    其他不認得的參數不算。日後加新的篩選參數，這裡跟 readUrl／writeUrl 要一起加。
    搜尋結果（q）→ noindex,follow（站內搜尋結果頁不該被收錄，連結照樣讓 Google 跟）。
    出版年（year_from／year_to）、來源書房（source）篩選（11/24 加）→ 也算進 canonical，同樣 noindex,follow（組合太多）。
-   語言（lang，11/26 加）同上。 */
+   語言（lang，11/26 加）同上。
+   只篩一位作者／一家出版社、第 1 頁（/?person=N、/?publisher=N）→ canonical 指向伺服器輸出的作者頁／出版社頁
+   （2026-12-23 小芯，Asana 1221696867820294：GSC 重複網頁與 404 驗證失敗；Googlebot 14 天抓 /?person= 7,118 次，
+   這種頁靠 JS 才有內容，已刪掉的作者也回 200 空清單被收錄；作者頁 person.php 有完整內容，刪掉的回 404）。 */
 function seoSync(){
   var p = new URLSearchParams(location.search), c = new URLSearchParams();
   var q = p.get("q"); if (q) c.set("q", q);
@@ -23,7 +26,9 @@ function seoSync(){
   var pg = parseInt(p.get("page") || "1", 10); if (pg > 1) c.set("page", String(pg));
   var l = document.querySelector('link[rel="canonical"]');
   if (!l) { l = document.createElement("link"); l.rel = "canonical"; document.head.appendChild(l); }
-  l.href = "https://books.zh.church/" + (c.toString() ? "?" + c.toString() : "");
+  var keys = Array.from(c.keys()), ent = keys.length === 1 && (keys[0] === "person" || keys[0] === "publisher") && /^[1-9][0-9]{0,9}$/.test(c.get(keys[0])) ? keys[0] : "";
+  l.href = ent ? "https://books.zh.church/" + ent + ".php?id=" + c.get(ent)
+               : "https://books.zh.church/" + (c.toString() ? "?" + c.toString() : "");
   var r = document.querySelector('meta[name="robots"]');
   if (q || p.get("year_from") || p.get("year_to") || p.get("source") || p.get("lang")) { if (!r) { r = document.createElement("meta"); r.name = "robots"; document.head.appendChild(r); } r.content = "noindex,follow"; }
   else if (r) r.remove();
@@ -239,7 +244,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 <nav class="pager" id="pager" aria-label="分頁"></nav>
 <!-- 頁尾廣告：同 app/lib/ads.php 的 ads_block()，改一邊要改另一邊；?v= 要等於 VERSION（tools/test_ad_slots.php 會檢查） -->
 <aside class="ad-foot" data-ads aria-label="廣告" hidden><p class="ad-lbl">廣告</p><div class="ad-row"></div></aside>
-<script src="/assets/ads.js?v=1.31.1"></script>
+<script src="/assets/ads.js?v=1.32.0"></script>
 
 <footer><div class="ft">
   <span style="display:inline-flex;align-items:center;gap:8px"><img class="ft-logo" src="/assets/logo-ccnda.png" alt="CCNDA">© 2026 <a href="https://www.ccnda.org" target="_blank" rel="noopener">中華基督教網路發展協會(CCNDA)</a></span>
@@ -247,7 +252,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 </div></footer>
 <script>fetch("/api/version").then(r=>r.ok?r.json():null).then(j=>{const v=j&&j.data&&j.data.version;if(v)document.getElementById("ftVer").textContent="v"+v;}).catch(()=>{});</script>
 
-<script src="/assets/lang.js?v=1.31.1"></script>
+<script src="/assets/lang.js?v=1.32.0"></script>
 <script>
 "use strict";
 const API = "/api";

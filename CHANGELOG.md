@@ -11,10 +11,45 @@
 
 ---
 
-## [未發布]
+## [未發布] 預定 1.33.0（排在 1.32.0 之後；版號、VERSION、首頁 ?v= 上線時再定）
+
+### 休士頓證主（cciusa）登記成匯入來源（只登記，資料匯入另跑）
+
+- tools/lib_import.php 登記 cciusa：幣別 USD、購書平台名「休士頓證主」，`import.php --source=cciusa` 可以跑（小霏爬蟲 PR #88；Asana 1221580746915272）
+- 書目頁購書連結排序、後台來源標籤、「關於本站」地區（美國）、封面轉存白名單一併登記
+- 每日排程先不加（同 Tecman）：正式庫第一次全量匯入、數字核過後再決定
+- 使用者看得到的改變要等匯入正式庫以後才出現（書目頁多出「休士頓證主」購書連結、關於本站多一個來源）
 
 ### 修正
 - 衛理爬蟲詳細資料切欄位比照匯入端兩道防護：「出版社／出版／初版」前面要有空白才切；前段有沒配對的左括號不切。「出版社：道聲出版社：台北」不再被截成「道聲」、「天道書樓(分類：神學)」不再截成「天道書樓(」（小霏第二審建議，Asana 1221801474622154）。
+
+## [1.32.0] - 2026-12-24
+
+### 新分類「職場工作」＋人工分類表（Asana 1219443739920971；熊叔叔 12/21 TG 甲；PR #82 小布、小雙審過 ca32b79）
+
+- 新表 book_category_locks（人工分類）：17 支 apply_*_categories.php 遇到表上的書，瀏覽分類整段不動；classify_categories.php 選書排除（鎖定的書也不走非書下架判斷）
+- merge_duplicate_books.php：合併時鎖定改掛主檔（主檔已鎖以主檔為準、衝突印一行）
+- 資料：新增分類 U「職場工作」，小霏書單 778 本掛上並寫進人工分類表（2026-12-24_workplace_category.sql；還原 _undo.sql）
+
+### 首頁只篩一位作者／出版社時 canonical 指向作者頁／出版社頁（Asana 1221696867820294 GSC；PR #77 小布、小雙審過 608394）
+
+- public/index.html seoSync()：只剩單一 person／publisher、第 1 頁、沒有其他篩選時，canonical 改指 person.php?id=N／publisher.php?id=N；其餘照舊
+- tools/test_home_seo.js 12 項，掛進 CI
+
+## [1.31.3] - 2026-12-24
+
+### 書目頁版本資訊：購書管道版本沒有書名等主文字時，改顯示來源名稱
+
+- 購書管道版本列的主文字空白時（如 Tecman、天道北美的部分版本），改顯示來源書房名稱，名稱一律跳脫（小秘；大沈、小雙審過；Asana 1221429119431127）
+- 其他書的版本列不變；新增 tests/test_edition_label.php
+
+## [1.31.2] - 2026-12-24
+
+### 新加坡 Tecman 書房爬蟲（crawler/tecman_crawler.py；只動爬蟲，網站畫面不變）
+
+- 新爬蟲：依 sitemap lastmod 增量抓 Tecman 書房（新加坡）華文書，產 crawler/data/tecman_books.jsonl，不寫資料庫；純拼音書名標 needs_zh_title，交給 1.31.0 匯入端只准 ISBN 合併（小霏；Asana 1221580339963112）
+- 簡轉繁共用函式（s2t、to_tw、looks_hans 等）從 ccsg 爬蟲搬到 crawler/common.py，ccsg 行為不變
+- 匯入另跑：先在副本用全店 jsonl dry-run 對過，再上正式庫
 
 ## [1.31.1] - 2026-12-24
 

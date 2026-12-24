@@ -143,6 +143,10 @@ $done = 0;
 if (!$dry) {
     $pdo->beginTransaction();
 }
+// 人工分類（熊叔叔 12/21 TG 甲，Asana 1219443739920971）：表上的書整段分類都不動，只留各書房原生標籤
+require_once dirname(__DIR__) . '/app/lib/category_locks.php';
+$catLocked = category_locks($pdo);
+$catLockSkip = 0;
 foreach ($byBook as $bid => $d) {
     if ($limit && $done >= $limit) {
         break;
@@ -220,14 +224,18 @@ foreach ($byBook as $bid => $d) {
     $dist[$primary] = ($dist[$primary] ?? 0) + 1;
 
     if (!$dry) {
-        if ($only) {
-            $delCat->execute([':b' => $bid]);
-        }
-        foreach ($mapped as $i => $name) {
-            $insBS->execute([':b' => $bid, ':s' => $catSid($name), ':w' => $i === 0 ? 10 : 5]);
-        }
-        if ($only) {
-            $updBook->execute([':cid' => $cats[$primary], ':bid' => $bid]);
+        if (isset($catLocked[$bid])) {
+            $catLockSkip++;
+        } else {
+            if ($only) {
+                $delCat->execute([':b' => $bid]);
+            }
+            foreach ($mapped as $i => $name) {
+                $insBS->execute([':b' => $bid, ':s' => $catSid($name), ':w' => $i === 0 ? 10 : 5]);
+            }
+            if ($only) {
+                $updBook->execute([':cid' => $cats[$primary], ':bid' => $bid]);
+            }
         }
     }
     $stats[$only ? 'replace' : 'append']++;
@@ -243,6 +251,7 @@ foreach ($byBook as $bid => $d) {
 if (!$dry && $pdo->inTransaction()) {
     $pdo->commit();
 }
+echo '人工分類鎖定（不動分類）：' . ($dry ? count(array_intersect_key($byBook, $catLocked)) . ' 本在本次對照內（試跑）' : $catLockSkip . ' 本') . "\n";
 
 // ── 報表 ───────────────────────────────────────────────────
 arsort($dist);

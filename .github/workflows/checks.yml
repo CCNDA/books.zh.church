@@ -31,6 +31,8 @@ jobs:
         run: php tools/test_ad_slots.php
       - name: /assets/ js、css 網址帶 ?v=版號
         run: php tools/test_asset_version.php
+      - name: 首頁 canonical／robots 規則（seoSync）
+        run: node tools/test_home_seo.js
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
       - name: 找重複／書名鍵規則（lib_dupmatch）
@@ -55,6 +57,8 @@ jobs:
         run: |
           php tools/test_reconcile_source.php
           python3 tools/test_source_list.py
+      - name: 匯入器不得寫 persons.name_en（不連資料庫）
+        run: python3 tools/test_no_name_en_write.py
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
