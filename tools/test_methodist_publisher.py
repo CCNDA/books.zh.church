@@ -107,6 +107,31 @@ for name in ["中華福音神學院出版社", "校園書房出版社", "道聲�
     d = m.parse_detail_panel(f"出版社：{name} 出版日期：2020-01-01")
     check(f"不切「{name}」", d.get("publisher_page"), name)
 
+print("截短防護（小霏第二審 12/24：與匯入端 NEED_SPACE、括號規則一致）")
+for text, pub in [
+    ("出版社：道聲出版社：台北 出版日期：2020-01-01", "道聲出版社：台北"),
+    ("出版社：主流出版：主流 出版日期：2020-01-01", "主流出版：主流"),
+    ("出版社：中國基督教兩會出版：上海", "中國基督教兩會出版：上海"),
+    ("出版社：某書房初版：2019", "某書房初版：2019"),
+    ("出版社：天道書樓(分類：神學) 出版日期：2020-01-01", "天道書樓(分類：神學)"),
+    ("出版社：天道書樓（分類：神學） 出版日期：2020-01-01", "天道書樓（分類：神學）"),
+    ("出版社：校園書房（ISBN：957） 頁數：100", "校園書房（ISBN：957）"),
+]:
+    check(f"不截短「{pub}」", m.parse_detail_panel(text).get("publisher_page"), pub)
+d = m.parse_detail_panel("出版社：天道書樓(分類：神學) 出版日期：2020-01-01")
+check("括號後面的出版日期照常", d.get("publish_date"), "2020-01-01")
+# 前面有空白的「出版：」「初版：」照常切（同匯入端）
+d = m.parse_detail_panel("作者：陳恩明 出版：突破 出版日期：2020-05-01")
+check("空白後的「出版：」照常切（不當出版社）", (d.get("authors_raw"), d.get("publisher_page")), ("陳恩明", None))
+d = m.parse_detail_panel("出版社：某出版社 初版：2019")
+check("空白後的「初版：」照常切", d.get("publisher_page"), "某出版社")
+# 不需要空白的標籤緊接也照切（浸信會那筆已在上面）；括號已配對照切
+d = m.parse_detail_panel("出版社：基督教(香港)出版 出版日期：2020")
+check("括號配對完後照常切", (d.get("publisher_page"), d.get("publish_date")), ("基督教(香港)出版", "2020"))
+# _split_detail 與 _DETAIL_SPLIT.split 在一般字串上結果相同
+t = "作者：甲 譯者：乙 出版社：丙 出版日期：2020 頁數：1"
+check("一般字串與 re.split 相同", m._split_detail(t), m._DETAIL_SPLIT.split(t))
+
 print("標籤清單與共用基準檔一致")
 shared = {l.strip() for l in (ROOT / "tools" / "pub_tail_labels.txt").read_text(encoding="utf-8").split("\n")
           if l.strip() and not l.strip().startswith("#")}
