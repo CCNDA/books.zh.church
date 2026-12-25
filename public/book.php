@@ -416,6 +416,10 @@ const bookId = (location.pathname.match(/\/book\/(\d+)/) || [])[1]
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+/* 網址屬性（href、src）用 attr() 組：原始 HTML（還沒跑 JS）裡屬性值不能直接寫樣板變數，
+   Google 會把樣板字串當網址去爬（/?category=%24%7Bb.category_id%7D；Asana 1221826502188304）。
+   值一律 esc，畫出來的 DOM 跟原本一樣；tools/test_template_href.php 檢查。 */
+const attr = (name, v) => ` ${name}="${esc(v)}"`;
 const show = (id, on) => { $(id).hidden = !on; };
 
 function metaRow(label, value, html){
@@ -433,7 +437,7 @@ function contributorRows(b){
       metaRow(ROLE_NAMES[role] || role,
         ps.map(p => {
           const label = esc(p.name) + (p.credit_text && p.credit_text !== p.name ? "(" + esc(p.credit_text) + ")" : "");
-          return p.person_id ? `<a href="/?person=${encodeURIComponent(p.person_id)}">${label}</a>` : label;
+          return p.person_id ? `<a${attr("href", "/?person=" + encodeURIComponent(p.person_id))}>${label}</a>` : label;
         }).join("、"),
         true)  // html:名稱已逐一 esc
     ).join("");
@@ -445,7 +449,7 @@ function contributorRows(b){
 /* 另有簡體／正體版（簡繁互連③，API related_editions） */
 function relatedEditions(b){
   return (b.related_editions || []).map(r =>
-    `${esc(r.script)}版：<a href="/book/${Number(r.book_id)}">${esc(r.title)}</a>`).join("<br>");
+    `${esc(r.script)}版：<a${attr("href", "/book/" + Number(r.book_id))}>${esc(r.title)}</a>`).join("<br>");
 }
 
 function publisherLinks(b){
@@ -456,19 +460,19 @@ function publisherLinks(b){
   }
   if (seen.size)
     return [...seen].map(([pid, name]) =>
-      `<a href="/?publisher=${encodeURIComponent(pid)}">${esc(name)}</a>`).join("、");
+      `<a${attr("href", "/?publisher=" + encodeURIComponent(pid))}>${esc(name)}</a>`).join("、");
   return b.publisher ? esc(b.publisher) : "";
 }
 
 function render(b){
   document.title = b.title + "|屬靈共同書目";
   $("crumb").innerHTML = `<a href="/">書目</a> › ` +
-    (b.category_name ? `<a href="/?category=${b.category_id}">${esc(b.category_name)}</a> › ` : "") +
+    (b.category_name ? `<a${attr("href", "/?category=" + b.category_id)}>${esc(b.category_name)}</a> › ` : "") +
     esc(b.title);
   show("crumb", true);
 
   $("cover").innerHTML = b.cover_url
-    ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 封面"
+    ? `<img${attr("src", b.cover_url)} alt="${esc(b.title)} 封面"
         data-ph="${esc(b.title.charAt(0))}" onerror="var d=document.createElement('div');d.className='ph';d.textContent=this.dataset.ph;this.replaceWith(d)">`
     : `<div class="ph">${esc(b.title.charAt(0))}</div>`;
 
@@ -492,7 +496,7 @@ function render(b){
     metaRow("另有版本", relatedEditions(b), true);
 
   const tags = [];
-  if (b.category_name) tags.push(`<a class="tag" href="/?category=${b.category_id}">${esc(b.category_name)}</a>`);
+  if (b.category_name) tags.push(`<a class="tag"${attr("href", "/?category=" + b.category_id)}>${esc(b.category_name)}</a>`);
   for (const su of (b.subjects || [])) tags.push(`<span class="tag">${esc(su.label || su.code)}</span>`);
   $("bTags").innerHTML = tags.join("");
 
@@ -506,7 +510,7 @@ function render(b){
     const st = typeof l === "string" ? null : (l.status || null);
     // 2026-11-26 小芯：已下架不給購買鈕；缺貨標示、連結照留（跟上面伺服器端同一規則）
     if (st === "discontinued"){ btns.push(`<span class="btn off" aria-disabled="true">${esc(label)}：已下架</span>`); continue; }
-    btns.push(`<a class="btn primary${st === "out_of_stock" ? " oos" : ""}" href="${esc(url)}"${note ? ` title="${esc(note)}"` : ""} target="_blank" rel="noopener nofollow">🛒 ${esc(label)}${st === "out_of_stock" ? "（缺貨）" : ""}</a>`);
+    btns.push(`<a class="btn primary${st === "out_of_stock" ? " oos" : ""}"${attr("href", url)}${note ? ` title="${esc(note)}"` : ""} target="_blank" rel="noopener nofollow">🛒 ${esc(label)}${st === "out_of_stock" ? "（缺貨）" : ""}</a>`);
   }
   btns.push(`<button class="btn" id="copyBtn">🔗 複製本頁連結</button>`);
   $("bBtns").innerHTML = btns.join("");
@@ -520,7 +524,7 @@ function render(b){
 
   // 延伸連結(推薦影音/文章 + 版本層連結)
   const links = (b.links || []).map(l =>
-    `<li><a href="${esc(l.url)}" target="_blank" rel="noopener nofollow">${esc(PLATFORM_NAMES[l.platform] || l.platform || l.link_type || l.url)}</a>` +
+    `<li><a${attr("href", l.url)} target="_blank" rel="noopener nofollow">${esc(PLATFORM_NAMES[l.platform] || l.platform || l.link_type || l.url)}</a>` +
     (l.note ? `<span class="note">${esc(l.note)}</span>` : "") + `</li>`).join("");
   if (links){ $("bLinks").innerHTML = links; show("secLinks", true); }
 

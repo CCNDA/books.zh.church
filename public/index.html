@@ -265,6 +265,10 @@ let cats = [];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+/* 網址屬性（href、src）用 attr() 組：原始 HTML（還沒跑 JS）裡屬性值不能直接寫樣板變數，
+   Google 會把樣板字串當網址去爬（/?category=%24%7Bb.category_id%7D；Asana 1221826502188304）。
+   值一律 esc，畫出來的 DOM 跟原本一樣；tools/test_template_href.php 檢查。 */
+const attr = (name, v) => ` ${name}="${esc(v)}"`;
 
 /* 網址列同步(可分享、可回上一頁) */
 function readUrl(){
@@ -487,7 +491,7 @@ async function load(){
   }
   $("statusText").innerHTML = (fLabel ? fLabel + "・" : "") + `共 ${total} 本`
     + (state.q ? `・關鍵字「${esc(state.q)}」` : "") + extra
-    + (filter ? ` <a href="/${filter.type === "person" ? "person" : "publisher"}.php?id=${encodeURIComponent(filter.id)}" style="color:var(--gold)">看${filter.type === "person" ? "作者" : "出版社"}頁</a>` : "")  // 2026-11-27 作者頁／出版社頁（Asana 1220588345978224）
+    + (filter ? ` <a${attr("href", "/" + (filter.type === "person" ? "person" : "publisher") + ".php?id=" + encodeURIComponent(filter.id))} style="color:var(--gold)">看${filter.type === "person" ? "作者" : "出版社"}頁</a>` : "")  // 2026-11-27 作者頁／出版社頁（Asana 1220588345978224）
     + (filter ? ` <a href="/" style="color:var(--gold)">✕ 清除篩選</a>` : "");
   $("pageText").textContent = pages > 1 ? `第 ${page} / ${pages} 頁` : "";
   $("grid").innerHTML = items.map(card).join(""); fillBookLinks($("grid"));
@@ -506,7 +510,7 @@ function card(b, src){
                 b.publish_date ? String(b.publish_date).slice(0,4) : ""]
                .filter(Boolean).map(esc).join("・");
   const cover = b.cover_url
-    ? `<img src="${esc(b.cover_url)}" alt="${esc(b.title)} 封面" loading="lazy"
+    ? `<img${attr("src", b.cover_url)} alt="${esc(b.title)} 封面" loading="lazy"
          onerror="this.parentNode.innerHTML='<div class=ph>${esc((b.title||'書').charAt(0))}</div>'">`
     : `<div class="ph">${esc((b.title || "書").charAt(0))}</div>`;
   return `<article class="book" data-id="${b.book_id}" data-src="${src || ""}">
