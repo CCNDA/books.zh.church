@@ -140,6 +140,8 @@ h1 a{display:inline-flex;align-items:center;gap:.45em}
 .cover .ph::after{content:"";position:absolute;left:9px;top:0;bottom:0;width:1px;background:rgba(255,255,255,.25)}
 .bi{flex:1;min-width:0;display:flex;flex-direction:column}
 .bt{font-size:1.02rem;font-weight:700;margin:0 0 2px;line-height:1.4}
+/* 書卡不撐破手機版面：書名、簡介裡很長的網址或 78×38×2 這種字串可以斷行；grid 欄位最小 0（Asana 1221829584112636 介面改善） */
+.book{min-width:0}.bt,.bsum{overflow-wrap:anywhere}
 .bt a:hover{color:var(--gold)}
 .bmeta{font-size:.82rem;color:var(--ink-soft);margin-bottom:6px}
 .bsum{font-size:.85rem;color:var(--ink-soft);margin:0;flex:1;
@@ -173,7 +175,7 @@ footer{margin-top:56px;border-top:1px solid var(--line);background:var(--card)}
 .ft a{color:var(--gold)}
 @media (max-width:640px){
   h1{font-size:1.45rem}
-  .grid{grid-template-columns:1fr}
+  .grid{grid-template-columns:minmax(0,1fr)}
   .search-box button{padding:0 16px}
 }
 /* 無障礙：連結不能只靠顏色區分（WCAG 1.4.1） */
