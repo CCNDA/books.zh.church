@@ -62,7 +62,7 @@ $aside = substr($block, 0, strpos($block, '</aside>') + 8);
 check(str_contains($idx, $aside), 'index.html 的區塊標記跟 ads_block() 相同');
 // 找不到書／人物時不放：輸出要包在有資料的條件裡
 check((bool) preg_match('/if \(\$book\) \{[^}]*ads_block\(\)/', src('public/book.php')), 'book.php 只在有書時放（找不到的頁面不放）');
-check((bool) preg_match('/if \(\$d\) \{[^}]*ads_block\(\)/', src('app/lib/entity_page.php')), 'entity_page 只在有資料時放');
+check((bool) preg_match('/if \(\$ok\) \{[^}]*ads_block\(\)/', src('app/lib/entity_page.php')), 'entity_page 只在有資料且非超頁時放');
 
 // 2. 不放的頁面
 $noAds = ['public/login.php', 'public/login_confirm.php', 'public/me.php', 'public/about.html', 'public/api.html', 'public/changelog.php', 'public/sso_callback.php'];
@@ -123,7 +123,7 @@ $cspFor = function (string $uri) use ($default, $rules): string {
 };
 $relaxed = fn (string $csp): bool => str_contains($csp, 'frame-src https:') && (bool) preg_match('/script-src [^;]*https:(;|\s)/', $csp);
 // 放廣告的頁面（$uri 是內部轉址後的路徑）
-foreach (['/', '/index.html', '/book.php', '/book/105876', '/person.php', '/publisher.php'] as $u) {
+foreach (['/', '/index.html', '/book.php', '/book/105876', '/category.php', '/person.php', '/publisher.php'] as $u) {
     check($relaxed($cspFor($u)), "{$u} 走放寬版 CSP（GPT 能載）");
 }
 // 沒廣告的頁面：嚴格版
