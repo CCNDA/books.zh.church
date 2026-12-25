@@ -31,6 +31,7 @@
 
 ### 修正
 - 書目頁前端重畫時，購書鈕、延伸連結比照伺服器端只輸出 http／https 網址：資料裡若有 `javascript:`、`data:`、`//別的網站` 之類的網址，那顆鈕／那條連結整個不出（原本伺服器端有擋、頁面載入後前端 render() 重畫沒擋）；補 tools/test_book_link_safeurl.js 並掛進自動檢查（小布審查發現，Asana 1221826515921283）。
+- 會員頭像破圖防護（M2-1；Asana 1221829411305081）：`/me.php` 與 `/login_confirm.php` 的頭像 `<img>` 改以同源外掛腳本 `/assets/avatar-fallback.js`（經 `asset_url()` 帶版號；CSP 維持嚴格 `script-src 'self'` 不開 `unsafe-inline`）監聽載入錯誤與已失敗狀態，圖片 404 時改顯示首字圓形佔位 `.ph`、不再破圖；`/login_confirm.php` 無頭像時亦補齊 `.ph` 佔位；新增離線測試 `tools/test_avatar_fallback.php`（掛進 CI）與 `tests/test_member_dev.php` 重登覆寫 `avatar_url` 驗證。
 - 衛理爬蟲詳細資料切欄位比照匯入端兩道防護：「出版社／出版／初版」前面要有空白才切；前段有沒配對的左括號不切。「出版社：道聲出版社：台北」不再被截成「道聲」、「天道書樓(分類：神學)」不再截成「天道書樓(」（小霏第二審建議，Asana 1221801474622154）。
 - 首頁、書目頁的原始 HTML（還沒跑 JS）裡，作者／出版社／分類／另一版本／購書／延伸連結和封面的網址不再夾著沒代換的樣板變數（${…}）：Google 把它當真網址去爬，Search Console 有 /?category=%24%7Bb.category_id%7D 曝光，也從那裡發現書目頁。前端改用 attr() 組 href／src，畫面不變；tools/test_template_href.php 掛進 CI（Asana 1221826502188304）。
 

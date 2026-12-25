@@ -2,12 +2,13 @@
 declare(strict_types=1);
 // 我的帳號：暱稱、頭像、我的書庫、我的短評、登出、刪除帳號（M2-1／M2-2／M2-3）。登出、刪除都只收 POST＋CSRF。
 require_once dirname(__DIR__) . '/app/lib/member.php';
+require_once dirname(__DIR__) . '/app/lib/release.php';
 require_once dirname(__DIR__) . '/app/lib/shelves.php';
 require_once dirname(__DIR__) . '/app/lib/reviews.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex');
-header("Content-Security-Policy: default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
 member_session();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -71,6 +72,7 @@ a{color:var(--gold)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin-top:16px}
 .who{display:flex;align-items:center;gap:14px}
 .who img,.who .ph{width:56px;height:56px;border-radius:50%;object-fit:cover;background:#2f8fb8;color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.4rem}
+.who [hidden]{display:none}
 h1{font-size:1.4rem;margin:0}
 .note{color:var(--ink-soft);font-size:.9rem}
 button{font:inherit;padding:8px 18px;border-radius:8px;cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:#fff}
@@ -92,7 +94,8 @@ label{display:block;margin:10px 0}
 <main>
 <p><a href="/">← 回書目瀏覽</a></p>
 <section class="card who" aria-label="我的資料">
-  <?php if ($m['avatar_url']): ?><img src="<?= member_e($m['avatar_url']) ?>" alt=""><?php else: ?><div class="ph" aria-hidden="true"><?= member_e(mb_substr((string) $m['name'], 0, 1, 'UTF-8')) ?></div><?php endif; ?>
+  <?php $initial = member_avatar_initial((string) $m['name']); ?>
+  <?php if ($m['avatar_url']): ?><img src="<?= member_e($m['avatar_url']) ?>" alt="" data-avatar-fallback><div class="ph" aria-hidden="true" hidden><?= member_e($initial) ?></div><?php else: ?><div class="ph" aria-hidden="true"><?= member_e($initial) ?></div><?php endif; ?>
   <div><h1><?= member_e($m['name']) ?></h1><div class="note">用台灣聖經網帳號登入。暱稱和頭像跟著台灣聖經網，下次登入時更新。</div></div>
 </section>
 <section class="card" aria-labelledby="hShelf">
@@ -140,5 +143,6 @@ label{display:block;margin:10px 0}
   </form>
 </section>
 </main>
+<script src="<?= member_e(asset_url('/assets/avatar-fallback.js')) ?>" defer></script>
 </body>
 </html>
