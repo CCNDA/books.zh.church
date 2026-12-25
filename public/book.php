@@ -421,6 +421,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g,
    值一律 esc，畫出來的 DOM 跟原本一樣；tools/test_template_href.php 檢查。 */
 const attr = (name, v) => ` ${name}="${esc(v)}"`;
 const show = (id, on) => { $(id).hidden = !on; };
+// 購書鈕、延伸連結只輸出 http／https 網址，跟上面伺服器端 preg_match('#^https?://#i') 同一規則（不 trim）；
+// 其他（javascript:、data:、//host…）回 null，那顆鈕／那條連結整個不出（Asana 1221826515921283）
+const safeUrl = u => typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
 
 function metaRow(label, value, html){
   if (value === null || value === undefined || value === "") return "";
@@ -503,7 +506,7 @@ function render(b){
   // 購書連結:API 已彙整所有來源(校園/基道/未來新增,{platform,label,url,note});容忍舊格式字串
   const btns = [];
   for (const l of (Array.isArray(b.buy_links) ? b.buy_links : [])){
-    const url = typeof l === "string" ? l : (l.url || "");
+    const url = safeUrl(typeof l === "string" ? l : l.url);
     if (!url) continue;
     const label = typeof l === "string" ? "購書連結" : (l.label || PLATFORM_NAMES[l.platform] || l.platform || l.name || "購書連結");
     const note = typeof l === "string" ? "" : (l.note || "");
@@ -523,7 +526,7 @@ function render(b){
   if (b.summary){ $("bSummary").textContent = b.summary; show("secSummary", true); }
 
   // 延伸連結(推薦影音/文章 + 版本層連結)
-  const links = (b.links || []).map(l =>
+  const links = (b.links || []).filter(l => safeUrl(l.url)).map(l =>
     `<li><a${attr("href", l.url)} target="_blank" rel="noopener nofollow">${esc(PLATFORM_NAMES[l.platform] || l.platform || l.link_type || l.url)}</a>` +
     (l.note ? `<span class="note">${esc(l.note)}</span>` : "") + `</li>`).join("");
   if (links){ $("bLinks").innerHTML = links; show("secLinks", true); }
