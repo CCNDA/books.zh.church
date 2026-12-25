@@ -417,7 +417,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 /* 網址屬性（href、src）用 attr() 組：原始 HTML（還沒跑 JS）裡屬性值不能直接寫樣板變數，
-   Google 會把樣板字串當網址去爬（/?category=%24%7Bb.category_id%7D；Asana 1221826502188304）。
+   Google 會把樣板字串當網址去爬（如舊的查詢參數網址帶 %24%7Bb.category_id%7D；Asana 1221826502188304）。
    值一律 esc，畫出來的 DOM 跟原本一樣；tools/test_template_href.php 檢查。 */
 const attr = (name, v) => ` ${name}="${esc(v)}"`;
 const show = (id, on) => { $(id).hidden = !on; };
