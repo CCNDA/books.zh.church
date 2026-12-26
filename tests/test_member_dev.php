@@ -75,6 +75,13 @@ $row = db()->query('SELECT COUNT(*) c, MAX(name) n, MAX(avatar_url) a FROM membe
 t('同一人不重複建、暱稱更新', $id4 === $id && (int) $row['c'] === 1 && $row['n'] === '改名了', json_encode($row, JSON_UNESCAPED_UNICODE));
 t('頭像不是 https 不存', $row['a'] === null);
 
+// 5b 同一人再登入帶新 https 頭像：覆寫原本存的 avatar_url（SSO 修好後重登即更新；Asana 1221829411305081）
+$_SESSION['sso_pending_until'] = $now + 600;
+member_handle_callback($mk($claims(['Name' => '改名了', 'Avatar' => 'https://imgr2.taiwanbible.com/avatar/s150-demo.png', 'n' => 31])), 7, $now, $why, $pub);
+$id4b = member_confirm_login((string) ($_SESSION['sso_confirm']['nonce'] ?? ''), $now);
+$row = db()->query('SELECT COUNT(*) c, MAX(avatar_url) a FROM members WHERE sso_id = 900000001')->fetch();
+t('再登入帶新 https 頭像時覆寫 avatar_url', $id4b === $id && (int) $row['c'] === 1 && $row['a'] === 'https://imgr2.taiwanbible.com/avatar/s150-demo.png', json_encode($row, JSON_UNESCAPED_UNICODE));
+
 // 6 登入進行中過期 → 擋
 $_SESSION['sso_pending_until'] = $now - 1;
 $id5 = member_handle_callback($mk($claims(['ID' => 900000002, 'n' => 4])), 7, $now, $why, $pub);

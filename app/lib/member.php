@@ -153,3 +153,12 @@ function member_e(?string $s): string
 {
     return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
 }
+
+/** 無頭像或頭像載入失敗時顯示的首字佔位（空名回傳「會」） */
+function member_avatar_initial(?string $name): string
+{
+    $t = trim((string) $name);
+    if ($t === '') return '會';
+    $ch = mb_substr($t, 0, 1, 'UTF-8');
+    return $ch !== '' ? $ch : '會';
+}
