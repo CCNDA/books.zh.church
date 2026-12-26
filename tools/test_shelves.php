@@ -199,8 +199,8 @@ check(str_contains($apiSrc, "'/me/books'") && str_contains($apiSrc, "'/me/shelf'
     'api/index.php exposes all 6 M2-2 endpoints');
 check(str_contains($apiSrc, "header_remove('Access-Control-Allow-Origin')") && str_contains($apiSrc, "header('Cache-Control: no-store')"),
     'api/index.php removes CORS wildcard and sets no-store on private endpoints');
-check(str_contains($apiSrc, "isset(\$_COOKIE['books_member'])"),
-    'GET /api/me/books/{id} checks books_member cookie before starting session');
+check(str_contains($apiSrc, "isset(\$_COOKIE[MEMBER_SESSION_NAME])"),
+    'GET /api/me/books/{id} checks member session cookie before starting session');
 check(str_contains($shelfSrc, 'rel="canonical"') && str_contains($shelfSrc, 'noindex') && str_contains($shelfSrc, 'member_check_csrf()') && !str_contains($shelfSrc, 'sso_id'),
     'shelf.php handles canonical/noindex/CSRF and never exposes sso_id');
 check(str_contains($meSrc, '/shelf.php'), 'me.php links to /shelf.php');

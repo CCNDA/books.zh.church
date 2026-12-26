@@ -6,7 +6,7 @@ declare(strict_types=1);
  * 熊叔叔 11/27 TG：登入「甲 台灣聖經網 SSO」；資料「甲 照建議」＝只存 SSO 編號、暱稱、頭像，不存 Email、密碼，
  * 公開只顯示暱稱和頭像，刪帳號時書庫和短評一起刪（書庫、短評表之後用外鍵 ON DELETE CASCADE 接 members）。
  *
- * session：名稱 books_member、path=/、HttpOnly、HTTPS 時 Secure、SameSite=Lax（台灣聖經網導回來是跨站的頂層 GET，Strict 會帶不到 cookie）。
+ * session：名稱 MEMBER_SESSION_NAME（books_member_r2，12/27 前是 books_member）、path=/、HttpOnly、HTTPS 時 Secure、SameSite=Lax（台灣聖經網導回來是跨站的頂層 GET，Strict 會帶不到 cookie）。
  * 登入 CSRF：台灣聖經網回來的 state 是它自己的，本站比對不到 → 只有本站 login.php 剛開始的登入（10 分鐘內）才收 token；
  *   但「登入進行中」是 GET 設的，攻擊者可以先開本站 login.php 再把同一個視窗導到帶他自己 token 的回呼（小布 12/15 審查）。
  *   所以回呼驗完 token 不直接登入，只在 session 記「待確認」（暱稱、頭像、本站隨機碼，5 分鐘）→ 導到 /login_confirm.php
@@ -17,6 +17,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/twsso.php';
 
+// 2026-12-27 換 SSO 簽章金鑰時改名（舊名 books_member）：舊 cookie 一律對不到 session，等於全部登出，
+//   包含可能用外流舊私鑰偽造登入的 session（小布、熊叔叔 12/26 按「清」；Asana 1221842944883776）
+const MEMBER_SESSION_NAME = 'books_member_r2';
 const MEMBER_LOGIN_TTL = 600;   // 按「登入」後 10 分鐘內要回來
 const MEMBER_CONFIRM_TTL = 300; // 回來後 5 分鐘內要按「確認登入」
 
@@ -28,7 +31,7 @@ function member_https(): bool
 function member_session(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) return;
-    session_name('books_member');
+    session_name(MEMBER_SESSION_NAME);
     session_set_cookie_params(['path' => '/', 'secure' => member_https(), 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
     if (empty($_SESSION['csrf'])) {
