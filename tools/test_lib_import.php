@@ -218,5 +218,25 @@ $src = (string) file_get_contents(__DIR__ . '/import.php');
 t('import.php map_record() 有呼叫 imp_field_aliases()',
   (bool) preg_match('/function map_record\(string \$source, array \$r\): array\s*\{\s*\$r = imp_field_aliases\(\$r\);/u', $src));
 
+echo "── 同書同角色已掛同一人（Asana 1221842905370390）\n";
+t('括號原文名 vs 已掛中文名 → 重複', function_exists('pn_dup_on_book') && pn_dup_on_book('倪柝聲 (Watchman Nee)', ['倪柝聲']));
+t('全形括號、間隔號不同 → 重複', function_exists('pn_dup_on_book') && pn_dup_on_book('羅斯．康貝 （Ross Campbell）', ['羅斯‧康貝']));
+t('兩邊都有原文名、間隔號不同 → 重複', function_exists('pn_dup_on_book') && pn_dup_on_book('彼得・克里夫特 (Peter Kreeft)', ['彼得．克里夫特 (Peter Kreeft)']));
+t('半形點 vs 全形點 → 重複', function_exists('pn_dup_on_book') && pn_dup_on_book('詹姆斯．道森 (James Dobson)', ['詹姆斯.道森']));
+t('不同中文名 → 不算（魏威廉 vs 魏廉森，交人工）', function_exists('pn_dup_on_book') && !pn_dup_on_book('魏威廉 (G. I. Williamson)', ['魏廉森', '威廉森']));
+t('一字不差同名 → 不在這裡擋（照舊走 link）', function_exists('pn_dup_on_book') && !pn_dup_on_book('倪柝聲', ['倪柝聲']));
+t('沒有已掛的人 → 不算', function_exists('pn_dup_on_book') && !pn_dup_on_book('倪柝聲 (Watchman Nee)', []));
+t('括號外剩一字 → 照原值比，不跟「約」撞', function_exists('pn_dup_on_book') && !pn_dup_on_book('約 (John Piper)', ['約']));
+$cur = ["倪柝聲\tauthor" => 16899, "嚴彩琇\ttranslator" => 33574];
+$want = ["倪柝聲\tauthor" => ['name' => '倪柝聲', 'role' => 'author'], "倪柝聲 (Watchman Nee)\tauthor" => ['name' => '倪柝聲 (Watchman Nee)', 'role' => 'author'],
+         "嚴彩琇\ttranslator" => ['name' => '嚴彩琇', 'role' => 'translator']];
+t('fix_person_names：已掛「倪柝聲」→ 不補「倪柝聲 (Watchman Nee)」', function_exists('pn_drop_same_person') && pn_drop_same_person(array_diff_key($want, $cur), $cur, $want) === []);
+$want2 = ["詹姆斯．道森 (James Dobson)\tauthor" => ['name' => '詹姆斯．道森 (James Dobson)', 'role' => 'author'], "詹姆斯.道森\tauthor" => ['name' => '詹姆斯.道森', 'role' => 'author']];
+t('fix_person_names：都沒掛 → 留最短的寫法', function_exists('pn_drop_same_person') && array_keys(pn_drop_same_person($want2, [], $want2)) === ["詹姆斯.道森\tauthor"]);
+$want3 = ["倪柝聲 (Watchman Nee)\ttranslator" => ['name' => '倪柝聲 (Watchman Nee)', 'role' => 'translator']];
+t('fix_person_names：不同角色不算同一列', function_exists('pn_drop_same_person') && count(pn_drop_same_person($want3, $cur, $want3)) === 1);
+t('fix_person_names.php 補掛前有呼叫 pn_drop_same_person', str_contains((string) file_get_contents(__DIR__ . '/fix_person_names.php'), '$missing = pn_drop_same_person($missing, $cur, $want);'));
+t('import.php 第 2 步有呼叫 pn_dup_on_book', str_contains((string) file_get_contents(__DIR__ . '/import.php'), 'pn_dup_on_book($a[\'name\'], $stDup->fetchAll(PDO::FETCH_COLUMN))'));
+
 echo "\n通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);
