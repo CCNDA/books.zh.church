@@ -202,5 +202,21 @@ t('IMP_PUB_TAIL_LABELS 與 pub_tail_labels.txt 完全一致', $shared === $mine,
   '多:' . implode(',', array_diff($mine, $shared)) . ' 少:' . implode(',', array_diff($shared, $mine)));
 t('null 照回 null', imp_clean_publisher(null) === [null, false]);
 
+echo "── 爬蟲欄位別名（cciusa／ccsg 寫 publisher_raw、pub_date；2026-12-26）\n";
+$a = imp_field_aliases(['publisher_raw' => '啟示', 'pub_date' => '2021-07']);
+t('只有 publisher_raw → publisher 補上', ($a['publisher'] ?? null) === '啟示', json_encode($a, JSON_UNESCAPED_UNICODE));
+t('只有 pub_date → publish_date 補上', ($a['publish_date'] ?? null) === '2021-07');
+t('原別名欄位保留', ($a['publisher_raw'] ?? null) === '啟示' && ($a['pub_date'] ?? null) === '2021-07');
+$a = imp_field_aliases(['publisher' => '天道書樓', 'publisher_raw' => 'Tien Dao Publishing House', 'publish_date' => '2020-01', 'pub_date' => '1999']);
+t('兩個都有 → 照舊用正式欄位（ustiendao）', $a['publisher'] === '天道書樓' && $a['publish_date'] === '2020-01');
+$a = imp_field_aliases(['publisher' => '', 'publisher_raw' => '校園', 'publish_date' => null, 'pub_date' => '2005-08']);
+t('正式欄位空字串／null → 用別名', $a['publisher'] === '校園' && $a['publish_date'] === '2005-08');
+$a = imp_field_aliases(['publisher_raw' => '  ', 'title' => 'x']);
+t('別名只有空白 → 不補', !array_key_exists('publisher', $a) && !array_key_exists('publish_date', $a));
+// import.php 真的有在 map_record() 一開頭呼叫（不呼叫的話上面全綠也沒用）
+$src = (string) file_get_contents(__DIR__ . '/import.php');
+t('import.php map_record() 有呼叫 imp_field_aliases()',
+  (bool) preg_match('/function map_record\(string \$source, array \$r\): array\s*\{\s*\$r = imp_field_aliases\(\$r\);/u', $src));
+
 echo "\n通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);

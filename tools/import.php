@@ -389,6 +389,7 @@ function pick_isbn(array $r): array
 
 function map_record(string $source, array $r): array
 {
+    $r = imp_field_aliases($r);   // 2026-12-26：publisher_raw／pub_date（cciusa、ccsg）→ publisher／publish_date
     $isJunkTitle = !tidy($r['title'] ?? null);
     [$isbn13, $isbn10] = pick_isbn($r);
     [$bDate, $eDate]   = parse_date($r['publish_date'] ?? null);
