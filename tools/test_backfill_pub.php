@@ -29,5 +29,25 @@ t('純標籤殘值當空', $p === null);
 [$p] = bf_values(['publisher_raw' => str_repeat('長', 150)], $pubMap);
 t('截到 100 字', mb_strlen((string) $p) === 100);
 
+// --map 對照表(小霏 12/26 核過的 163 家)
+$idName = [1 => '校園書房', 2 => '福音證主協會', 2747 => '香港基督徒學生福音團契（FES）'];
+$m = bf_load_map(['基督徒學生福音團契FES' => ['id' => 2747], '漢語聖經' => ['new' => ' 漢語聖經協會 '], '陳達' => ['empty' => true]], $idName);
+t('對照表 id → 該出版社名稱', $m['基督徒學生福音團契FES'] === '香港基督徒學生福音團契（FES）');
+t('對照表 new → 新建全名(去空白)', $m['漢語聖經'] === '漢語聖經協會');
+t('對照表 empty → null', array_key_exists('陳達', $m) && $m['陳達'] === null);
+$threw = function (array $j) use ($idName): bool { try { bf_load_map($j, $idName); return false; } catch (InvalidArgumentException $e) { return true; } };
+t('對照表 id 不存在 → 停', $threw(['x' => ['id' => 99999]]));
+t('對照表 id 是字串 → 停', $threw(['x' => ['id' => '2747']]));
+t('對照表兩個鍵 → 停', $threw(['x' => ['id' => 1, 'new' => 'y']]));
+t('對照表空 new → 停', $threw(['x' => ['new' => '  ']]));
+t('對照表 empty 不是 true → 停', $threw(['x' => ['empty' => 1]]));
+t('照表掛既有', bf_resolve_pub('基督徒學生福音團契FES', $m, true, $pubMap) === ['香港基督徒學生福音團契（FES）', false]);
+t('照表新建(即使只掛既有)', bf_resolve_pub('漢語聖經', $m, true, $pubMap) === ['漢語聖經協會', false]);
+t('照表留空 → 不掛、不算略過', bf_resolve_pub('陳達', $m, true, $pubMap) === [null, false]);
+t('表外、站上有同名 → 掛', bf_resolve_pub('校園書房', $m, true, $pubMap) === ['校園書房', false]);
+t('表外、站上沒有 → 略過', bf_resolve_pub('新名字', $m, true, $pubMap) === [null, true]);
+t('沒有對照表、不限既有 → 原名', bf_resolve_pub('新名字', null, false, $pubMap) === ['新名字', false]);
+t('沒有出版社 → null', bf_resolve_pub(null, $m, true, $pubMap) === [null, false]);
+
 echo "\n通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);
