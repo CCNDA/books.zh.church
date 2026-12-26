@@ -35,6 +35,8 @@ jobs:
         run: php tools/test_template_href.php
       - name: 首頁 canonical／robots 規則（seoSync）
         run: node tools/test_home_seo.js
+      - name: 書目頁前端購書鈕、延伸連結只出 http／https 網址（safeUrl）
+        run: node tools/test_book_link_safeurl.js
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
       - name: 找重複／書名鍵規則（lib_dupmatch）
