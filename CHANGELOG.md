@@ -11,6 +11,15 @@
 
 ---
 
+## [1.33.2] - 2026-12-27
+
+### 安全：換台灣聖經網 SSO 驗章公鑰，會員全部重新登入
+
+- 台灣聖經網 SSO 換了新的簽章金鑰，`twsso` 驗章改用新公鑰（新指紋 2481c7c5b3190554）。
+- 會員 session 名稱從 `books_member` 改成 `books_member_r2`（`MEMBER_SESSION_NAME` 常數）：舊 cookie 一律對不到 session，部署後所有會員要重新登入一次。
+- 本版只含換金鑰的兩個修改（cherry-pick 自 PR #98），不含尚未上線的「我的書庫」（M2-2）。
+- tests/test_member_dev.php 9a：新名 cookie 是登入狀態、舊名不是。
+
 ## [1.33.1] - 2026-12-26
 
 ### 修正：休士頓證主（cciusa）、ccsg 匯入的出版社、出版日期是空的
