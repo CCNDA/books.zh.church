@@ -269,6 +269,15 @@ h1{margin:0 0 4px;font-size:1.7rem;line-height:1.4}
 .btn.off:hover{background:var(--paper)}
 .btn.primary.oos{background:#6b8794;border-color:#6b8794}
 .btn.primary.oos:hover{background:#5a7480}
+.shelf-wrap{position:relative;margin:10px 0 6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.shelf-btn{min-height:38px;padding:6px 16px}
+.shelf-btn.on{background:rgba(14,109,148,.1);font-weight:500}
+.shelf-menu{position:absolute;top:100%;left:0;margin-top:4px;z-index:30;min-width:170px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 22px rgba(20,48,60,.16);padding:6px}
+.shelf-menu button,.shelf-menu a{display:block;width:100%;text-align:left;padding:8px 12px;border:0;background:none;color:var(--ink);font:inherit;font-size:.9rem;border-radius:6px;cursor:pointer;text-decoration:none}
+.shelf-menu button:hover,.shelf-menu a:hover{background:var(--paper)}
+.shelf-menu .danger{color:#b42318}
+.shelf-menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.shelf-msg{font-size:.85rem;color:var(--ink-soft)}
 
 .sec{max-width:1080px;margin:34px auto 0;padding:0 20px}
 .sec h2{font-size:1.15rem;margin:0 0 12px;border-left:4px solid var(--gold);padding-left:10px;letter-spacing:.08em}
@@ -374,6 +383,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
     <h1 class="serif" id="bTitle"><?= e($b['title']) ?></h1>
     <div class="subtitle" id="bSubtitle"<?= $b['subtitle'] ? '' : ' hidden' ?>><?= e($b['subtitle']) ?></div>
     <div class="original" id="bOriginal"<?= $b['original_title'] ? '' : ' hidden' ?>><?= e($b['original_title']) ?></div>
+    <div class="shelf-wrap" id="shelfWrap"><button type="button" class="btn shelf-btn" id="shelfBtn" aria-haspopup="menu" aria-expanded="false">📚 加入書庫</button><div class="shelf-menu" id="shelfMenu" role="menu" hidden></div><span class="shelf-msg" id="shelfMsg" role="status" aria-live="polite"></span></div>
     <dl class="meta" id="bMeta"><?=
         ssr_contributor_rows($b)
       . ssr_meta_row('出版社', ssr_publisher_links($b), true)
@@ -434,6 +444,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
     <h1 class="serif" id="bTitle"></h1>
     <div class="subtitle" id="bSubtitle" hidden></div>
     <div class="original" id="bOriginal" hidden></div>
+    <div class="shelf-wrap" id="shelfWrap"><button type="button" class="btn shelf-btn" id="shelfBtn" aria-haspopup="menu" aria-expanded="false">📚 加入書庫</button><div class="shelf-menu" id="shelfMenu" role="menu" hidden></div><span class="shelf-msg" id="shelfMsg" role="status" aria-live="polite"></span></div>
     <dl class="meta" id="bMeta"></dl>
     <div class="tagrow" id="bTags"></div>
     <div class="btns" id="bBtns"></div>
@@ -624,7 +635,136 @@ function fail(notFound){
     `<p><a href="/">← 回書目瀏覽</a></p>`;
   show("msg", true);
 }
-main();
+const SHELF_LABELS = { want: "想讀", reading: "在讀", read: "已讀" };
+function initShelf(bid){
+  const btn = $("shelfBtn"), menu = $("shelfMenu"), msg = $("shelfMsg");
+  if (!btn || !menu || !bid) return;
+  let loggedIn = false, curState = null, csrf = "", busy = false;
+
+  function closeMenu(){
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  }
+  function paintBtn(){
+    if (!loggedIn){
+      btn.textContent = "📚 加入書庫";
+      btn.classList.remove("on");
+      return;
+    }
+    if (curState && SHELF_LABELS[curState]){
+      btn.textContent = "✓ " + SHELF_LABELS[curState] + " ▾";
+      btn.classList.add("on");
+    } else {
+      btn.textContent = "📚 加入書庫 ▾";
+      btn.classList.remove("on");
+    }
+  }
+  function paintMenu(){
+    menu.innerHTML = "";
+    for (const [k, label] of Object.entries(SHELF_LABELS)){
+      if (k === curState) continue;
+      const it = document.createElement("button");
+      it.type = "button";
+      it.setAttribute("role", "menuitem");
+      it.textContent = curState ? ("改為" + label) : label;
+      it.addEventListener("click", () => saveState(k));
+      menu.appendChild(it);
+    }
+    if (curState){
+      const hr = document.createElement("hr");
+      menu.appendChild(hr);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "danger";
+      rm.setAttribute("role", "menuitem");
+      rm.textContent = "移出書庫";
+      rm.addEventListener("click", removeState);
+      menu.appendChild(rm);
+      const lnk = document.createElement("a");
+      lnk.href = "/shelf.php?state=" + encodeURIComponent(curState);
+      lnk.setAttribute("role", "menuitem");
+      lnk.textContent = "前往我的書庫 →";
+      menu.appendChild(lnk);
+    }
+  }
+  async function saveState(st){
+    if (busy) return;
+    busy = true; closeMenu(); msg.textContent = "儲存中…";
+    try {
+      const r = await fetch(API + "/me/books/" + encodeURIComponent(bid), {
+        method: "PUT", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ state: st })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.data){
+        curState = j.data.state;
+        paintBtn(); paintMenu();
+        msg.textContent = "已標記為「" + SHELF_LABELS[curState] + "」";
+      } else {
+        msg.textContent = j.error?.message || "儲存失敗，請稍後再試";
+      }
+    } catch (_) {
+      msg.textContent = "連線失敗，請稍後再試";
+    } finally { busy = false; }
+  }
+  async function removeState(){
+    if (busy) return;
+    busy = true; closeMenu(); msg.textContent = "移除中…";
+    try {
+      const r = await fetch(API + "/me/books/" + encodeURIComponent(bid), {
+        method: "DELETE", credentials: "same-origin",
+        headers: { "X-CSRF-Token": csrf }
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok){
+        curState = null;
+        paintBtn(); paintMenu();
+        msg.textContent = "已移出書庫";
+      } else {
+        msg.textContent = j.error?.message || "移出失敗，請稍後再試";
+      }
+    } catch (_) {
+      msg.textContent = "連線失敗，請稍後再試";
+    } finally { busy = false; }
+  }
+
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (!loggedIn){
+      location.href = "/login.php?r=" + encodeURIComponent("/book/" + bid);
+      return;
+    }
+    const willOpen = menu.hidden;
+    if (willOpen){
+      paintMenu();
+      menu.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+    } else {
+      closeMenu();
+    }
+  });
+  document.addEventListener("click", (ev) => {
+    if (!menu.hidden && !$("shelfWrap").contains(ev.target)) closeMenu();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !menu.hidden){ closeMenu(); btn.focus(); }
+  });
+
+  // 狀態由前端向 /api/me/books/{id} 動態取得，不寫進書目頁 HTML，確保不同人拿到完全相同的 HTML
+  fetch(API + "/me/books/" + encodeURIComponent(bid), { credentials: "same-origin" })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if (j && j.data && j.data.login){
+        loggedIn = true;
+        curState = j.data.state || null;
+        csrf = j.data.csrf || "";
+        paintBtn();
+      }
+    })
+    .catch(() => {});
+}
+main().then(() => { if (bookId && !$("msg").dataset.notfound) initShelf(bookId); });
 </script>
 </body>
 </html>
