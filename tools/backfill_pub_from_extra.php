@@ -23,6 +23,8 @@ declare(strict_types=1);
  *   php tools/backfill_pub_from_extra.php --source=cciusa            # 試跑(預設),只印數字和樣本
  *   php tools/backfill_pub_from_extra.php --source=cciusa --commit   # 真的寫(單一交易)
  *   [--limit=N] 只看前 N 個版本(量時間用)
+ *   [--only-existing-publishers] 站上沒有的出版社名稱不建不掛(日期照補),沒掛的名稱列出來
+ *   [--list-publishers] 要新建／沒掛的出版社全部列出(預設只列前 30)
  */
 
 require_once dirname(__DIR__) . '/app/lib/db.php';
@@ -66,13 +68,14 @@ if (PHP_SAPI !== 'cli' || realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE
     return;   // 被 require(測試)時只給函式
 }
 
-$opt = getopt('', ['source:', 'commit', 'limit:']);
+$opt = getopt('', ['source:', 'commit', 'limit:', 'only-existing-publishers', 'list-publishers']);
 $source = (string) ($opt['source'] ?? '');
 if (!in_array($source, BACKFILL_SOURCES, true)) {
     fwrite(STDERR, "用法:php tools/backfill_pub_from_extra.php --source=" . implode('|', BACKFILL_SOURCES) . " [--commit] [--limit=N]\n");
     exit(2);
 }
 $commit = array_key_exists('commit', $opt);
+$onlyExisting = array_key_exists('only-existing-publishers', $opt);
 $limit = isset($opt['limit']) ? max(1, (int) $opt['limit']) : null;
 
 $pdo = db();
@@ -95,7 +98,8 @@ $rows = $st->fetchAll(PDO::FETCH_ASSOC);
 
 $n = ['看的版本' => count($rows), '原始紀錄不符跳過' => 0, '原始值也沒有' => 0,
       '版本補出版社' => 0, '版本補日期' => 0, '書補出版社' => 0, '書補日期' => 0, '要新建出版社' => 0];
-$newPubs = [];
+$newPubs = [];      // 出版社名稱 → 幾個版本
+$skippedPubs = [];  // --only-existing-publishers 沒掛的名稱 → 幾個版本
 $plan = [];       // [edition_id, book_id, pub|null(版本要補), eDate|null, bPub|null(書要補), bDate|null]
 $samples = [];
 $mismatch = [];
@@ -110,6 +114,10 @@ foreach ($rows as $row) {
         continue;
     }
     [$pub, $bDate, $eDate] = bf_values($raw, $pubMap);
+    if ($onlyExisting && $pub !== null && !isset($pubMap[$pub])) {   // 站上沒有的出版社先不建不掛,列出來給人看
+        $skippedPubs[$pub] = ($skippedPubs[$pub] ?? 0) + 1;
+        $pub = null;
+    }
     if ($pub === null && $eDate === null && $bDate === null) { $n['原始值也沒有']++; continue; }
 
     $ePub  = ($row['publisher_id'] === null && $pub !== null) ? $pub : null;
@@ -124,8 +132,9 @@ foreach ($rows as $row) {
     if ($eDt !== null)  $n['版本補日期']++;
     if ($bPub !== null) $n['書補出版社']++;
     if ($bDt !== null)  $n['書補日期']++;
-    foreach ([$ePub, $bPub] as $p) {
-        if ($p !== null && !isset($pubMap[$p]) && !isset($newPubs[$p])) { $newPubs[$p] = true; $n['要新建出版社']++; }
+    if ($ePub !== null && !isset($pubMap[$ePub])) {
+        if (!isset($newPubs[$ePub])) { $newPubs[$ePub] = 0; $n['要新建出版社']++; }
+        $newPubs[$ePub]++;
     }
     $plan[] = [(int) $row['edition_id'], (int) $row['book_id'], $ePub, $eDt, $bPub, $bDt];
     if (count($samples) < 10) {
@@ -165,9 +174,17 @@ if ($commit && $plan) {
     }
 }
 
-echo ($commit ? '[寫入]' : '[試跑,沒有寫]') . " 來源 {$source}" . ($limit ? "(--limit={$limit})" : '') . "\n";
+echo ($commit ? '[寫入]' : '[試跑,沒有寫]') . " 來源 {$source}" . ($limit ? "(--limit={$limit})" : '') . ($onlyExisting ? '(只掛站上既有出版社)' : '') . "\n";
 foreach ($n as $k => $v) echo "  {$k}:{$v}\n";
-if ($newPubs) echo "  要新建的出版社(前 30):" . implode('、', array_slice(array_keys($newPubs), 0, 30)) . "\n";
+$fmt = function (array $m, bool $all): string {
+    arsort($m);
+    $out = [];
+    foreach ($m as $k => $v) $out[] = "{$k}({$v})";
+    return implode('、', $all ? $out : array_slice($out, 0, 30));
+};
+$listAll = array_key_exists('list-publishers', $opt);
+if ($newPubs) echo "  要新建的出版社(名稱(版本數)" . ($listAll ? '' : ',前 30') . "):" . $fmt($newPubs, $listAll) . "\n";
+if ($skippedPubs) echo "  站上沒有、這次不掛的出版社 " . count($skippedPubs) . " 個(" . array_sum($skippedPubs) . " 個版本" . ($listAll ? '' : ',前 30') . "):" . $fmt($skippedPubs, $listAll) . "\n";
 if ($mismatch) echo "  原始紀錄不符(前 20):" . implode(';', $mismatch) . "\n";
 echo "樣本:\n" . implode("\n", $samples) . "\n";
 printf("用時 %.1f 秒\n", microtime(true) - $t0);
