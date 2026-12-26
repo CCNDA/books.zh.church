@@ -70,9 +70,10 @@ $validCatIds = array_map(static fn (array $c): int => (int) $c['category_id'], $
 $errors = [];
 $formValues = null;
 $postedSeenUpdatedAt = null;
+$wasPost = $_SERVER['REQUEST_METHOD'] === 'POST';
 
 // ── 儲存動作（POST → PRG 303）───────────────────────────
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($wasPost) {
     $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
     $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
     if (!hash_equals((string) $_SESSION['csrf'], (string) ($_POST['csrf'] ?? ''))
@@ -205,9 +206,13 @@ button,.btn{
   background:var(--card);color:var(--ink);cursor:pointer;min-height:44px;
   display:inline-flex;align-items:center;justify-content:center;text-decoration:none
 }
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
-button.primary:hover{background:#14617f}
+button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
+button.primary:hover,.btn.primary:hover{background:#14617f}
 button:hover,.btn:hover{background:var(--paper)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.primary:disabled:hover{background:var(--accent)}
+fieldset.edit-fields{border:0;margin:0;padding:0}
+fieldset.edit-fields:disabled{opacity:.65}
 .tag{display:inline-block;font-size:.78rem;padding:1px 10px;border-radius:10px;border:1px solid currentColor;margin-right:6px}
 .tag.ok{color:var(--ok)} .tag.danger{color:var(--danger)}
 .tbl-wrap{overflow-x:auto}
@@ -245,8 +250,15 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
 <?php endif; ?>
 
 <?php if ($editing !== null):
-    $v = $formValues ?? $editing;
+    $formState = admin_book_build_form_state($editing, $formValues, $postedSeenUpdatedAt, $wasPost);
+    $v = $formState['values'];
     $isPub = (int) ($v['is_published'] ?? 1);
+    $saveDisabled = $formState['save_disabled'];
+    $requireReload = $formState['require_reload'];
+    $reloadUrl = '?id=' . (int) $editing['book_id']
+        . ($q !== '' ? '&q=' . rawurlencode($q) : '')
+        . ($status !== 'all' ? '&status=' . rawurlencode($status) : '')
+        . ($page > 1 ? '&p=' . $page : '');
 ?>
 <section class="card" aria-labelledby="edit-heading">
   <h3 id="edit-heading" style="margin:0 0 8px">
@@ -258,12 +270,13 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
   <p class="meta">前台顯示（唯讀）：作者「<?= e($editing['author'] ?: '—') ?>」・譯者「<?= e($editing['translator'] ?: '—') ?>」・出版社「<?= e($editing['publisher'] ?: '—') ?>」・出版日「<?= e($editing['publish_date'] ?: '—') ?>」</p>
   <p class="meta">註：作者／譯者／出版社／出版日由正規化表（<code>book_persons</code>／<code>editions</code>／<code>publishers</code>）優先決定，本頁僅供唯讀檢視（避免只改 <code>books</code> 平面欄造成前台不同步）；正規化資料編修與重複書合併另行處理。</p>
 
-  <form method="post" action="?id=<?= (int) $editing['book_id'] ?><?= $q !== '' ? '&amp;q=' . e(rawurlencode($q)) : '' ?><?= $status !== 'all' ? '&amp;status=' . e(rawurlencode($status)) : '' ?><?= $page > 1 ? '&amp;p=' . $page : '' ?>">
+  <form method="post" action="<?= e($reloadUrl) ?>">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="book_id" value="<?= (int) $editing['book_id'] ?>">
-    <input type="hidden" name="seen_updated_at" value="<?= e(($postedSeenUpdatedAt !== null && $postedSeenUpdatedAt !== '') ? $postedSeenUpdatedAt : $editing['updated_at']) ?>">
+    <input type="hidden" name="seen_updated_at" value="<?= e($formState['seen_updated_at']) ?>">
 
+    <fieldset class="edit-fields"<?= $saveDisabled ? ' disabled' : '' ?>>
     <div class="fg">
       <label for="f-title">書名（必填，255 字內）</label>
       <input id="f-title" name="title" type="text" required maxlength="255" value="<?= e($v['title'] ?? '') ?>">
@@ -317,10 +330,15 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
         </select>
       </div>
     </div>
+    </fieldset>
+
+    <?php if ($requireReload): ?>
+      <p class="meta" style="color:var(--danger);font-weight:500">因表單版本缺失或已過期，已停用編輯與儲存，避免覆蓋他人修改；請先按「重新載入最新內容」後再編輯。</p>
+    <?php endif; ?>
 
     <div class="act">
-      <button type="submit" class="primary">儲存變更</button>
-      <?php if ($errors): ?><a class="btn" href="?id=<?= (int) $editing['book_id'] ?><?= $q !== '' ? '&amp;q=' . e(rawurlencode($q)) : '' ?><?= $status !== 'all' ? '&amp;status=' . e(rawurlencode($status)) : '' ?><?= $page > 1 ? '&amp;p=' . $page : '' ?>">重新載入最新內容</a><?php endif; ?>
+      <button type="submit" class="primary"<?= $saveDisabled ? ' disabled' : '' ?>>儲存變更</button>
+      <?php if ($errors || $requireReload): ?><a class="btn<?= $requireReload ? ' primary' : '' ?>" href="<?= e($reloadUrl) ?>">重新載入最新內容</a><?php endif; ?>
       <a class="btn" href="<?= e(list_qs($q, $status, $page)) ?>">返回列表</a>
     </div>
   </form>

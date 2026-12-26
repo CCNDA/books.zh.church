@@ -119,7 +119,12 @@ check(str_contains($pageSrc, 'HTTP_ORIGIN'), 'books.php checks Origin header');
 check(str_contains($pageSrc, 'Content-Security-Policy'), 'books.php sets CSP');
 check(str_contains($pageSrc, 'Cache-Control: no-store'), 'books.php sets no-store');
 check(str_contains($pageSrc, 'admin_book_process_post_save('), 'books.php delegates POST save to admin_book_process_post_save');
+check(str_contains($pageSrc, 'admin_book_build_form_state('), 'books.php derives form values/version/disabled state via admin_book_build_form_state');
 check(!str_contains($pageSrc, "\$qs(\$_POST, 'seen_updated_at')"), 'books.php does not coerce missing seen_updated_at to empty string');
+check(!str_contains($pageSrc, "\$postedSeenUpdatedAt !== '' ? \$postedSeenUpdatedAt : \$editing['updated_at']"), 'books.php never backfills latest updated_at onto failed POST form');
+check(str_contains($pageSrc, '<fieldset class="edit-fields"<?= $saveDisabled ? \' disabled\' : \'\' ?>>')
+    && str_contains($pageSrc, '<button type="submit" class="primary"<?= $saveDisabled ? \' disabled\' : \'\' ?>>儲存變更</button>'),
+    'books.php disables edit fields and save button when saveDisabled is true');
 check(str_contains($navSrc, "'books'") && str_contains($navSrc, '/admin/books.php'), 'admin_nav includes /admin/books.php');
 
 // 7. 樂觀鎖實測（SQLite 記憶體庫）：模擬甲先改標題存檔後，乙送出「省略欄位」、「空值」、「過期版本」三種情況皆須拒收且原資料不變
@@ -206,42 +211,81 @@ if (extension_loaded('pdo_sqlite')) {
         'is_published' => '1',
     ];
 
-    // 情況 1：省略 seen_updated_at 欄位（POST 層＋lib 層皆測）
+    // 情況 1：省略 seen_updated_at 欄位（POST 層＋lib 層＋錯誤頁回填第二次重送皆測）
     $changedOmit = [];
-    [, $errsOmit, $seenOmit] = admin_book_process_post_save($pdo, 101, $basePostB, [1, 2], 'admin-b@ccnda.org', $changedOmit);
+    [$cleanOmit, $errsOmit, $seenOmit] = admin_book_process_post_save($pdo, 101, $basePostB, [1, 2], 'admin-b@ccnda.org', $changedOmit);
     check($errsOmit !== [] && $changedOmit === [] && $seenOmit === null, 'omit seen_updated_at via POST handler is rejected');
     check($readBook() === $snapshotAfterA, 'omit seen_updated_at leaves book row completely unchanged');
+
+    // 模擬缺版本被拒後錯誤頁回填與第二次重送（重現 c437cd0 複審發現的覆蓋漏洞）
+    $editingLatest = admin_book_load($pdo, 101);
+    check($editingLatest !== null && $editingLatest['updated_at'] === $newVer, 'admin_book_load fetches latest version after user A edit');
+    $retryStateOmit = admin_book_build_form_state($editingLatest, $cleanOmit, $seenOmit, true);
+    check($retryStateOmit['save_disabled'] === true && $retryStateOmit['require_reload'] === true, 'missing-version error page disables saving and requires reload');
+    check($retryStateOmit['seen_updated_at'] === '' && $retryStateOmit['seen_updated_at'] !== $newVer, 'missing-version error page never backfills latest updated_at');
+    $secondPostOmit = [
+        'title'           => (string) $retryStateOmit['values']['title'],
+        'subtitle'        => (string) ($retryStateOmit['values']['subtitle'] ?? ''),
+        'category_id'     => (string) ($retryStateOmit['values']['category_id'] ?? ''),
+        'language'        => (string) ($retryStateOmit['values']['language'] ?? ''),
+        'keywords'        => (string) ($retryStateOmit['values']['keywords'] ?? ''),
+        'summary'         => (string) ($retryStateOmit['values']['summary'] ?? ''),
+        'is_published'    => (string) $retryStateOmit['values']['is_published'],
+        'seen_updated_at' => $retryStateOmit['seen_updated_at'],
+    ];
+    $changedOmitRetry = [];
+    [, $errsOmitRetry] = admin_book_process_post_save($pdo, 101, $secondPostOmit, [1, 2], 'admin-b@ccnda.org', $changedOmitRetry);
+    check($errsOmitRetry !== [] && $changedOmitRetry === [], 'second submit from missing-version error page is still rejected');
+    check($readBook() === $snapshotAfterA && $readBook()['title'] === '甲改後的標題', 'second submit after missing-version rejection never overwrites user A title');
 
     [$cleanB] = admin_book_validate_fields($basePostB, [1, 2]);
     $directNullErr = admin_book_save($pdo, 101, $cleanB, 'admin-b@ccnda.org', null);
     check($directNullErr !== null && $readBook() === $snapshotAfterA, 'direct admin_book_save with null seen_updated_at is rejected and unchanged');
 
-    // 情況 2：空值 seen_updated_at（'' 與純空白 '   '；POST 層＋lib 層皆測）
+    // 情況 2：空值 seen_updated_at（'' 與純空白 '   '；POST 層＋錯誤頁第二次重送＋lib 層皆測）
     foreach (['', '   '] as $blankVal) {
         $postBlank = $basePostB + ['seen_updated_at' => $blankVal];
         $changedBlank = [];
-        [, $errsBlank, $seenBlank] = admin_book_process_post_save($pdo, 101, $postBlank, [1, 2], 'admin-b@ccnda.org', $changedBlank);
+        [$cleanBlank, $errsBlank, $seenBlank] = admin_book_process_post_save($pdo, 101, $postBlank, [1, 2], 'admin-b@ccnda.org', $changedBlank);
         check($errsBlank !== [] && $changedBlank === [] && $seenBlank === null, "blank seen_updated_at (" . json_encode($blankVal) . ") via POST handler is rejected");
         check($readBook() === $snapshotAfterA, "blank seen_updated_at (" . json_encode($blankVal) . ") leaves book row unchanged");
+
+        $retryStateBlank = admin_book_build_form_state($editingLatest, $cleanBlank, $seenBlank, true);
+        check($retryStateBlank['save_disabled'] === true && $retryStateBlank['seen_updated_at'] === '', "blank error page (" . json_encode($blankVal) . ") disables saving without backfilling latest version");
+        $secondPostBlank = $basePostB + ['seen_updated_at' => $retryStateBlank['seen_updated_at']];
+        [, $errsBlankRetry] = admin_book_process_post_save($pdo, 101, $secondPostBlank, [1, 2], 'admin-b@ccnda.org');
+        check($errsBlankRetry !== [] && $readBook() === $snapshotAfterA, "second submit from blank-version error page (" . json_encode($blankVal) . ") never overwrites user A title");
 
         $directBlankErr = admin_book_save($pdo, 101, $cleanB, 'admin-b@ccnda.org', $blankVal);
         check($directBlankErr !== null && $readBook() === $snapshotAfterA, "direct admin_book_save with blank (" . json_encode($blankVal) . ") is rejected and unchanged");
     }
 
-    // 情況 3：過期版本 seen_updated_at（$oldVer；POST 層＋lib 層皆測）
+    // 情況 3：過期版本 seen_updated_at（$oldVer；POST 層＋錯誤頁第二次重送＋lib 層皆測）
     $postStale = $basePostB + ['seen_updated_at' => $oldVer];
     $changedStale = [];
-    [, $errsStale, $seenStale] = admin_book_process_post_save($pdo, 101, $postStale, [1, 2], 'admin-b@ccnda.org', $changedStale);
+    [$cleanStale, $errsStale, $seenStale] = admin_book_process_post_save($pdo, 101, $postStale, [1, 2], 'admin-b@ccnda.org', $changedStale);
     check($errsStale !== [] && $changedStale === [] && $seenStale === $oldVer, 'stale seen_updated_at via POST handler is rejected');
     check($readBook() === $snapshotAfterA, 'stale seen_updated_at leaves book row completely unchanged');
+
+    $retryStateStale = admin_book_build_form_state($editingLatest, $cleanStale, $seenStale, true);
+    check($retryStateStale['save_disabled'] === true && $retryStateStale['seen_updated_at'] === $oldVer, 'stale-version error page disables saving and keeps old version');
+    $secondPostStale = $basePostB + ['seen_updated_at' => $retryStateStale['seen_updated_at']];
+    [, $errsStaleRetry] = admin_book_process_post_save($pdo, 101, $secondPostStale, [1, 2], 'admin-b@ccnda.org');
+    check($errsStaleRetry !== [] && $readBook() === $snapshotAfterA, 'second submit from stale-version error page never overwrites user A title');
 
     $directStaleErr = admin_book_save($pdo, 101, $cleanB, 'admin-b@ccnda.org', $oldVer);
     check($directStaleErr !== null && $readBook() === $snapshotAfterA, 'direct admin_book_save with stale version is rejected and unchanged');
 
-    // 情況 4（陽性對照）：乙重新載入拿到 $newVer 並保留甲的新標題只改摘要 → 應正常儲存
+    // 情況 4（陽性對照）：乙點擊「重新載入最新內容」（GET）才恢復可編輯並拿到 $newVer；若僅其他欄位驗證錯仍允許修正再存
+    $reloadedState = admin_book_build_form_state($editingLatest, null, null, false);
+    check($reloadedState['save_disabled'] === false && $reloadedState['require_reload'] === false && $reloadedState['values']['title'] === '甲改後的標題' && $reloadedState['seen_updated_at'] === $newVer, 'GET reload restores editing with latest title and updated_at');
+
+    $sameVerFieldErrState = admin_book_build_form_state($editingLatest, ['title' => '', 'is_published' => 1], $newVer, true);
+    check($sameVerFieldErrState['save_disabled'] === false && $sameVerFieldErrState['seen_updated_at'] === $newVer, 'matching-version validation error keeps form editable');
+
     $postFresh = $basePostB;
-    $postFresh['title'] = '甲改後的標題';
-    $postFresh['seen_updated_at'] = $newVer;
+    $postFresh['title'] = (string) $reloadedState['values']['title'];
+    $postFresh['seen_updated_at'] = $reloadedState['seen_updated_at'];
     $changedFresh = [];
     [, $errsFresh] = admin_book_process_post_save($pdo, 101, $postFresh, [1, 2], 'admin-b@ccnda.org', $changedFresh);
     $afterFresh = $readBook();

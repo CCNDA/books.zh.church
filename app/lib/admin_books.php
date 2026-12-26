@@ -205,6 +205,48 @@ function admin_book_extract_seen_updated_at(array $input): ?string
     return $v === '' ? null : $v;
 }
 
+/**
+ * 計算書目編修表單的顯示值、樂觀鎖隱藏欄值與是否停用儲存。
+ *
+ * 關鍵守衛：POST 失敗且「缺版本」或「版本與資料庫最新 updated_at 不符」時，
+ * 絕不把資料庫最新的 updated_at 回填進舊表單，並停用編輯與儲存按鈕，
+ * 強制使用者點擊「重新載入最新內容」（GET）後才允許編輯與儲存。
+ *
+ * @param array<string,mixed> $editing 資料庫目前最新書目列
+ * @param array<string,mixed>|null $formValues POST 失敗保留的送出欄位
+ * @param string|null $postedSeenUpdatedAt POST 送出的版本欄位（缺值或空值為 null）
+ * @param bool $wasPost 本次請求是否為 POST
+ * @return array{values: array<string,mixed>, seen_updated_at: string, save_disabled: bool, require_reload: bool}
+ */
+function admin_book_build_form_state(
+    array $editing,
+    ?array $formValues,
+    ?string $postedSeenUpdatedAt,
+    bool $wasPost
+): array {
+    $currentVer = trim((string) ($editing['updated_at'] ?? ''));
+
+    if (!$wasPost) {
+        $missingDbVer = $currentVer === '';
+        return [
+            'values'          => $editing,
+            'seen_updated_at' => $currentVer,
+            'save_disabled'   => $missingDbVer,
+            'require_reload'  => $missingDbVer,
+        ];
+    }
+
+    $postedVer = $postedSeenUpdatedAt !== null ? trim($postedSeenUpdatedAt) : '';
+    $versionMismatch = ($postedVer === '' || $currentVer === '' || $postedVer !== $currentVer);
+
+    return [
+        'values'          => $formValues ?? $editing,
+        'seen_updated_at' => $postedVer,
+        'save_disabled'   => $versionMismatch,
+        'require_reload'  => $versionMismatch,
+    ];
+}
+
 /** 載入全部主分類清單（供下拉與驗證共用）。 */
 function admin_book_categories(PDO $pdo): array
 {
