@@ -88,8 +88,18 @@ check(ext_review_embed_url('dQw4w9WgXcQ"><script>alert(1)</script>') === null, '
 check(ext_review_embed_url('../dQw4w9Wg') === null, 'embed_url blocks path traversal');
 
 // ── 3. 文章 URL 驗證與內網／私有 IP／危險協定阻斷 ────────────────────────
-$artOk = ext_review_validate_url('article', 'https://BookClub.TaiwanBible.com:443/2026/05/post.html/#sec1');
-check($artOk['ok'] && $artOk['url'] === 'https://bookclub.taiwanbible.com/2026/05/post.html' && $artOk['video_id'] === null, 'article URL canonicalized (lowercase host, strip :443, trailing slash & fragment)');
+$artOk = ext_review_validate_url('article', 'https://BookClub.TaiwanBible.com:443/2026/05/post.html#sec1');
+check($artOk['ok'] && $artOk['url'] === 'https://bookclub.taiwanbible.com/2026/05/post.html' && $artOk['video_id'] === null, 'article URL canonicalized (lowercase host, strip :443 & fragment)');
+
+// 小鹿 12/27 初審要求：非根路徑尾斜線保留原樣，/story/ 與 /story 各自保留路徑與不同 hash
+$artSlash = ext_review_validate_url('article', 'https://example.com/story/#sec');
+$artNoSlash = ext_review_validate_url('article', 'https://example.com/story#sec');
+check($artSlash['ok'] && $artSlash['url'] === 'https://example.com/story/', 'article URL preserves meaningful trailing slash on path');
+check($artNoSlash['ok'] && $artNoSlash['url'] === 'https://example.com/story', 'article URL without trailing slash kept as-is');
+check($artSlash['url_hash'] !== $artNoSlash['url_hash'], '/story/ and /story produce distinct url_hash');
+$artRoot1 = ext_review_validate_url('article', 'https://example.com/');
+$artRoot2 = ext_review_validate_url('article', 'https://example.com');
+check($artRoot1['ok'] && $artRoot2['ok'] && $artRoot1['url_hash'] === $artRoot2['url_hash'], 'origin root / and empty path normalize consistently');
 
 $blockedArticleUrls = [
     'javascript:alert(1)',
@@ -177,12 +187,12 @@ $cArt = ext_review_create($pdo, 101, [
 check($cArt['ok'] && $cArt['status'] === 201 && $cArt['data']['status'] === 'pending' && $cArt['data']['approved_at'] === null,
     'create article succeeds at exact length boundary & forces pending');
 
-// 同文章 URL 變體（大寫網域＋尾斜線＋fragment）應被視為重複 409
+// 同文章 URL 變體（大寫網域＋預設埠＋fragment，同路徑）應被視為重複 409
 $cArtDup = ext_review_create($pdo, 102, [
     'type'        => 'article',
     'title'       => '不同書重複連結',
     'source_name' => '其他來源',
-    'url'         => 'https://BOOKCLUB.taiwanbible.com/2026/12/knowing-god.html/#top',
+    'url'         => 'https://BOOKCLUB.taiwanbible.com:443/2026/12/knowing-god.html#top',
 ], $t1 + 10);
 check(!$cArtDup['ok'] && $cArtDup['status'] === 409 && $cArtDup['code'] === 'duplicate_url', 'duplicate article URL variant returns 409');
 
@@ -325,6 +335,22 @@ $moved = ext_review_merge_book($pdo, 201, 202);
 check($moved === 1, 'ext_review_merge_book moves 1 item from 202 to 201');
 $pdo->exec('DELETE FROM books WHERE book_id = 202'); // FK ON：若未搬移乾淨這裡會拋錯
 check(ext_review_get($pdo, (int) $cDupBook['data']['id'])['book_id'] === 201, 'merged item now belongs to primary book 201 and dup book deleted cleanly');
+
+// 驗證 /story/ 與 /story 可同時收錄不誤判重複，且各自保留原始路徑
+$cStorySlash = ext_review_create($pdo, 201, [
+    'type'        => 'article',
+    'title'       => '心得頁（帶尾斜線）',
+    'source_name' => '測試部落格',
+    'url'         => 'https://example.com/story/',
+], $t1 + 125);
+$cStoryNoSlash = ext_review_create($pdo, 201, [
+    'type'        => 'article',
+    'title'       => '心得頁（無尾斜線）',
+    'source_name' => '測試部落格',
+    'url'         => 'https://example.com/story',
+], $t1 + 126);
+check($cStorySlash['ok'] && $cStorySlash['data']['url'] === 'https://example.com/story/', 'create preserves /story/ trailing slash in DB');
+check($cStoryNoSlash['ok'] && $cStoryNoSlash['data']['url'] === 'https://example.com/story', 'create allows /story alongside /story/ without false duplicate 409');
 
 // ── 9. Migration SQL 靜態契約檢查 ───────────────────────────────────────
 $migPath = dirname(__DIR__) . '/database/migrations/2026-12-26_book_external_reviews.sql';

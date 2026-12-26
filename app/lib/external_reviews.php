@@ -423,10 +423,9 @@ function ext_review_validate_url(string $type, mixed $rawUrl): array
 
     $normHost = strtolower(rtrim($rawHost, '.'));
     $path = (string) ($parts['path'] ?? '');
+    // 僅將根路徑 "/" 正規化為空路徑；非根路徑結尾斜線具語意（/story/ 與 /story 可能對應不同資源），保留原樣不移除
     if ($path === '/') {
         $path = '';
-    } elseif ($path !== '' && str_ends_with($path, '/')) {
-        $path = rtrim($path, '/');
     }
     $query = isset($parts['query']) && $parts['query'] !== '' ? '?' . $parts['query'] : '';
 
