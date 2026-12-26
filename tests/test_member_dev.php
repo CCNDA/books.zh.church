@@ -102,10 +102,10 @@ session_write_close();   // php -S 要讀同一個 session 檔，先放開鎖
 $port = 20000 + random_int(0, 9999);
 $srv = proc_open([PHP_BINARY, '-d', 'session.save_path=' . $sessDir, '-S', "127.0.0.1:{$port}", '-t', dirname(__DIR__) . '/public'],
     [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-$http = function (string $method, string $path, array $post = [], string $cookie = '') use ($port): array {
+$http = function (string $method, string $path, array $post = [], string $cookie = '', string $cookieName = MEMBER_SESSION_NAME) use ($port): array {
     $body = http_build_query($post);
     $req = "{$method} {$path} HTTP/1.0\r\nHost: 127.0.0.1:{$port}\r\nConnection: close\r\n"
-         . ($cookie !== '' ? "Cookie: books_member={$cookie}\r\n" : '')
+         . ($cookie !== '' ? "Cookie: {$cookieName}={$cookie}\r\n" : '')
          . ($method === 'POST' ? "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\n" : '')
          . "\r\n" . ($method === 'POST' ? $body : '');
     $fp = @fsockopen('127.0.0.1', $port, $en, $es, 5);
@@ -117,6 +117,14 @@ $http = function (string $method, string $path, array $post = [], string $cookie
     return [preg_match('#^HTTP/\S+ (\d+)#', $head, $m) ? (int) $m[1] : 0, $head, $b];
 };
 for ($i = 0; $i < 50; $i++) { $fp = @fsockopen('127.0.0.1', $port); if ($fp) { fclose($fp); break; } usleep(100000); }
+// 9a 換金鑰後 session 改名（12/27）：帶舊名 books_member 的 cookie 不是登入狀態，新名才是
+t('session 名稱已改成 books_member_r2', MEMBER_SESSION_NAME === 'books_member_r2');
+[$c, , $b] = $http('GET', '/me.php', [], $sid);
+t('新 cookie 名稱：/me.php 是登入狀態（看得到暱稱「改名了」）', $c === 200 && str_contains($b, '改名了'), (string) $c);
+[$c, , $b] = $http('GET', '/me.php', [], $sid, 'books_member');
+t('舊 cookie 名稱 books_member：/me.php 不是登入狀態', !str_contains($b, '改名了'), (string) $c);
+[$c, , $b] = $http('GET', '/api/me/books/1', [], $sid, 'books_member');
+t('舊 cookie 名稱：/api/me/books 回 login:false', str_contains($b, '"login":false'), "{$c} " . substr($b, 0, 80));
 [$c, $h] = $http('GET', '/login_confirm.php');
 t("確認頁自己送 CSP frame-ancestors 'none'（不靠 nginx）", (bool) preg_match("#^Content-Security-Policy:.*frame-ancestors 'none'#mi", $h), "{$c} {$h}");
 t('確認頁自己送 X-Frame-Options: DENY', (bool) preg_match('#^X-Frame-Options:\s*DENY\s*$#mi', $h), "{$c}");
