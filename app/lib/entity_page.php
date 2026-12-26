@@ -2,10 +2,12 @@
 declare(strict_types=1);
 
 /**
- * 作者頁 person.php／出版社頁 publisher.php 共用的伺服器端輸出（2026-11-27 小芯，Asana 1220588345978224）。
- * 跟 book.php 一樣全部由 PHP 輸出（AI 爬蟲、報讀軟體不執行 JS 也看得到內容；熊哥 10/11 AIO SEO＋無障礙要求）。
- * 簡介沒有來源，先不放（熊叔叔 11/24 TG「甲」）。短網址 /person/{id}、/publisher/{id} 要改 nginx，先用 ?id=。
- * 書單只列最新 ENTITY_PAGE_BOOKS 本，「看全部」連到首頁篩選（有分頁、年份、書房篩選）。
+ * 分類頁 category.php／作者頁 person.php／出版社頁 publisher.php 共用的伺服器端輸出。
+ * 2026-11-27 小芯（Asana 1220588345978224）；2026-12-17 擴充分類頁、可索引短網址與 50 本分頁（Asana 1221344504318212）。
+ * 跟 book.php 一樣全部由 PHP 輸出（AI 爬蟲、報讀軟體不執行 JS 也看得到書目連結；熊哥 10/11 AIO SEO＋無障礙要求）。
+ * 簡介沒有來源，先不放（熊叔叔 11/24 TG「甲」）。
+ * 可索引路徑：/category/<id>、/person/<id>、/publisher/<id>（第 2 頁起 ?page=N），每頁 ENTITY_PAGE_BOOKS 本；
+ * 原本的 /?category=、/?person=、/?publisher= 互動篩選頁照舊保留。
  */
 
 require_once __DIR__ . '/entity_detail.php';
@@ -21,16 +23,46 @@ function ent_e(?string $s): string
 
 function render_entity_page(string $type): void
 {
-    $isPerson = $type === 'person';
-    $id = (int) ($_GET['id'] ?? 0);
+    $isCategory  = $type === 'category';
+    $isPerson    = $type === 'person';
+    $isPublisher = $type === 'publisher';
+
+    $id = entity_parse_positive_int($_GET['id'] ?? null) ?? 0;
+    $rawPage = $_GET['page'] ?? null;
+    $pageInvalid = false;
+    if ($rawPage === null || $rawPage === '') {
+        $page = 1;
+    } else {
+        $parsedPage = entity_parse_positive_int($rawPage);
+        if ($parsedPage === null) {
+            $page = 1;
+            $pageInvalid = true;
+        } else {
+            $page = $parsedPage;
+        }
+    }
+
     $d = null;
     $dbError = false;
     $books = [];
+    $pg = entity_pagination(0, 1);
     if ($id > 0) {
         try {
-            $d = $isPerson ? person_detail($id) : publisher_detail($id);
+            if ($isCategory) {
+                $d = category_detail($id);
+            } elseif ($isPerson) {
+                $d = person_detail($id);
+            } else {
+                $d = publisher_detail($id);
+            }
             if ($d) {
-                $books = entity_books($type, $isPerson ? $id : (int) $d['publisher_id']);
+                $pg = entity_pagination((int) $d['book_count'], $pageInvalid ? 0 : $page, ENTITY_PAGE_BOOKS);
+                if (!$pg['out_of_range'] && (int) $d['book_count'] > 0) {
+                    $entityId = $isCategory
+                        ? (int) $d['category_id']
+                        : ($isPerson ? (int) $d['person_id'] : (int) $d['publisher_id']);
+                    $books = entity_books($type, $entityId, $page, ENTITY_PAGE_BOOKS);
+                }
             }
         } catch (Throwable $ex) {
             error_log('[' . $type . '.php] ' . $ex->getMessage());
@@ -38,44 +70,74 @@ function render_entity_page(string $type): void
             $dbError = true;
         }
     }
-    if (!$d) {
+
+    $pageOutOfRange = ($d !== null && $pg['out_of_range']);
+    $ok = ($d !== null && !$pageOutOfRange);
+    if (!$ok) {
         // DB 異常回 503（暫時無法服務），不要回 404：404 會讓搜尋引擎把頁面移出索引
         http_response_code($dbError ? 503 : 404);
     }
-    $kind  = $isPerson ? '作者' : '出版社';
-    $self  = $isPerson ? 'person' : 'publisher';
-    $canonId = $d ? ($isPerson ? $d['person_id'] : $d['publisher_id']) : $id;
-    $url   = 'https://books.zh.church/' . $self . '.php?id=' . $canonId;
+
+    $kind  = $isCategory ? '分類' : ($isPerson ? '作者' : '出版社');
+    $self  = $isCategory ? 'category' : ($isPerson ? 'person' : 'publisher');
+    $canonId = $d
+        ? ($isCategory ? (int) $d['category_id'] : ($isPerson ? (int) $d['person_id'] : (int) $d['publisher_id']))
+        : $id;
+    $baseUrl = entity_list_url($self, $canonId, 1);
+    $url     = entity_list_url($self, $canonId, $ok ? $page : 1);
+    $prevUrl = ($ok && $pg['prev_page'] !== null) ? entity_list_url($self, $canonId, $pg['prev_page']) : null;
+    $nextUrl = ($ok && $pg['next_page'] !== null) ? entity_list_url($self, $canonId, $pg['next_page']) : null;
     $listUrl = '/?' . $self . '=' . $canonId;
-    $name  = $d ? (string) $d['name'] : ($dbError ? '暫時無法載入' : '找不到這位' . $kind);
-    if (!$isPerson && !$d && !$dbError) {
+
+    if ($d) {
+        $name = (string) $d['name'];
+    } elseif ($dbError) {
+        $name = '暫時無法載入';
+    } elseif ($isCategory) {
+        $name = '找不到這個分類';
+    } elseif ($isPerson) {
+        $name = '找不到這位作者';
+    } else {
         $name = '找不到這家出版社';
     }
 
-    // meta description：一句話說清楚是誰、有幾本
+    // meta description：一句話說清楚是什麼、有幾本
     $desc = '';
-    if ($d && $isPerson) {
+    if ($ok && $isCategory) {
+        $desc = '屬靈共同書目「' . $d['name'] . '」分類共收錄 ' . $d['book_count'] . ' 本書'
+              . ($pg['total_pages'] > 1 ? '（第 ' . $page . ' / ' . $pg['total_pages'] . ' 頁）' : '') . '。';
+    } elseif ($ok && $isPerson) {
         $rs = implode('、', array_map(static fn(array $r): string =>
             (ENTITY_ROLE_NAMES[$r['role']] ?? $r['role']) . ' ' . $r['book_count'] . ' 本', $d['roles']));
         $desc = $d['name'] . ($d['name_en'] ? '（' . $d['name_en'] . '）' : '') . '在屬靈共同書目收錄 ' . $d['book_count'] . ' 本書' . ($rs !== '' ? '：' . $rs : '') . '。';
-    } elseif ($d) {
+    } elseif ($ok && $isPublisher) {
         $yr = $d['year_from'] ? '，出版年份 ' . $d['year_from'] . '–' . $d['year_to'] : '';
         $cs = implode('、', array_column($d['top_categories'], 'name'));
         $desc = $d['name'] . '在屬靈共同書目收錄 ' . $d['book_count'] . ' 本書' . $yr . ($cs !== '' ? '；常出：' . $cs : '') . '。';
     }
 
     $ld = '';
-    if ($d) {
-        $ent = $isPerson
-            ? ['@type' => 'Person', '@id' => $url . '#person', 'name' => $d['name'], 'url' => $url]
-            : ['@type' => 'Organization', '@id' => $url . '#org', 'name' => $d['name'], 'url' => $url];
-        if ($isPerson && $d['name_en']) { $ent['alternateName'] = $d['name_en']; }
-        $crumbs = [['@type' => 'ListItem', 'position' => 1, 'name' => '書目', 'item' => 'https://books.zh.church/'],
-                   ['@type' => 'ListItem', 'position' => 2, 'name' => $d['name'], 'item' => $url]];
+    if ($ok) {
+        if ($isCategory) {
+            $ent = ['@type' => 'CollectionPage', '@id' => $url . '#collection', 'name' => $d['name'], 'url' => $url];
+        } elseif ($isPerson) {
+            $ent = ['@type' => 'Person', '@id' => $baseUrl . '#person', 'name' => $d['name'], 'url' => $baseUrl];
+            if ($d['name_en']) { $ent['alternateName'] = $d['name_en']; }
+        } else {
+            $ent = ['@type' => 'Organization', '@id' => $baseUrl . '#org', 'name' => $d['name'], 'url' => $baseUrl];
+        }
+        $crumbs = [
+            ['@type' => 'ListItem', 'position' => 1, 'name' => '書目', 'item' => LIST_SITE_BASE . '/'],
+            ['@type' => 'ListItem', 'position' => 2, 'name' => $d['name'], 'item' => $baseUrl],
+        ];
+        if ($page > 1) {
+            $crumbs[] = ['@type' => 'ListItem', 'position' => 3, 'name' => '第 ' . $page . ' 頁', 'item' => $url];
+        }
         $ld = json_encode(['@context' => 'https://schema.org', '@graph' => [$ent, ['@type' => 'BreadcrumbList', 'itemListElement' => $crumbs]]],
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?: '';
     }
     $ver = app_version();
+    $pageTitle = $ok && $page > 1 ? $name . '（第 ' . $page . ' 頁）' : $name;
 ?>
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -84,16 +146,22 @@ function render_entity_page(string $type): void
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-58CPNJ5D6F');</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= ent_e($name) ?>｜<?= $kind ?>｜屬靈共同書目</title>
+<title><?= ent_e($pageTitle) ?>｜<?= $kind ?>｜屬靈共同書目</title>
 <meta name="description" content="<?= ent_e($desc) ?>">
 <meta property="og:site_name" content="屬靈共同書目">
 <meta property="og:type" content="<?= $isPerson ? 'profile' : 'website' ?>">
-<meta property="og:title" content="<?= ent_e($name) ?>">
+<meta property="og:title" content="<?= ent_e($pageTitle) ?>">
 <meta property="og:description" content="<?= ent_e($desc) ?>">
 <meta property="og:url" content="<?= ent_e($url) ?>">
 <meta property="og:image" content="https://books.zh.church/assets/og-image.png">
 <meta name="twitter:card" content="summary">
-<?php if ($d): ?><link rel="canonical" href="<?= ent_e($url) ?>"><?php else: ?><meta name="robots" content="noindex"><?php endif; ?>
+<?php if ($ok): ?>
+<link rel="canonical" href="<?= ent_e($url) ?>">
+<?php if ($prevUrl !== null): ?><link rel="prev" href="<?= ent_e($prevUrl) ?>"><?php endif; ?>
+<?php if ($nextUrl !== null): ?><link rel="next" href="<?= ent_e($nextUrl) ?>"><?php endif; ?>
+<?php else: ?>
+<meta name="robots" content="noindex">
+<?php endif; ?>
 <link rel="icon" type="image/svg+xml" href="/assets/logo-books.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png">
 <link rel="shortcut icon" href="/assets/favicon.ico">
@@ -141,6 +209,12 @@ h1{margin:8px 0 2px;font-size:1.7rem;line-height:1.4}
 .more{margin-top:16px}
 .btn{display:inline-block;padding:9px 20px;border-radius:8px;font-size:.92rem;background:var(--accent);color:#fff}
 .btn:hover{background:#14617f}
+.pager{margin-top:24px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
+.pg-btn{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:6px 16px;border-radius:8px;font-size:.92rem;border:1px solid var(--gold);color:var(--gold);background:var(--card)}
+.pg-btn:hover{background:rgba(240,192,74,.12)}
+.pg-btn.off{border-color:var(--line);color:var(--ink-soft);background:var(--paper);cursor:default}
+.pg-info{font-size:.9rem;color:var(--ink-soft);padding:0 4px}
+.empty{color:var(--ink-soft);font-size:.95rem;margin:0}
 .msg{max-width:1080px;margin:70px auto;padding:0 20px;text-align:center;color:var(--ink-soft)}
 .msg .big{font-size:2.4rem;margin-bottom:10px}
 .msg a{color:var(--gold)}
@@ -165,8 +239,8 @@ footer{margin-top:60px;border-top:1px solid var(--line);background:var(--card)}
   </div>
 </header>
 <main id="main">
-<?php if ($d): ?>
-<nav class="crumb" aria-label="麵包屑"><a href="/">書目</a> › <?= ent_e($d['name']) ?></nav>
+<?php if ($ok): ?>
+<nav class="crumb" aria-label="麵包屑"><a href="/">書目</a> › <?php if ($page > 1): ?><a href="<?= ent_e(entity_list_path($self, $canonId, 1)) ?>"><?= ent_e($d['name']) ?></a> › 第 <?= $page ?> 頁<?php else: ?><?= ent_e($d['name']) ?><?php endif; ?></nav>
 <div class="head">
   <span class="kind"><?= $kind ?></span>
   <h1 class="serif"><?= ent_e($d['name']) ?></h1>
@@ -176,7 +250,7 @@ footer{margin-top:60px;border-top:1px solid var(--line);background:var(--card)}
     <li><b><?= (int) $d['book_count'] ?></b> 本書</li>
 <?php if ($isPerson): foreach ($d['roles'] as $r): ?>
     <li><?= ent_e(ENTITY_ROLE_NAMES[$r['role']] ?? $r['role']) ?> <b><?= (int) $r['book_count'] ?></b> 本</li>
-<?php endforeach; elseif ($d['year_from']): ?>
+<?php endforeach; elseif ($isPublisher && $d['year_from']): ?>
     <li>出版年份 <b><?= (int) $d['year_from'] ?></b>–<b><?= (int) $d['year_to'] ?></b></li>
 <?php endif; ?>
   </ul>
@@ -184,34 +258,55 @@ footer{margin-top:60px;border-top:1px solid var(--line);background:var(--card)}
 <?php if ($isPerson && $d['collaborators']): ?>
 <section class="sec" aria-labelledby="hCo"><h2 class="serif" id="hCo">合作過的人</h2><div class="body"><ul class="chips">
 <?php foreach ($d['collaborators'] as $c): ?>
-  <li><a href="/person.php?id=<?= (int) $c['person_id'] ?>"><?= ent_e($c['name']) ?><span class="n">（<?= (int) $c['shared_books'] ?> 本）</span></a></li>
+  <li><a href="<?= ent_e(entity_list_path('person', (int) $c['person_id'])) ?>"><?= ent_e($c['name']) ?><span class="n">（<?= (int) $c['shared_books'] ?> 本）</span></a></li>
 <?php endforeach; ?>
 </ul></div></section>
 <?php endif; ?>
-<?php if (!$isPerson && $d['top_categories']): ?>
+<?php if ($isPublisher && $d['top_categories']): ?>
 <section class="sec" aria-labelledby="hCat"><h2 class="serif" id="hCat">常出的分類</h2><div class="body"><ul class="chips">
 <?php foreach ($d['top_categories'] as $c): ?>
   <li><a href="<?= ent_e($listUrl) ?>&amp;category=<?= (int) $c['category_id'] ?>"><?= ent_e($c['name']) ?><span class="n">（<?= (int) $c['book_count'] ?> 本）</span></a></li>
 <?php endforeach; ?>
 </ul></div></section>
 <?php endif; ?>
-<section class="sec" aria-labelledby="hBooks"><h2 class="serif" id="hBooks"><?= $d['book_count'] > count($books) ? '最新 ' . count($books) . ' 本' : '收錄的書' ?></h2>
+<section class="sec" aria-labelledby="hBooks"><h2 class="serif" id="hBooks">收錄的書<?= $pg['total_pages'] > 1 ? '（第 ' . $page . ' / ' . $pg['total_pages'] . ' 頁）' : '' ?></h2>
+<?php if ($books): ?>
 <ul class="books">
 <?php foreach ($books as $bk): $t = (string) $bk['title']; ?>
   <li><a href="/book/<?= (int) $bk['book_id'] ?>"><div class="cv" data-ph="<?= ent_e(mb_substr($t, 0, 1, 'UTF-8')) ?>"><?php if ($bk['cover_url'] && preg_match('#^https?://#i', (string) $bk['cover_url'])): ?><img src="<?= ent_e($bk['cover_url']) ?>" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode(this.parentNode.dataset.ph||''))"><?php else: ?><?= ent_e(mb_substr($t, 0, 1, 'UTF-8')) ?><?php endif; ?></div><div class="t"><?= ent_e($t) ?></div><div class="m"><?= ent_e(implode('・', array_filter([$isPerson ? null : $bk['author'], $bk['publish_date']]))) ?></div></a></li>
 <?php endforeach; ?>
 </ul>
-<?php if ($d['book_count'] > count($books)): ?>
-<p class="more"><a class="btn" href="<?= ent_e($listUrl) ?>">看全部 <?= (int) $d['book_count'] ?> 本（可再用年份、書房篩選）</a></p>
+<?php else: ?>
+<p class="empty">目前尚無上架書目。</p>
+<?php endif; ?>
+<?php if ($pg['total_pages'] > 1): ?>
+<nav class="pager" aria-label="分頁導覽">
+<?php if ($pg['prev_page'] !== null): ?>
+  <a class="pg-btn" rel="prev" href="<?= ent_e(entity_list_path($self, $canonId, $pg['prev_page'])) ?>">← 上一頁</a>
+<?php else: ?>
+  <span class="pg-btn off" aria-disabled="true">← 上一頁</span>
+<?php endif; ?>
+  <span class="pg-info">第 <?= $page ?> / <?= $pg['total_pages'] ?> 頁</span>
+<?php if ($pg['next_page'] !== null): ?>
+  <a class="pg-btn" rel="next" href="<?= ent_e(entity_list_path($self, $canonId, $pg['next_page'])) ?>">下一頁 →</a>
+<?php else: ?>
+  <span class="pg-btn off" aria-disabled="true">下一頁 →</span>
+<?php endif; ?>
+</nav>
+<?php endif; ?>
+<?php if ((int) $d['book_count'] > 0): ?>
+<p class="more"><a class="btn" href="<?= ent_e($listUrl) ?>">在搜尋頁篩選全部 <?= (int) $d['book_count'] ?> 本（可依年份、書房篩選）</a></p>
 <?php endif; ?>
 </section>
+<?php elseif ($pageOutOfRange): ?>
+<div class="msg"><div class="big">📖</div><h1 style="font-size:1rem;font-weight:400;margin:0">「<?= ent_e($d['name']) ?>」沒有這一頁（共 <?= $pg['total_pages'] ?> 頁）。</h1><p><a href="<?= ent_e(entity_list_path($self, $canonId, 1)) ?>">← 回到第 1 頁</a> ・ <a href="/">回書目瀏覽</a></p></div>
 <?php elseif ($dbError): ?>
 <div class="msg"><div class="big">⏳</div><h1 style="font-size:1rem;font-weight:400;margin:0">暫時無法載入，請稍後再試。</h1><p><a href="/">← 回書目瀏覽</a></p></div>
 <?php else: ?>
 <div class="msg"><div class="big">📖</div><h1 style="font-size:1rem;font-weight:400;margin:0"><?= ent_e($name) ?>，可能網址有誤。</h1><p><a href="/">← 回書目瀏覽</a></p></div>
 <?php endif; ?>
 </main>
-<?php if ($d) { require_once __DIR__ . "/ads.php"; echo ads_block(); } ?>
+<?php if ($ok) { require_once __DIR__ . "/ads.php"; echo ads_block(); } ?>
 <footer><div class="ft">
   <span style="display:inline-flex;align-items:center;gap:8px"><img class="ft-logo" src="/assets/logo-ccnda.png" alt="CCNDA">© 2026 <a href="https://www.ccnda.org" target="_blank" rel="noopener">中華基督教網路發展協會(CCNDA)</a></span>
   <span><a href="/about.html">關於本站</a> ・ <a href="/api.html">開放 API</a> ・ <a href="/changelog.php" title="版本更新紀錄"><?= $ver !== '' ? 'v' . ent_e($ver) : '版本資訊' ?></a></span>
