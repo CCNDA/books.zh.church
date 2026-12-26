@@ -175,14 +175,34 @@ function admin_book_build_search_fields(
     return [$searchKey, $searchText];
 }
 
-/** 檢查資料表是否存在。 */
+/** 檢查資料表是否存在（相容 MariaDB／MySQL 與測試用 SQLite）。 */
 function admin_book_has_table(PDO $pdo, string $table): bool
 {
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name = :t");
+        $st->execute([':t' => $table]);
+        return (bool) $st->fetchColumn();
+    }
     $st = $pdo->prepare(
         'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = :t'
     );
     $st->execute([':t' => $table]);
     return (bool) $st->fetchColumn();
+}
+
+/**
+ * 從 POST 表單取出樂觀鎖版本欄位（seen_updated_at）。
+ * 缺欄位、非字串或去空白後為空字串時一律回傳 null，不得轉成空字串而跳過樂觀鎖。
+ *
+ * @param array<string,mixed> $input
+ */
+function admin_book_extract_seen_updated_at(array $input): ?string
+{
+    if (!array_key_exists('seen_updated_at', $input) || !is_string($input['seen_updated_at'])) {
+        return null;
+    }
+    $v = trim($input['seen_updated_at']);
+    return $v === '' ? null : $v;
 }
 
 /** 載入全部主分類清單（供下拉與驗證共用）。 */
@@ -334,8 +354,11 @@ function admin_book_sync_publish_log(PDO $pdo, int $bookId, int $newPub, string 
 /** 同步單書的 books.search_key、books.search_text 與 book_search.search_key。 */
 function admin_book_sync_search(PDO $pdo, int $bookId, array $mergedBook): void
 {
+    $isSqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
     // 與 tools/build_search_text.php 一致：先放寬 GROUP_CONCAT 上限，避免人名／ISBN 多的書在 1024 bytes 被靜默截斷
-    $pdo->exec('SET SESSION group_concat_max_len = 1000000');
+    if (!$isSqlite) {
+        $pdo->exec('SET SESSION group_concat_max_len = 1000000');
+    }
 
     $persons = '';
     if (admin_book_has_table($pdo, 'book_persons') && admin_book_has_table($pdo, 'persons')) {
@@ -378,15 +401,53 @@ function admin_book_sync_search(PDO $pdo, int $bookId, array $mergedBook): void
         ->execute([':sk' => $searchKey, ':st' => $searchText, ':id' => $bookId]);
 
     if (admin_book_has_table($pdo, 'book_search')) {
-        $pdo->prepare(
-            'INSERT INTO book_search (book_id, search_key) VALUES (:id, :sk)
-             ON DUPLICATE KEY UPDATE search_key = VALUES(search_key)'
-        )->execute([':id' => $bookId, ':sk' => $searchKey]);
+        $upsertSql = $isSqlite
+            ? 'INSERT INTO book_search (book_id, search_key) VALUES (:id, :sk)
+               ON CONFLICT(book_id) DO UPDATE SET search_key = excluded.search_key'
+            : 'INSERT INTO book_search (book_id, search_key) VALUES (:id, :sk)
+               ON DUPLICATE KEY UPDATE search_key = VALUES(search_key)';
+        $pdo->prepare($upsertSql)->execute([':id' => $bookId, ':sk' => $searchKey]);
     }
 }
 
 /**
+ * 處理後台書目編修 POST 儲存請求（驗證欄位、強制檢查 seen_updated_at 樂觀鎖並寫入資料庫）。
+ *
+ * @param array<string,mixed> $post
+ * @param list<int> $validCategoryIds
+ * @param list<string>|null $changedOut 若提供則帶出實際異動欄位清單
+ * @return array{0: array<string,mixed>, 1: list<string>, 2: ?string} [$clean, $errors, $postedSeenUpdatedAt]
+ */
+function admin_book_process_post_save(
+    PDO $pdo,
+    int $bookId,
+    array $post,
+    array $validCategoryIds,
+    string $me,
+    ?array &$changedOut = null
+): array {
+    $changedOut = [];
+    [$clean, $errors] = admin_book_validate_fields($post, $validCategoryIds);
+    $rawReason = is_string($post['delist_reason'] ?? null) ? $post['delist_reason'] : '';
+    $reason = in_array($rawReason, ADMIN_BOOK_DELIST_REASONS, true) ? $rawReason : ADMIN_BOOK_DELIST_REASONS[0];
+    $seenUpdatedAt = admin_book_extract_seen_updated_at($post);
+    if ($seenUpdatedAt === null) {
+        $errors[] = '缺少版本資訊（seen_updated_at），請重新載入確認最新內容後再儲存。';
+    }
+
+    if ($errors === []) {
+        $saveErr = admin_book_save($pdo, $bookId, $clean, $me, $seenUpdatedAt, $reason, $changedOut);
+        if ($saveErr !== null) {
+            $errors[] = $saveErr;
+        }
+    }
+
+    return [$clean, $errors, $seenUpdatedAt];
+}
+
+/**
  * 交易式儲存書目編修結果。回傳 null 表示成功，回傳字串表示失敗原因。
+ * 強制要求非空的 $seenUpdatedAt 樂觀鎖版本欄位；缺值、空值或與資料庫目前 updated_at 不符一律拒收。
  *
  * @param array<string,mixed> $clean 已經由 admin_book_validate_fields 驗證的欄位
  * @param list<string>|null $changedOut 若提供則帶出實際異動欄位清單
@@ -401,13 +462,20 @@ function admin_book_save(
     ?array &$changedOut = null
 ): ?string {
     $changedOut = [];
+    $seen = $seenUpdatedAt !== null ? trim($seenUpdatedAt) : '';
+    if ($seen === '') {
+        return '缺少版本資訊（seen_updated_at），請重新載入確認最新內容後再儲存。';
+    }
+
+    $isSqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $lockSuffix = $isSqlite ? '' : ' FOR UPDATE';
     try {
         $pdo->beginTransaction();
         $st = $pdo->prepare(
             'SELECT book_id, title, subtitle, original_title, author, translator, publisher,
                     publish_date, isbn13, isbn10, category_id, language, series, keywords, summary, source,
                     is_published, updated_at
-               FROM books WHERE book_id = :id FOR UPDATE'
+               FROM books WHERE book_id = :id' . $lockSuffix
         );
         $st->execute([':id' => $bookId]);
         $cur = $st->fetch(PDO::FETCH_ASSOC);
@@ -415,7 +483,8 @@ function admin_book_save(
             $pdo->rollBack();
             return "找不到第 {$bookId} 本書目。";
         }
-        if ($seenUpdatedAt !== null && $seenUpdatedAt !== '' && (string) $cur['updated_at'] !== $seenUpdatedAt) {
+        $curUpdatedAt = $cur['updated_at'] !== null ? trim((string) $cur['updated_at']) : '';
+        if ($curUpdatedAt === '' || $curUpdatedAt !== $seen) {
             $pdo->rollBack();
             return '這本書在您編輯期間已被更新，請重新載入確認最新內容後再儲存。';
         }

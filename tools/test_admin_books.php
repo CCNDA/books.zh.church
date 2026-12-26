@@ -118,8 +118,137 @@ check(str_contains($pageSrc, 'hash_equals('), 'books.php checks CSRF with hash_e
 check(str_contains($pageSrc, 'HTTP_ORIGIN'), 'books.php checks Origin header');
 check(str_contains($pageSrc, 'Content-Security-Policy'), 'books.php sets CSP');
 check(str_contains($pageSrc, 'Cache-Control: no-store'), 'books.php sets no-store');
-check(str_contains($pageSrc, 'seen_updated_at'), 'books.php carries optimistic lock seen_updated_at');
+check(str_contains($pageSrc, 'admin_book_process_post_save('), 'books.php delegates POST save to admin_book_process_post_save');
+check(!str_contains($pageSrc, "\$qs(\$_POST, 'seen_updated_at')"), 'books.php does not coerce missing seen_updated_at to empty string');
 check(str_contains($navSrc, "'books'") && str_contains($navSrc, '/admin/books.php'), 'admin_nav includes /admin/books.php');
+
+// 7. 樂觀鎖實測（SQLite 記憶體庫）：模擬甲先改標題存檔後，乙送出「省略欄位」、「空值」、「過期版本」三種情況皆須拒收且原資料不變
+check(extension_loaded('pdo_sqlite'), 'pdo_sqlite extension loaded for optimistic lock tests');
+if (extension_loaded('pdo_sqlite')) {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('CREATE TABLE categories (category_id INTEGER PRIMARY KEY, code TEXT, name TEXT, sort_order INTEGER)');
+    $pdo->exec("INSERT INTO categories VALUES (1, 'A', '聖經研究', 1), (2, 'B', '靈修生活', 2)");
+    $pdo->exec(
+        'CREATE TABLE books (
+            book_id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            subtitle TEXT,
+            original_title TEXT,
+            author TEXT,
+            translator TEXT,
+            publisher TEXT,
+            publish_date TEXT,
+            isbn13 TEXT,
+            isbn10 TEXT,
+            category_id INTEGER,
+            language TEXT,
+            series TEXT,
+            keywords TEXT,
+            summary TEXT,
+            source TEXT,
+            is_published INTEGER NOT NULL DEFAULT 1,
+            search_key TEXT,
+            search_text TEXT,
+            created_at TEXT,
+            updated_at TEXT
+        )'
+    );
+    $pdo->exec('CREATE TABLE book_search (book_id INTEGER PRIMARY KEY, search_key TEXT)');
+
+    // 初始書目（甲、乙同時開啟時的版本為 2026-12-26 10:00:00）
+    $oldVer = '2026-12-26 10:00:00';
+    $newVer = '2026-12-26 10:05:00';
+    $pdo->prepare(
+        'INSERT INTO books (book_id, title, subtitle, category_id, language, keywords, summary, source, is_published, search_key, search_text, created_at, updated_at)
+         VALUES (101, ?, NULL, 1, ?, ?, ?, ?, 1, ?, ?, ?, ?)'
+    )->execute(['初始書名', '繁體中文', '測試', '初始摘要', 'manual', '初始書名', '初始書名 初始摘要', $oldVer, $oldVer]);
+    $pdo->exec("INSERT INTO book_search (book_id, search_key) VALUES (101, '初始書名')");
+
+    // 甲先修改標題並存檔（版本推進至 2026-12-26 10:05:00）
+    $changedA = [];
+    [$cleanA, $errsA, $seenA] = admin_book_process_post_save(
+        $pdo,
+        101,
+        [
+            'title'           => '甲改後的標題',
+            'subtitle'        => '',
+            'category_id'     => '1',
+            'language'        => '繁體中文',
+            'keywords'        => '測試',
+            'summary'         => '初始摘要',
+            'is_published'    => '1',
+            'seen_updated_at' => $oldVer,
+        ],
+        [1, 2],
+        'admin-a@ccnda.org',
+        $changedA
+    );
+    check($errsA === [] && $changedA === ['title'] && $seenA === $oldVer, 'user A saves title with matching version');
+    // 模擬 MariaDB ON UPDATE CURRENT_TIMESTAMP 推進 updated_at
+    $pdo->prepare('UPDATE books SET updated_at = ? WHERE book_id = 101')->execute([$newVer]);
+
+    $readBook = static function () use ($pdo): array {
+        return $pdo->query('SELECT title, summary, updated_at, search_key, search_text FROM books WHERE book_id = 101')
+            ->fetch(PDO::FETCH_ASSOC);
+    };
+    $snapshotAfterA = $readBook();
+    check($snapshotAfterA['title'] === '甲改後的標題' && $snapshotAfterA['summary'] === '初始摘要', 'snapshot after user A matches expected');
+
+    // 乙用舊表單（想改摘要並把書名蓋回「初始書名」）
+    $basePostB = [
+        'title'        => '初始書名',
+        'subtitle'     => '',
+        'category_id'  => '1',
+        'language'     => '繁體中文',
+        'keywords'     => '測試',
+        'summary'      => '乙改寫的摘要',
+        'is_published' => '1',
+    ];
+
+    // 情況 1：省略 seen_updated_at 欄位（POST 層＋lib 層皆測）
+    $changedOmit = [];
+    [, $errsOmit, $seenOmit] = admin_book_process_post_save($pdo, 101, $basePostB, [1, 2], 'admin-b@ccnda.org', $changedOmit);
+    check($errsOmit !== [] && $changedOmit === [] && $seenOmit === null, 'omit seen_updated_at via POST handler is rejected');
+    check($readBook() === $snapshotAfterA, 'omit seen_updated_at leaves book row completely unchanged');
+
+    [$cleanB] = admin_book_validate_fields($basePostB, [1, 2]);
+    $directNullErr = admin_book_save($pdo, 101, $cleanB, 'admin-b@ccnda.org', null);
+    check($directNullErr !== null && $readBook() === $snapshotAfterA, 'direct admin_book_save with null seen_updated_at is rejected and unchanged');
+
+    // 情況 2：空值 seen_updated_at（'' 與純空白 '   '；POST 層＋lib 層皆測）
+    foreach (['', '   '] as $blankVal) {
+        $postBlank = $basePostB + ['seen_updated_at' => $blankVal];
+        $changedBlank = [];
+        [, $errsBlank, $seenBlank] = admin_book_process_post_save($pdo, 101, $postBlank, [1, 2], 'admin-b@ccnda.org', $changedBlank);
+        check($errsBlank !== [] && $changedBlank === [] && $seenBlank === null, "blank seen_updated_at (" . json_encode($blankVal) . ") via POST handler is rejected");
+        check($readBook() === $snapshotAfterA, "blank seen_updated_at (" . json_encode($blankVal) . ") leaves book row unchanged");
+
+        $directBlankErr = admin_book_save($pdo, 101, $cleanB, 'admin-b@ccnda.org', $blankVal);
+        check($directBlankErr !== null && $readBook() === $snapshotAfterA, "direct admin_book_save with blank (" . json_encode($blankVal) . ") is rejected and unchanged");
+    }
+
+    // 情況 3：過期版本 seen_updated_at（$oldVer；POST 層＋lib 層皆測）
+    $postStale = $basePostB + ['seen_updated_at' => $oldVer];
+    $changedStale = [];
+    [, $errsStale, $seenStale] = admin_book_process_post_save($pdo, 101, $postStale, [1, 2], 'admin-b@ccnda.org', $changedStale);
+    check($errsStale !== [] && $changedStale === [] && $seenStale === $oldVer, 'stale seen_updated_at via POST handler is rejected');
+    check($readBook() === $snapshotAfterA, 'stale seen_updated_at leaves book row completely unchanged');
+
+    $directStaleErr = admin_book_save($pdo, 101, $cleanB, 'admin-b@ccnda.org', $oldVer);
+    check($directStaleErr !== null && $readBook() === $snapshotAfterA, 'direct admin_book_save with stale version is rejected and unchanged');
+
+    // 情況 4（陽性對照）：乙重新載入拿到 $newVer 並保留甲的新標題只改摘要 → 應正常儲存
+    $postFresh = $basePostB;
+    $postFresh['title'] = '甲改後的標題';
+    $postFresh['seen_updated_at'] = $newVer;
+    $changedFresh = [];
+    [, $errsFresh] = admin_book_process_post_save($pdo, 101, $postFresh, [1, 2], 'admin-b@ccnda.org', $changedFresh);
+    $afterFresh = $readBook();
+    check($errsFresh === [] && $changedFresh === ['summary'], 'fresh seen_updated_at succeeds and records summary change');
+    check($afterFresh['title'] === '甲改後的標題' && $afterFresh['summary'] === '乙改寫的摘要', 'fresh save preserves user A title and applies user B summary');
+    check(str_contains((string) $afterFresh['search_text'], '乙改寫的摘要'), 'fresh save syncs search_text');
+}
 
 echo "PASS {$pass} / FAIL {$fail}\n";
 exit($fail > 0 ? 1 : 0);

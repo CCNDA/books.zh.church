@@ -87,31 +87,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $editId = $postId;
-    [$clean, $errors] = admin_book_validate_fields($_POST, $validCatIds);
-    $rawReason = $qs($_POST, 'delist_reason');
-    $reason = in_array($rawReason, ADMIN_BOOK_DELIST_REASONS, true) ? $rawReason : ADMIN_BOOK_DELIST_REASONS[0];
-    $seenUpdatedAt = $qs($_POST, 'seen_updated_at');
-    $postedSeenUpdatedAt = $seenUpdatedAt;
+    $changed = [];
+    [$clean, $errors, $postedSeenUpdatedAt] = admin_book_process_post_save(
+        $pdo,
+        $postId,
+        $_POST,
+        $validCatIds,
+        $me,
+        $changed
+    );
 
     if ($errors === []) {
-        $changed = [];
-        $saveErr = admin_book_save($pdo, $postId, $clean, $me, $seenUpdatedAt, $reason, $changed);
-        if ($saveErr === null) {
-            $okFlag = $changed === [] ? 'noop' : 'saved';
-            $redir = '?id=' . $postId . '&ok=' . $okFlag;
-            if ($q !== '') {
-                $redir .= '&q=' . rawurlencode($q);
-            }
-            if ($status !== 'all') {
-                $redir .= '&status=' . rawurlencode($status);
-            }
-            if ($page > 1) {
-                $redir .= '&p=' . $page;
-            }
-            header('Location: ' . $redir, true, 303);
-            exit;
+        $okFlag = $changed === [] ? 'noop' : 'saved';
+        $redir = '?id=' . $postId . '&ok=' . $okFlag;
+        if ($q !== '') {
+            $redir .= '&q=' . rawurlencode($q);
         }
-        $errors[] = $saveErr;
+        if ($status !== 'all') {
+            $redir .= '&status=' . rawurlencode($status);
+        }
+        if ($page > 1) {
+            $redir .= '&p=' . $page;
+        }
+        header('Location: ' . $redir, true, 303);
+        exit;
     }
     $formValues = $clean;
 }
