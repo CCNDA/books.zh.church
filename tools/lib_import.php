@@ -105,6 +105,28 @@ function buy_variant_tag(string $source, array $raw, bool $isEbook): string
 }
 
 /**
+ * 爬蟲欄位別名 → import.php 認得的名字（2026-12-26 小霏抽查 cciusa：671 本新書出版社、出版日期整批空）。
+ * cciusa／ccsg／pbh 爬蟲寫 publisher_raw、pub_date，map_record() 只讀 publisher、publish_date → 整批讀不到。
+ * 只在正式欄位沒有值（不存在、null、空字串）時才拿別名補；ustiendao 這種兩個都有的，照舊用 publisher。
+ * 原始紀錄不改（books.extra 仍存原樣），只回傳補過的副本給 map_record()。
+ */
+const IMP_FIELD_ALIASES = [
+    'publisher'    => 'publisher_raw',
+    'publish_date' => 'pub_date',
+];
+
+function imp_field_aliases(array $r): array
+{
+    foreach (IMP_FIELD_ALIASES as $canon => $alias) {
+        $has = isset($r[$canon]) && trim((string) $r[$canon]) !== '';
+        if (!$has && isset($r[$alias]) && trim((string) $r[$alias]) !== '') {
+            $r[$canon] = $r[$alias];
+        }
+    }
+    return $r;
+}
+
+/**
  * 逐行讀 JSONL。不在 LATEST_ROW_SOURCES 的來源原樣一行一行給(行為跟改之前一樣,不整檔讀進記憶體)。
  * 在清單裡的來源:同一個 source_url 只留 lastmod 最大的那列(同 lastmod 留檔案裡後面那列),
  * 順序照該網址第一次出現的位置;解析不了或沒有 source_url 的行照樣給,交呼叫端算「無效跳過」。
