@@ -97,6 +97,12 @@ try {
     if ($method === 'POST' && preg_match('#^/books/(\d+)/click$#', $path, $m)) {
         post_book_click((int) $m[1]);
     }
+    if ($method === 'GET' && preg_match('#^/books/(\d+)/category-suggestion$#', $path, $m)) {
+        get_book_category_suggestion((int) $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/books/(\d+)/category-suggestions$#', $path, $m)) {
+        post_book_category_suggestion((int) $m[1]);
+    }
     if ($method === 'GET' && preg_match('#^/books/(\d+)$#', $path, $m)) {
         get_book((int) $m[1]);
     }
@@ -715,4 +721,115 @@ function get_book(int $id): never
         json_error('找不到此書', 404);
     }
     json_data($book);
+}
+
+/** 檢查同源請求（會員寫入端點共用）。 */
+function api_same_origin_ok(): bool
+{
+    $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+    if ($host === '') {
+        return false;
+    }
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '') {
+        return in_array(strtolower($origin), ["https://{$host}", "http://{$host}"], true);
+    }
+    $ref = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+    if ($ref !== '') {
+        $refHost = strtolower((string) parse_url($ref, PHP_URL_HOST));
+        $refPort = parse_url($ref, PHP_URL_PORT);
+        $refFull = $refPort ? "{$refHost}:{$refPort}" : $refHost;
+        return $refFull === $host;
+    }
+    return false;
+}
+
+/** GET /api/books/{id}/category-suggestion —— 會員分類建議狀態（Asana 1219954691392791） */
+function get_book_category_suggestion(int $bookId): never
+{
+    header('Cache-Control: no-store');
+    header('Vary: Cookie');
+    require_once dirname(__DIR__, 2) . '/app/lib/member.php';
+    require_once dirname(__DIR__, 2) . '/app/lib/category_suggestions.php';
+
+    $pdo = db();
+    if (!cat_suggest_table_exists($pdo)) {
+        json_data(['enabled' => false, 'logged_in' => false]);
+    }
+    $st = $pdo->prepare('SELECT book_id, category_id FROM books WHERE book_id = ? AND is_published = 1');
+    $st->execute([$bookId]);
+    $book = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$book) {
+        json_error('找不到此書', 404);
+    }
+
+    $member = member_current();
+    if ($member === null) {
+        json_data([
+            'enabled'             => true,
+            'logged_in'           => false,
+            'current_category_id' => $book['category_id'] !== null ? (int) $book['category_id'] : null,
+        ]);
+    }
+
+    $pending = cat_suggest_member_pending($pdo, $bookId, (int) $member['member_id']);
+    json_data([
+        'enabled'             => true,
+        'logged_in'           => true,
+        'csrf'                => (string) ($_SESSION['csrf'] ?? ''),
+        'current_category_id' => $book['category_id'] !== null ? (int) $book['category_id'] : null,
+        'pending'             => $pending,
+        'categories'          => $pending === null ? cat_suggest_categories($pdo) : [],
+    ]);
+}
+
+/** POST /api/books/{id}/category-suggestions —— 登入會員送出分類修改建議（Asana 1219954691392791） */
+function post_book_category_suggestion(int $bookId): never
+{
+    header('Cache-Control: no-store');
+    header('Vary: Cookie');
+    if (!api_same_origin_ok()) {
+        json_error('來源驗證失敗，請重新整理頁面後再試', 403);
+    }
+    require_once dirname(__DIR__, 2) . '/app/lib/member.php';
+    require_once dirname(__DIR__, 2) . '/app/lib/category_suggestions.php';
+
+    $member = member_current();
+    if ($member === null) {
+        json_error('請先登入會員', 401);
+    }
+
+    $body = json_decode(file_get_contents('php://input') ?: '', true);
+    if (!is_array($body)) {
+        json_error('請求格式不對', 400);
+    }
+    $csrf = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($body['csrf'] ?? ''));
+    if ($csrf === '' || !hash_equals((string) ($_SESSION['csrf'] ?? ''), $csrf)) {
+        json_error('頁面安全權杖已過期，請重新整理後再試', 403);
+    }
+
+    $pdo = db();
+    if (!cat_suggest_table_exists($pdo)) {
+        json_error('分類修改建議功能尚未啟用', 503);
+    }
+
+    $targetCatId = (int) ($body['suggested_category_id'] ?? 0);
+    $reason = is_string($body['reason'] ?? null) ? $body['reason'] : '';
+    $res = cat_suggest_submit($pdo, $bookId, (int) $member['member_id'], $targetCatId, $reason);
+    if (!$res['ok']) {
+        $code = match ($res['error']) {
+            'not_found'         => 404,
+            'duplicate_pending' => 409,
+            'rate_limited'      => 429,
+            default             => 400,
+        };
+        json_error((string) ($res['message'] ?? '無法送出建議'), $code);
+    }
+
+    json_data([
+        'suggestion_id'           => $res['suggestion_id'],
+        'suggested_category_id'   => $targetCatId,
+        'suggested_category_name' => $res['suggested_category_name'],
+        'status'                  => 'pending',
+    ], 201);
 }
