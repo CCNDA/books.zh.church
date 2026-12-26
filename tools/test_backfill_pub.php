@@ -49,5 +49,16 @@ t('表外、站上沒有 → 略過', bf_resolve_pub('新名字', $m, true, $pub
 t('沒有對照表、不限既有 → 原名', bf_resolve_pub('新名字', null, false, $pubMap) === ['新名字', false]);
 t('沒有出版社 → null', bf_resolve_pub(null, $m, true, $pubMap) === [null, false]);
 
+// --map 與 --only-existing-publishers 互斥(大沈 12/26):在連資料庫之前就 exit 2,什麼都沒做
+$cli = function (string $args): array {
+    $out = []; $rc = 0;
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/backfill_pub_from_extra.php') . ' ' . $args . ' 2>&1', $out, $rc);
+    return [$rc, implode("\n", $out)];
+};
+[$rc, $out] = $cli('--source=cciusa --map=/nonexistent.json --only-existing-publishers');
+t('--map＋--only-existing-publishers 一起給 → exit 2', $rc === 2 && strpos($out, '不能一起用') !== false, "rc={$rc} {$out}");
+[$rc, $out] = $cli('--source=cciusa --only-existing-publishers --map=/nonexistent.json --commit');
+t('順序對調＋--commit 也一樣擋', $rc === 2 && strpos($out, '不能一起用') !== false, "rc={$rc}");
+
 echo "\n通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);

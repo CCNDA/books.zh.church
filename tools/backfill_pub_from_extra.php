@@ -27,7 +27,8 @@ declare(strict_types=1);
  *   [--list-publishers] 要新建／沒掛的出版社全部列出(預設只列前 30)
  *   [--map=檔案.json] 人工核過的對照表(小霏 12/26):{"整理後名稱": {"id": 既有 publisher_id}
  *       | {"new": "新建全名"} | {"empty": true}}。對照表有的照表(id 掛該出版社、書層寫它的名稱;
- *       empty 不掛出版社、日期照補);對照表沒有的名稱照 --only-existing-publishers 處理。
+ *       empty 不掛出版社、日期照補);對照表沒有的名稱只掛站上既有的(等同 --only-existing-publishers)。
+ *       不能跟 --only-existing-publishers 一起給(exit 2)。
  *       id 不存在就整支停(exit 2),不會半套。
  */
 
@@ -119,6 +120,11 @@ if (!in_array($source, BACKFILL_SOURCES, true)) {
 }
 $commit = array_key_exists('commit', $opt);
 $onlyExisting = array_key_exists('only-existing-publishers', $opt);
+// 兩個一起給時語意打架(表內 new 會新建、摘要卻寫「只掛既有」;大沈 12/26 審 7744afc),所以互斥:--map 本身就已經「表外只掛既有」
+if ($onlyExisting && array_key_exists('map', $opt)) {
+    fwrite(STDERR, "--map 與 --only-existing-publishers 不能一起用:--map 表外的名稱本來就只掛既有,表內的照表(含新建)。\n");
+    exit(2);
+}
 $limit = isset($opt['limit']) ? max(1, (int) $opt['limit']) : null;
 
 $pdo = db();
