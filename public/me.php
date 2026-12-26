@@ -1,9 +1,10 @@
 <?php
 declare(strict_types=1);
-// 我的帳號：暱稱、頭像、我的書庫、我的短評、登出、刪除帳號（M2-1／M2-2／M2-3）。登出、刪除都只收 POST＋CSRF。
+// 我的帳號：暱稱、頭像、我的書庫、我的提報與異常回報、我的短評、登出、刪除帳號（M2-1／M2-2／M2-3／M2-5）。登出、刪除都只收 POST＋CSRF。
 require_once dirname(__DIR__) . '/app/lib/member.php';
 require_once dirname(__DIR__) . '/app/lib/shelves.php';
 require_once dirname(__DIR__) . '/app/lib/reviews.php';
+require_once dirname(__DIR__) . '/app/lib/user_submissions.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex');
@@ -56,6 +57,14 @@ try {
 } catch (Throwable $ex) {
     $shelfCounts = null;
 }
+$subCounts = null;
+try {
+    if (submission_table_exists(db(), 'user_submissions')) {
+        $subCounts = submission_list_for_member(db(), (int) $m['member_id'], 1, 1)['counts'];
+    }
+} catch (Throwable $ex) {
+    $subCounts = null;
+}
 ?>
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -104,6 +113,15 @@ label{display:block;margin:10px 0}
   <?php endif; ?>
   <p style="margin:0"><a href="/shelf.php">前往我的書庫 →</a></p>
 </section>
+<section class="card" aria-labelledby="hSub">
+  <h2 id="hSub" style="font-size:1.05rem;margin:0 0 6px">我的提報與異常回報</h2>
+  <?php if ($subCounts !== null): ?>
+  <p class="note" style="margin:0 0 10px">共 <?= (int) $subCounts['total'] ?> 筆（待審核 <?= (int) $subCounts['pending'] ?>・已核准 <?= (int) $subCounts['approved'] ?>・已駁回 <?= (int) $subCounts['rejected'] ?>）</p>
+  <?php else: ?>
+  <p class="note" style="margin:0 0 10px">協助補充站上缺少的屬靈書籍，或回報書目資料錯誤與連結異常。</p>
+  <?php endif; ?>
+  <p style="margin:0"><a href="/submit.php">補充新書／查看我的提報紀錄 →</a> ・ <a href="/submit.php?type=book_issue">回報書目異常</a></p>
+</section>
 <section class="card" aria-labelledby="hPriv">
   <h2 id="hPriv" style="font-size:1.05rem;margin:0 0 6px">本站存了什麼</h2>
   <p class="note" style="margin:0">只存台灣聖經網給的會員編號、暱稱、頭像網址，以及第一次和最近一次登入時間；不存 Email、不存密碼。</p>
@@ -131,7 +149,7 @@ label{display:block;margin:10px 0}
 </section>
 <section class="card" aria-labelledby="hDel">
   <h2 id="hDel" style="font-size:1.05rem;margin:0 0 6px">刪除帳號</h2>
-  <p class="note" style="margin:0">刪除後，你在本站的資料（之後的「我的書庫」、評分和短評）會一起刪掉，無法復原。台灣聖經網的帳號不受影響。</p>
+  <p class="note" style="margin:0">刪除後，你在本站的資料（之後的「我的書庫」、評分、短評與提報紀錄）會一起刪掉，無法復原。台灣聖經網的帳號不受影響。</p>
   <?php if (isset($_GET['need_confirm'])): ?><p class="warn" role="alert">要先勾選「我確定要刪除」。</p><?php endif; ?>
   <form method="post" action="/me.php">
     <input type="hidden" name="csrf" value="<?= member_e($csrf) ?>"><input type="hidden" name="act" value="delete">
