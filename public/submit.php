@@ -304,7 +304,7 @@ footer{margin-top:56px;border-top:1px solid var(--line);background:var(--card)}
       <div class="grid2">
         <div class="field">
           <label for="fPub">出版社<span class="req">*</span></label>
-          <input type="text" id="fPub" name="publisher" required maxlength="150" value="<?= $e($val('publisher')) ?>">
+          <input type="text" id="fPub" name="publisher" required maxlength="100" value="<?= $e($val('publisher')) ?>">
         </div>
         <div class="field">
           <label for="fDate">出版日期</label>

@@ -315,8 +315,8 @@ function submission_validate_payload(string $type, array $input): array
         if ($publisher === '') {
             return ['ok' => false, 'code' => 'missing_publisher', 'message' => '請填寫出版社'];
         }
-        if (mb_strlen($publisher, 'UTF-8') > 150) {
-            return ['ok' => false, 'code' => 'publisher_too_long', 'message' => '出版社不可超過 150 字'];
+        if (mb_strlen($publisher, 'UTF-8') > 100) {
+            return ['ok' => false, 'code' => 'publisher_too_long', 'message' => '出版社不可超過 100 字'];
         }
 
         $subtitle = submission_clean_text($input['subtitle'] ?? '');
@@ -345,13 +345,13 @@ function submission_validate_payload(string $type, array $input): array
         }
 
         $language = submission_clean_text($input['language'] ?? '');
-        if ($language !== '' && mb_strlen($language, 'UTF-8') > 40) {
-            return ['ok' => false, 'code' => 'language_too_long', 'message' => '語言欄位不可超過 40 字'];
+        if ($language !== '' && !in_array($language, SUBMISSION_LANGUAGES, true)) {
+            return ['ok' => false, 'code' => 'bad_language', 'message' => '請選擇有效的語言選項'];
         }
 
         $binding = submission_clean_text($input['binding'] ?? '');
-        if ($binding !== '' && mb_strlen($binding, 'UTF-8') > 40) {
-            return ['ok' => false, 'code' => 'binding_too_long', 'message' => '裝訂欄位不可超過 40 字'];
+        if ($binding !== '' && !in_array($binding, SUBMISSION_BINDINGS, true)) {
+            return ['ok' => false, 'code' => 'bad_binding', 'message' => '請選擇有效的裝訂選項'];
         }
 
         $pageCount = null;
@@ -421,8 +421,8 @@ function submission_validate_payload(string $type, array $input): array
     }
 
     $fieldName = submission_clean_text($input['field_name'] ?? '');
-    if ($fieldName !== '' && mb_strlen($fieldName, 'UTF-8') > 60) {
-        return ['ok' => false, 'code' => 'field_name_too_long', 'message' => '涉及欄位名稱不可超過 60 字'];
+    if ($fieldName !== '' && !in_array($fieldName, SUBMISSION_ISSUE_FIELDS, true)) {
+        return ['ok' => false, 'code' => 'bad_field_name', 'message' => '請選擇有效的涉及欄位'];
     }
 
     $description = submission_clean_text($input['description'] ?? '', true);
@@ -974,10 +974,9 @@ function submission_review(
                 $pdo->rollBack();
                 return ['ok' => false, 'status' => 400, 'code' => 'invalid_payload', 'message' => '提報內容缺少書名，無法建立草稿'];
             }
+            // 不將會員提供的 source_url 直接升格為購書主按鈕，也不熱連外站 cover_url（兩者留在 user_submissions 與 extra 供管理員參考；
+            // books.cover_url 維持 NULL 以便後續由 covers_to_r2 轉存或由後台手動設定）。
             $buyLinks = [];
-            if (!empty($p['source_url']) && submission_clean_url($p['source_url'])['ok']) {
-                $buyLinks[] = ['platform' => 'user_submission', 'label' => '會員提供參考連結', 'url' => $p['source_url']];
-            }
             // 注意：book_detail()（公開 API /api/books/{id} 與 book.php #bookData）會原樣輸出 books.extra，
             // 因此此處只記非敏感的來源追蹤欄位；審核人 email、member_id 與會員備註皆留在 user_submissions（僅後台可見）。
             $extra = [
@@ -1003,14 +1002,14 @@ function submission_review(
                 ':ot'  => isset($p['original_title']) && is_string($p['original_title']) ? mb_substr($p['original_title'], 0, 255, 'UTF-8') : null,
                 ':au'  => isset($p['author']) && is_string($p['author']) ? mb_substr($p['author'], 0, 200, 'UTF-8') : null,
                 ':tr'  => isset($p['translator']) && is_string($p['translator']) ? mb_substr($p['translator'], 0, 200, 'UTF-8') : null,
-                ':pub' => isset($p['publisher']) && is_string($p['publisher']) ? mb_substr($p['publisher'], 0, 150, 'UTF-8') : null,
+                ':pub' => isset($p['publisher']) && is_string($p['publisher']) ? mb_substr($p['publisher'], 0, 100, 'UTF-8') : null,
                 ':pd'  => isset($p['publish_date']) && is_string($p['publish_date']) ? $p['publish_date'] : null,
                 ':i13' => isset($p['isbn13']) && is_string($p['isbn13']) ? $p['isbn13'] : null,
                 ':i10' => isset($p['isbn10']) && is_string($p['isbn10']) ? $p['isbn10'] : null,
                 ':pc'  => isset($p['page_count']) && is_int($p['page_count']) ? $p['page_count'] : null,
                 ':bd'  => isset($p['binding']) && is_string($p['binding']) ? mb_substr($p['binding'], 0, 40, 'UTF-8') : null,
                 ':lg'  => isset($p['language']) && is_string($p['language']) ? mb_substr($p['language'], 0, 40, 'UTF-8') : null,
-                ':cov' => isset($p['cover_url']) && is_string($p['cover_url']) && submission_clean_url($p['cover_url'])['ok'] ? $p['cover_url'] : null,
+                ':cov' => null,
                 ':sum' => isset($p['summary']) && is_string($p['summary']) ? $p['summary'] : null,
                 ':bl'  => json_encode($buyLinks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 ':ex'  => json_encode($extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),

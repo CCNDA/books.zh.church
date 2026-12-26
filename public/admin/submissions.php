@@ -108,7 +108,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         deny_page(400, '參數不對');
     }
 
-    $res = submission_review($pdo, $sid, $decision, $me, $note, $createDraft);
+    try {
+        $res = submission_review($pdo, $sid, $decision, $me, $note, $createDraft);
+    } catch (Throwable $e) {
+        error_log('admin/submissions review failed (id=' . $sid . '): ' . $e->getMessage());
+        $res = ['ok' => false, 'message' => '審核處理時發生資料庫錯誤，請確認欄位內容或稍後再試'];
+    }
     if ($res['ok']) {
         $redir = ['status' => $backStatus, 'p' => (string) $backPage, 'ok' => (string) $sid, 'd' => $decision];
         if ($backType !== null) {

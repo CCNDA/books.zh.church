@@ -164,6 +164,11 @@ check(!submission_validate_payload('new_book', ['title' => '', 'author' => 'A', 
 check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => '', 'publisher' => 'P'])['ok'], 'missing author rejected');
 check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => ''])['ok'], 'missing publisher rejected');
 check(!submission_validate_payload('new_book', ['title' => str_repeat('書', 256), 'author' => 'A', 'publisher' => 'P'])['ok'], 'title > 255 chars rejected');
+check(submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => str_repeat('社', 100)])['ok'], 'publisher = 100 chars accepted (matches VARCHAR(100))');
+$pub101 = submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => str_repeat('社', 101)]);
+check(!$pub101['ok'] && ($pub101['code'] ?? '') === 'publisher_too_long', 'publisher > 100 chars rejected (prevents MariaDB 1406)');
+check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => 'P', 'language' => '任意自訂語言'])['ok'], 'language outside whitelist rejected');
+check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => 'P', 'binding' => '任意裝訂'])['ok'], 'binding outside whitelist rejected');
 check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => 'P', 'page_count' => '0'])['ok'], 'page_count 0 rejected');
 check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => 'P', 'page_count' => '10001'])['ok'], 'page_count > 10000 rejected');
 check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => 'P', 'publish_date' => '2026-13'])['ok'], 'invalid publish_date month rejected');
@@ -171,6 +176,7 @@ check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A',
 check(!submission_validate_payload('new_book', ['title' => 'T', 'author' => 'A', 'publisher' => 'P', 'source_url' => 'javascript:alert(1)'])['ok'], 'javascript source_url rejected');
 
 check(!submission_validate_payload('book_issue', ['issue_type' => 'unknown', 'description' => '這是一段足夠長的說明'])['ok'], 'unknown issue_type rejected');
+check(!submission_validate_payload('book_issue', ['issue_type' => 'wrong_info', 'field_name' => '自訂欄位', 'description' => '這是一段足夠長的說明'])['ok'], 'field_name outside whitelist rejected');
 check(!submission_validate_payload('book_issue', ['issue_type' => 'wrong_info', 'description' => '  少字 '])['ok'], 'description < 5 non-ws chars rejected');
 check(!submission_validate_payload('book_issue', ['issue_type' => 'wrong_info', 'description' => str_repeat('錯', 1501)])['ok'], 'description > 1500 chars rejected');
 check(!submission_validate_payload('book_issue', ['issue_type' => 'wrong_info', 'description' => '作者名稱拼寫有誤', 'reference_url' => 'data:text/html,hi'])['ok'], 'data: reference_url rejected');
@@ -313,6 +319,7 @@ $rNew2 = submission_create($pdo, 1, 'new_book', null, [
     'isbn'       => '978-986-198-999-0',
     'page_count' => 320,
     'source_url' => 'https://shop.campus.org.tw/book/1',
+    'cover_url'  => 'https://img.example.org/cover.jpg',
 ], $t0 + 160);
 check($rNew2['ok'] && $rNew2['status'] === 201, 'resubmitting after rejection is allowed');
 $sidNew2 = (int) $rNew2['data']['submission_id'];
@@ -320,9 +327,11 @@ $sidNew2 = (int) $rNew2['data']['submission_id'];
 $revDraft = submission_review($pdo, $sidNew2, 'approved', 'clara@ccnda.org', '已建立草稿待補齊分類', true, $t0 + 180);
 $draftBookId = (int) ($revDraft['data']['book_id'] ?? 0);
 check($revDraft['ok'] && $revDraft['data']['draft_created'] === true && $draftBookId > 0, 'approving new_book with createDraftBook creates draft');
-$draftRow = $pdo->query("SELECT title, author, isbn13, source, is_published, extra FROM books WHERE book_id = {$draftBookId}")->fetch(PDO::FETCH_ASSOC);
+$draftRow = $pdo->query("SELECT title, author, publisher, isbn13, cover_url, buy_links, source, is_published, extra FROM books WHERE book_id = {$draftBookId}")->fetch(PDO::FETCH_ASSOC);
 check($draftRow && $draftRow['title'] === '天路歷程' && $draftRow['isbn13'] === '9789861989990' && $draftRow['source'] === 'user_submission' && (int) $draftRow['is_published'] === 0,
     'created draft book has is_published=0 (never auto-published) and source=user_submission');
+check($draftRow && $draftRow['cover_url'] === null && json_decode((string) $draftRow['buy_links'], true) === [],
+    'draft book does not hotlink member cover_url or promote source_url to primary buy_links');
 $draftExtra = json_decode((string) ($draftRow['extra'] ?? ''), true);
 $draftExtraJson = (string) ($draftRow['extra'] ?? '');
 check(is_array($draftExtra) && ($draftExtra['user_submission']['submission_id'] ?? null) === $sidNew2
@@ -331,6 +340,18 @@ check(is_array($draftExtra) && ($draftExtra['user_submission']['submission_id'] 
     && !array_key_exists('note', $draftExtra['user_submission'] ?? [])
     && !str_contains($draftExtraJson, 'clara@ccnda.org'),
     'draft books.extra never stores reviewer email, member_id, or member note (safe for public book_detail API)');
+
+// 舊資料若 payload 含超過 100 字出版社，核准建草稿亦截斷至 100 字以符合 books.publisher VARCHAR(100)
+$pdo->prepare("INSERT INTO user_submissions (member_id, submission_type, book_id, payload_json, status, created_at, updated_at) VALUES (2, 'new_book', NULL, ?, 'pending', '2026-12-26 12:03:00', '2026-12-26 12:03:00')")
+    ->execute([json_encode(['title' => '長出版社舊提報', 'author' => '作者', 'publisher' => str_repeat('社', 120)], JSON_UNESCAPED_UNICODE)]);
+$sidLongPub = (int) $pdo->lastInsertId();
+$revLongPub = submission_review($pdo, $sidLongPub, 'approved', 'clara@ccnda.org', '舊提報建草稿', true, $t0 + 185);
+$longPubBookId = (int) ($revLongPub['data']['book_id'] ?? 0);
+$longPubVal = $longPubBookId > 0 ? (string) $pdo->query("SELECT publisher FROM books WHERE book_id = {$longPubBookId}")->fetchColumn() : '';
+check($revLongPub['ok'] && mb_strlen($longPubVal, 'UTF-8') === 100, 'draft INSERT truncates publisher to 100 chars (VARCHAR(100))');
+// 刪除此測試列以維持後續待審／已核准筆數預期不變
+$pdo->exec("DELETE FROM user_submissions WHERE submission_id = {$sidLongPub}");
+$pdo->exec("DELETE FROM books WHERE book_id = {$longPubBookId}");
 
 // ── 6. 前台與後台查詢、隱私與分頁 ──────────────────────
 $m1List = submission_list_for_member($pdo, 1, 1, 10);
@@ -409,8 +430,9 @@ check(str_contains($subSrc, 'member_current()')
     && str_contains($subSrc, 'submission_rate_limit')
     && str_contains($subSrc, 'Cache-Control: no-store')
     && str_contains($subSrc, 'ENT_QUOTES')
+    && str_contains($subSrc, 'id="fPub" name="publisher" required maxlength="100"')
     && !str_contains($subSrc, 'reviewed_by'),
-    'public/submit.php enforces auth, CSRF, origin, rate limit, no-store, escaping, and never exposes reviewed_by');
+    'public/submit.php enforces auth, CSRF, origin, rate limit, no-store, escaping, publisher maxlength=100, and never exposes reviewed_by');
 
 check(str_contains($admSrc, 'cf_access_user(')
     && str_contains($admSrc, "session_name('books_admin')")
@@ -419,8 +441,9 @@ check(str_contains($admSrc, 'cf_access_user(')
     && str_contains($admSrc, "admin_nav('submissions'")
     && str_contains($admSrc, 'ENT_QUOTES')
     && str_contains($admSrc, 'safe_url(')
-    && str_contains($admSrc, 'submission_review('),
-    'public/admin/submissions.php enforces CF Access, admin session, CSRF, origin, nav, escaping, safe_url, and review state machine');
+    && str_contains($admSrc, 'submission_review(')
+    && str_contains($admSrc, 'catch (Throwable $e)'),
+    'public/admin/submissions.php enforces CF Access, admin session, CSRF, origin, nav, escaping, safe_url, try/catch, and review state machine');
 
 check(str_contains($navSrc, "'submissions'") && str_contains($navSrc, '/admin/submissions.php') && str_contains($navSrc, '提報審核'),
     'app/lib/admin_nav.php registers 提報審核 nav item');
