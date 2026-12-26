@@ -11,6 +11,15 @@
 
 ---
 
+## [1.33.1] - 2026-12-26
+
+### 修正：休士頓證主（cciusa）、ccsg 匯入的出版社、出版日期是空的
+
+- 這兩個爬蟲把欄位寫成 publisher_raw／pub_date，匯入程式只讀 publisher／publish_date，所以 12/26 匯進來的 cciusa 4,907 個版本、ccsg 539 個版本出版社和出版日期全空（cciusa 新書 671 本書層也空）。小霏抽查發現。
+- tools/lib_import.php 加 imp_field_aliases()：正式欄位沒值才拿別名補（ustiendao 兩個都有的照舊）；import.php map_record() 一開頭呼叫。
+- 新增 tools/backfill_pub_from_extra.php：從 books.extra 原始紀錄補回已匯入的空欄位，只補空的、可重跑；預設試跑。
+- tools/test_lib_import.php 加 7 項、新增 tools/test_backfill_pub.php 9 項並掛進 CI（Asana 1221840943266840）。
+
 ## [1.33.0] - 2026-12-26
 
 ### 休士頓證主（cciusa）登記成匯入來源（只登記，資料匯入另跑）
