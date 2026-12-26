@@ -18,10 +18,13 @@
 每日增量(小芯 12/22 審 a53f0c5 擋項):已收過、lastmod 變了的商品 force 重抓(不吃快取),
 並以 key＝pid|lastmod 寫一列 ⇒ 改價、缺貨會多一列;同一個 lastmod 重跑不重複寫。
 
+robots.txt(小布 12/24 實查、小芯 12/26 複查):User-agent: * Allow: /,只擋 ?lightbox= ⇒ 商品頁與 sitemap 都可抓。
+
 用法(在 crawler/ 目錄執行以取用 common.py):
   python3 tecman_crawler.py --probe
   python3 tecman_crawler.py            # 增量(只抓 lastmod 有變的)
   python3 tecman_crawler.py --full     # 全店重抓,不吃快取(約 1,419 頁,節流 2-3 秒,約 1 小時)
+  python3 tecman_crawler.py --full --limit 20   # 試跑前 20 件;state 合併進舊的,不會只剩 20 筆
 """
 from __future__ import annotations
 
@@ -121,6 +124,22 @@ def want_force(full: bool, state: dict, url: str, lastmod: str) -> bool:
     return full or needs_refetch(state, url, lastmod)
 
 
+def load_state(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save_state(path: Path, state: dict) -> None:
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def final_state(old: dict, new: dict, full: bool, limit: int) -> dict:
+    """要寫回的 state。--full --limit 只看過前 N 件:合併進舊 state,不然存檔只剩 N 筆、
+    下次增量會把其他件全當新上架重讀(Asana 1221801827803904)。--full 不帶 --limit 才整份換新。"""
+    if full and limit:
+        return {**old, **new}
+    return new
+
+
 def build(url: str, lastmod: str, force: bool = False) -> dict | None:
     try:
         html = fetch(url, force=force)
@@ -184,7 +203,8 @@ def main():
         return
 
     DATA.mkdir(exist_ok=True)
-    state = json.loads(STATE.read_text()) if STATE.exists() and not args.full else {}
+    old_state = load_state(STATE)
+    state = {} if args.full else dict(old_state)
     todo = [(u, m) for u, m in items if args.full or state.get(u) != m]
     print(f"待抓 {len(todo)} 件(lastmod 有變或新上架)", flush=True)
     writer = JsonlWriter(DATA / f"{SOURCE}_books.jsonl", key_field=KEY_FIELD)
@@ -200,7 +220,7 @@ def main():
             n_zh += 1
         if args.limit and n_seen >= args.limit:
             break
-    STATE.write_text(json.dumps(state, ensure_ascii=False))
+    save_state(STATE, final_state(old_state, state, args.full, args.limit))
     print(f"完成:看過 {n_seen} 件,華文入檔 {n_zh}", flush=True)
 
 
