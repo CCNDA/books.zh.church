@@ -14,7 +14,7 @@ cora-lab 是 MariaDB 12.3、正式庫是 10.11，定序行為可能不同（#41�
   ① 要動到的每一列 book_persons（保留的＋要隱藏的）book_id／person_id／role／role_order 跟副本一模一樣、而且現在都還沒隱藏
   ② 這些列的 persons 名字跟副本一模一樣（SUM(CRC32(person_id:name))）
   ③ 每個位置保留的那一列不在隱藏名單裡
-結尾 guard：實際改的列數 = 名單列數，而且全庫沒有「整個位置都被隱藏」的作者位置（CHECK_ALL_HIDDEN）。"""
+結尾 guard：實際改的列數 = 名單列數，而且全庫沒有「作者全部被隱藏」的書（CHECK_ALL_HIDDEN，以書為單位）。"""
 import collections
 import re
 import subprocess
@@ -22,10 +22,12 @@ import sys
 import zlib
 
 CHUNK = 400
-# 事後檢查（小布 12/18 建議）：某個作者位置的列全部被隱藏，畫面會安靜退回 books.author 平面欄位。應回 0 筆。
-# persons 清理（刪 persons 會連帶刪 book_persons）之後也要跑；有就把該位置最早一列 display_hidden 改回 0。
-CHECK_ALL_HIDDEN = ("SELECT book_id, role_order FROM book_persons WHERE role = 'author' "
-                    "GROUP BY book_id, role_order HAVING SUM(display_hidden = 0) = 0")
+# 事後檢查（小布 12/18 建議）：某本書的作者列全部被隱藏，畫面會安靜退回 books.author 平面欄位。應回 0 筆。
+# persons 清理（刪 persons 會連帶刪 book_persons）之後也要跑；有就把該書最早一列作者 display_hidden 改回 0。
+# 2026-12-27 改成以書為單位（原本是 book_id, role_order）：12/30 cp4r1 起會刻意隱藏整個重複的作者位置
+# （同書另一位置留著同一人），舊的檢查會誤報（小雙 cp4r1 審查；Asana 1221843817722999）。
+CHECK_ALL_HIDDEN = ("SELECT book_id FROM book_persons WHERE role = 'author' "
+                    "GROUP BY book_id HAVING SUM(display_hidden = 0) = 0")
 CHECK_ALL_HIDDEN_COUNT = f"SELECT COUNT(*) FROM ({CHECK_ALL_HIDDEN}) AS x"
 OTHER_RE = re.compile(r'(?:^| ｜ )(\d+):(\d+):')
 

@@ -10,9 +10,12 @@
 --       要整個拿掉：先把 app/lib/book_detail.php、entity_detail.php 的 display_hidden 條件改回去並部署
 --       （不然書籍頁、人名頁會報錯），再重跑 2026-08-03_publisher_canonical_v2.sql 第 2 段的檢視表，最後
 --       ALTER TABLE book_persons DROP COLUMN display_hidden;
--- 事後檢查（persons 清理後也要跑，應回 0 筆；有就把該位置最早一列 display_hidden 改回 0）：
---   SELECT book_id, role_order FROM book_persons WHERE role = 'author'
---    GROUP BY book_id, role_order HAVING SUM(display_hidden = 0) = 0;
+-- 事後檢查（persons 清理後也要跑，應回 0 筆；有就把該書最早一列作者 display_hidden 改回 0）：
+--   SELECT book_id FROM book_persons WHERE role = 'author'
+--    GROUP BY book_id HAVING SUM(display_hidden = 0) = 0;
+--   以書為單位：一本書至少要有一位作者看得到（全部隱藏時畫面會退回 books.author 平面欄位）。
+--   2026-12-27 改：原本以 (book_id, role_order) 為單位，但 12/30 cp4r1 起會刻意把重複的作者位置
+--   整個隱藏（同書另一位置留著同一人），照舊句檢查會把那些書誤翻回來（小雙 cp4r1 審查；Asana 1221843817722999）。
 
 ALTER TABLE book_persons
   ADD COLUMN IF NOT EXISTS display_hidden TINYINT(1) NOT NULL DEFAULT 0
