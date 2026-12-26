@@ -179,7 +179,8 @@ function submission_clean_url(mixed $v, int $maxLen = 500): array
 }
 
 /**
- * ISBN 清理與格式驗證：去除連字號與空白後，須為合法 ISBN-13（978/979 開頭 13 碼）或 ISBN-10（10 碼，末碼可為 X）。
+ * ISBN 清理與格式驗證：去除連字號與空白後，須為合法 ISBN-13（978/979 開頭 13 碼，驗 mod 10 檢查碼）
+ * 或 ISBN-10（10 碼，末碼可為 X，驗 mod 11 檢查碼，X=10）。
  *
  * @return array{ok:bool,isbn:?string,isbn13:?string,isbn10:?string,message:?string}
  */
@@ -198,15 +199,31 @@ function submission_clean_isbn(mixed $v): array
     // 僅移除常見分隔符（半全形空白與連字號）；若有其他非法字元直接退回
     $cleaned = strtoupper(preg_replace('/[\s\-\x{2010}-\x{2015}\x{FF0D}\x{3000}]+/u', '', $raw) ?? '');
     if (preg_match('/^97[89]\d{10}$/', $cleaned)) {
+        $sum = 0;
+        for ($i = 0; $i < 12; $i++) {
+            $sum += (int) $cleaned[$i] * ($i % 2 ? 3 : 1);
+        }
+        $check = (10 - ($sum % 10)) % 10;
+        if ((int) $cleaned[12] !== $check) {
+            return ['ok' => false, 'isbn' => null, 'isbn13' => null, 'isbn10' => null, 'message' => 'ISBN 檢查碼不正確'];
+        }
         return ['ok' => true, 'isbn' => $cleaned, 'isbn13' => $cleaned, 'isbn10' => null, 'message' => null];
     }
     if (preg_match('/^\d{9}[\dX]$/', $cleaned)) {
-        $core = '978' . substr($cleaned, 0, 9);
-        $sum = 0;
-        for ($i = 0; $i < 12; $i++) {
-            $sum += (int) $core[$i] * ($i % 2 ? 3 : 1);
+        $sum10 = 0;
+        for ($i = 0; $i < 10; $i++) {
+            $digit = $cleaned[$i] === 'X' ? 10 : (int) $cleaned[$i];
+            $sum10 += $digit * (10 - $i);
         }
-        $isbn13 = $core . ((10 - $sum % 10) % 10);
+        if ($sum10 % 11 !== 0) {
+            return ['ok' => false, 'isbn' => null, 'isbn13' => null, 'isbn10' => null, 'message' => 'ISBN 檢查碼不正確'];
+        }
+        $core = '978' . substr($cleaned, 0, 9);
+        $sum13 = 0;
+        for ($i = 0; $i < 12; $i++) {
+            $sum13 += (int) $core[$i] * ($i % 2 ? 3 : 1);
+        }
+        $isbn13 = $core . ((10 - ($sum13 % 10)) % 10);
         return ['ok' => true, 'isbn' => $cleaned, 'isbn13' => $isbn13, 'isbn10' => $cleaned, 'message' => null];
     }
     return [
@@ -458,7 +475,7 @@ function submission_rate_limit(
     $file = rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . 'm_' . max(0, $memberId) . '.json';
     $fh = @fopen($file, 'c+');
     if (!$fh) {
-        error_log('[submissions] rate limit file open failed: ' . $file);
+        error_log(sprintf('[submissions] rate limit file open failed (member_id=%d): %s', $memberId, $file));
         return true;
     }
     try {
@@ -520,7 +537,7 @@ function submission_create(
 
     $val = submission_validate_payload($type, $input);
     if (!$val['ok']) {
-        return ['ok' => false, 'status' => 400, 'code' => (string) $val['code'], 'message' => (string) $val['message']];
+        return ['ok' => false, 'status' => 422, 'code' => (string) $val['code'], 'message' => (string) $val['message']];
     }
     $payload = $val['payload'];
 
@@ -836,21 +853,45 @@ function submission_list_admin(
 
     $items = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $payload = submission_decode_payload($r['payload_json']);
+        $existingDraft = null;
+        if ((string) $r['status'] === 'pending' && (string) $r['submission_type'] === 'new_book'
+            && (!empty($payload['isbn13']) || !empty($payload['isbn10']))) {
+            $conds = [];
+            $args = [];
+            if (!empty($payload['isbn13'])) {
+                $conds[] = 'isbn13 = ?';
+                $args[] = (string) $payload['isbn13'];
+            }
+            if (!empty($payload['isbn10'])) {
+                $conds[] = 'isbn10 = ?';
+                $args[] = (string) $payload['isbn10'];
+            }
+            $stDr = $pdo->prepare(
+                'SELECT book_id, title FROM books WHERE is_published = 0 AND (' . implode(' OR ', $conds) . ') ORDER BY book_id DESC LIMIT 1'
+            );
+            $stDr->execute($args);
+            $dr = $stDr->fetch(PDO::FETCH_ASSOC);
+            if ($dr) {
+                $existingDraft = ['book_id' => (int) $dr['book_id'], 'title' => (string) $dr['title']];
+            }
+        }
         $items[] = [
-            'submission_id'     => (int) $r['submission_id'],
-            'member_id'         => (int) $r['member_id'],
-            'member_name'       => (string) $r['member_name'],
-            'submission_type'   => (string) $r['submission_type'],
-            'book_id'           => $r['book_id'] !== null ? (int) $r['book_id'] : null,
-            'book_title'        => $r['book_title'] !== null ? (string) $r['book_title'] : null,
-            'book_is_published' => $r['book_is_published'] !== null ? (int) $r['book_is_published'] : null,
-            'payload'           => submission_decode_payload($r['payload_json']),
-            'status'            => (string) $r['status'],
-            'reviewed_by'       => $r['reviewed_by'] !== null ? (string) $r['reviewed_by'] : null,
-            'reviewed_at'       => $r['reviewed_at'] !== null ? (string) $r['reviewed_at'] : null,
-            'review_note'       => $r['review_note'] !== null ? (string) $r['review_note'] : null,
-            'created_at'        => (string) $r['created_at'],
-            'updated_at'        => (string) $r['updated_at'],
+            'submission_id'       => (int) $r['submission_id'],
+            'member_id'           => (int) $r['member_id'],
+            'member_name'         => (string) $r['member_name'],
+            'submission_type'     => (string) $r['submission_type'],
+            'book_id'             => $r['book_id'] !== null ? (int) $r['book_id'] : null,
+            'book_title'          => $r['book_title'] !== null ? (string) $r['book_title'] : null,
+            'book_is_published'   => $r['book_is_published'] !== null ? (int) $r['book_is_published'] : null,
+            'payload'             => $payload,
+            'existing_draft_book' => $existingDraft,
+            'status'              => (string) $r['status'],
+            'reviewed_by'         => $r['reviewed_by'] !== null ? (string) $r['reviewed_by'] : null,
+            'reviewed_at'         => $r['reviewed_at'] !== null ? (string) $r['reviewed_at'] : null,
+            'review_note'         => $r['review_note'] !== null ? (string) $r['review_note'] : null,
+            'created_at'          => (string) $r['created_at'],
+            'updated_at'          => (string) $r['updated_at'],
         ];
     }
 
@@ -937,13 +978,12 @@ function submission_review(
             if (!empty($p['source_url']) && submission_clean_url($p['source_url'])['ok']) {
                 $buyLinks[] = ['platform' => 'user_submission', 'label' => '會員提供參考連結', 'url' => $p['source_url']];
             }
+            // 注意：book_detail()（公開 API /api/books/{id} 與 book.php #bookData）會原樣輸出 books.extra，
+            // 因此此處只記非敏感的來源追蹤欄位；審核人 email、member_id 與會員備註皆留在 user_submissions（僅後台可見）。
             $extra = [
                 'user_submission' => [
                     'submission_id' => $submissionId,
-                    'member_id'     => (int) $row['member_id'],
                     'source_url'    => $p['source_url'] ?? null,
-                    'note'          => $p['note'] ?? null,
-                    'approved_by'   => $reviewedBy,
                     'approved_at'   => $now,
                 ],
             ];

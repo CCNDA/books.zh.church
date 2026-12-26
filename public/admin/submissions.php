@@ -313,6 +313,11 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
     </dd>
     <?php endif; ?>
 
+    <?php if (!empty($r['existing_draft_book'])): ?>
+    <dt>草稿重複提醒</dt>
+    <dd><span class="tag pending">⚠ 已有同 ISBN 未公開草稿 #<?= (int) $r['existing_draft_book']['book_id'] ?>《<?= e($r['existing_draft_book']['title']) ?>》</span></dd>
+    <?php endif; ?>
+
     <?php if ($tp === 'new_book'):
         payload_row('書名', $p['title'] ?? null);
         payload_row('副書名', $p['subtitle'] ?? null);

@@ -87,29 +87,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$tableReady) {
         $error = '提報功能資料表尚未建立，請稍後再試。';
-    } elseif (!submission_rate_limit($mid)) {
-        $error = '您近一小時內提交次數已達上限，請稍後再試。';
     } else {
-        try {
-            $res = submission_create(
-                $pdo,
-                $mid,
-                $type,
-                $type === 'book_issue' ? ($bookIdParam > 0 ? $bookIdParam : null) : null,
-                $form
-            );
-            if ($res['ok']) {
-                $redirParams = ['type' => $type, 'ok' => '1'];
-                if ($type === 'book_issue' && $bookIdParam > 0) {
-                    $redirParams['book_id'] = (string) $bookIdParam;
+        // 先完成純記憶體欄位驗證，通過後再扣每小時限流額度，避免使用者欄位打錯就白白消耗額度
+        $preVal = submission_validate_payload($type, $form);
+        if (!$preVal['ok']) {
+            $error = (string) ($preVal['message'] ?? '提交失敗，請檢查欄位後再試');
+        } elseif ($type === 'book_issue' && $bookIdParam <= 0) {
+            $error = '請指定要回報的書目編號';
+        } elseif (!submission_rate_limit($mid)) {
+            $error = '您近一小時內提交次數已達上限，請稍後再試。';
+        } else {
+            try {
+                $res = submission_create(
+                    $pdo,
+                    $mid,
+                    $type,
+                    $type === 'book_issue' ? $bookIdParam : null,
+                    $form
+                );
+                if ($res['ok']) {
+                    $redirParams = ['type' => $type, 'ok' => '1'];
+                    if ($type === 'book_issue' && $bookIdParam > 0) {
+                        $redirParams['book_id'] = (string) $bookIdParam;
+                    }
+                    header('Location: /submit.php?' . http_build_query($redirParams) . '#my-submissions', true, 303);
+                    exit;
                 }
-                header('Location: /submit.php?' . http_build_query($redirParams) . '#my-submissions', true, 303);
-                exit;
+                $error = (string) ($res['message'] ?? '提交失敗，請檢查欄位後再試');
+            } catch (Throwable $ex) {
+                error_log('[submit] create error: ' . $ex->getMessage());
+                $error = '系統暫時無法儲存提報，請稍後再試。';
             }
-            $error = (string) ($res['message'] ?? '提交失敗，請檢查欄位後再試');
-        } catch (Throwable $ex) {
-            error_log('[submit] create error: ' . $ex->getMessage());
-            $error = '系統暫時無法儲存提報，請稍後再試。';
         }
     }
 }

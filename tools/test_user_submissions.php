@@ -119,9 +119,17 @@ foreach ($badUrls as $bu) {
 check($allBadUrlsBlocked, 'all illegal/XSS/SSRF URLs blocked');
 
 $i13 = submission_clean_isbn('978-986-6674-49-5');
-check($i13['ok'] && $i13['isbn'] === '9789866674495' && $i13['isbn13'] === '9789866674495' && $i13['isbn10'] === null, 'ISBN-13 with hyphens normalized');
-$i10 = submission_clean_isbn('957-587-123-x');
-check($i10['ok'] && $i10['isbn10'] === '957587123X' && $i10['isbn13'] !== null && strlen($i10['isbn13']) === 13, 'ISBN-10 normalized and converted to ISBN-13');
+check($i13['ok'] && $i13['isbn'] === '9789866674495' && $i13['isbn13'] === '9789866674495' && $i13['isbn10'] === null, 'ISBN-13 with valid check digit normalized');
+$i10Num = submission_clean_isbn('957-587-123-5');
+check($i10Num['ok'] && $i10Num['isbn10'] === '9575871235' && $i10Num['isbn13'] === '9789575871239', 'ISBN-10 (numeric check digit) normalized and converted to ISBN-13');
+$i10X = submission_clean_isbn('0-8044-2957-x');
+check($i10X['ok'] && $i10X['isbn10'] === '080442957X' && $i10X['isbn13'] === '9780804429573', 'ISBN-10 (check digit X=10) normalized and converted to ISBN-13');
+$i13Bad = submission_clean_isbn('978-986-6674-49-6');
+check(!$i13Bad['ok'] && $i13Bad['message'] === 'ISBN 檢查碼不正確', 'ISBN-13 with bad check digit rejected');
+$i10Bad1 = submission_clean_isbn('957-587-123-x');
+check(!$i10Bad1['ok'] && $i10Bad1['message'] === 'ISBN 檢查碼不正確', 'ISBN-10 with bad check digit (wrong X) rejected');
+$i10Bad2 = submission_clean_isbn('0-8044-2957-9');
+check(!$i10Bad2['ok'] && $i10Bad2['message'] === 'ISBN 檢查碼不正確', 'ISBN-10 with bad check digit (wrong digit) rejected');
 check(!submission_clean_isbn('12345')['ok'], 'too short ISBN rejected');
 check(!submission_clean_isbn('978-abc-1234567')['ok'], 'non-numeric ISBN rejected');
 check(!submission_clean_isbn('<script>alert(1)</script>')['ok'], 'XSS in ISBN rejected');
@@ -182,6 +190,18 @@ $rUnpubBid = submission_create($pdo, 1, 'book_issue', 102, ['issue_type' => 'wro
 check(!$rNoBid['ok'] && $rNoBid['status'] === 400, 'book_issue without book_id returns 400');
 check(!$rBadBid['ok'] && $rBadBid['status'] === 404, 'book_issue on nonexistent book returns 404');
 check(!$rUnpubBid['ok'] && $rUnpubBid['status'] === 404, 'book_issue on unpublished book returns 404');
+
+// 錯誤 ISBN 檢查碼建立提報 → 422 bad_isbn「ISBN 檢查碼不正確」
+$rBadIsbn13 = submission_create($pdo, 1, 'new_book', null, [
+    'title' => '錯碼書13', 'author' => '作者', 'publisher' => '出版社', 'isbn' => '978-986-6674-49-6',
+], $t0);
+$rBadIsbn10 = submission_create($pdo, 1, 'new_book', null, [
+    'title' => '錯碼書10', 'author' => '作者', 'publisher' => '出版社', 'isbn' => '957-587-123-x',
+], $t0);
+check(!$rBadIsbn13['ok'] && $rBadIsbn13['status'] === 422 && $rBadIsbn13['code'] === 'bad_isbn' && $rBadIsbn13['message'] === 'ISBN 檢查碼不正確',
+    'submission_create rejects bad ISBN-13 check digit with 422');
+check(!$rBadIsbn10['ok'] && $rBadIsbn10['status'] === 422 && $rBadIsbn10['code'] === 'bad_isbn' && $rBadIsbn10['message'] === 'ISBN 檢查碼不正確',
+    'submission_create rejects bad ISBN-10 check digit with 422');
 
 // new_book 若 ISBN 已存在於上架書目 → 409 book_already_exists
 $rExistIsbn = submission_create($pdo, 1, 'new_book', null, [
@@ -300,17 +320,43 @@ $sidNew2 = (int) $rNew2['data']['submission_id'];
 $revDraft = submission_review($pdo, $sidNew2, 'approved', 'clara@ccnda.org', '已建立草稿待補齊分類', true, $t0 + 180);
 $draftBookId = (int) ($revDraft['data']['book_id'] ?? 0);
 check($revDraft['ok'] && $revDraft['data']['draft_created'] === true && $draftBookId > 0, 'approving new_book with createDraftBook creates draft');
-$draftRow = $pdo->query("SELECT title, author, isbn13, source, is_published FROM books WHERE book_id = {$draftBookId}")->fetch(PDO::FETCH_ASSOC);
+$draftRow = $pdo->query("SELECT title, author, isbn13, source, is_published, extra FROM books WHERE book_id = {$draftBookId}")->fetch(PDO::FETCH_ASSOC);
 check($draftRow && $draftRow['title'] === '天路歷程' && $draftRow['isbn13'] === '9789861989990' && $draftRow['source'] === 'user_submission' && (int) $draftRow['is_published'] === 0,
     'created draft book has is_published=0 (never auto-published) and source=user_submission');
+$draftExtra = json_decode((string) ($draftRow['extra'] ?? ''), true);
+$draftExtraJson = (string) ($draftRow['extra'] ?? '');
+check(is_array($draftExtra) && ($draftExtra['user_submission']['submission_id'] ?? null) === $sidNew2
+    && !array_key_exists('approved_by', $draftExtra['user_submission'] ?? [])
+    && !array_key_exists('member_id', $draftExtra['user_submission'] ?? [])
+    && !array_key_exists('note', $draftExtra['user_submission'] ?? [])
+    && !str_contains($draftExtraJson, 'clara@ccnda.org'),
+    'draft books.extra never stores reviewer email, member_id, or member note (safe for public book_detail API)');
 
 // ── 6. 前台與後台查詢、隱私與分頁 ──────────────────────
 $m1List = submission_list_for_member($pdo, 1, 1, 10);
 $m1Json = (string) json_encode($m1List, JSON_UNESCAPED_UNICODE);
 check($m1List['counts']['total'] === 4 && $m1List['counts']['pending'] === 1 && $m1List['counts']['approved'] === 2 && $m1List['counts']['rejected'] === 1,
     'member list returns accurate status counts');
-check(!str_contains($m1Json, 'reviewed_by') && !str_contains($m1Json, 'mira@ccnda.org') && !str_contains($m1Json, 'clara@ccnda.org'),
-    'member list never leaks reviewer admin email');
+$m1HasNoReviewedByKey = true;
+foreach ($m1List['items'] as $mItem) {
+    if (array_key_exists('reviewed_by', $mItem)) {
+        $m1HasNoReviewedByKey = false;
+    }
+}
+check($m1HasNoReviewedByKey && !str_contains($m1Json, 'reviewed_by') && !str_contains($m1Json, 'mira@ccnda.org') && !str_contains($m1Json, 'clara@ccnda.org'),
+    'member list items never contain reviewed_by key or reviewer admin email');
+
+// 會員 2 建一筆與未公開草稿同 ISBN 的待審新書，驗證後台列表會提示 existing_draft_book
+$rM2DraftDup = submission_create($pdo, 2, 'new_book', null, [
+    'title' => '天路歷程（另一位會員也提報）', 'author' => '約翰・本仁', 'publisher' => '校園書房', 'isbn' => '978-986-198-999-0',
+], $t0 + 190);
+check($rM2DraftDup['ok'], 'member 2 can submit new_book matching unpublished draft');
+$admPendingNew = submission_list_admin($pdo, 'pending', 'new_book', 1, 20);
+check($admPendingNew['total'] === 1 && ($admPendingNew['items'][0]['existing_draft_book']['book_id'] ?? null) === $draftBookId,
+    'admin list flags pending new_book matching existing unpublished draft ISBN');
+// 駁回這筆測試用待審，維持後續待審數量預期不變
+$revRejM2Draft = submission_review($pdo, (int) $rM2DraftDup['data']['submission_id'], 'rejected', 'clara@ccnda.org', '已有草稿', false, $t0 + 195);
+check($revRejM2Draft['ok'], 'rejecting duplicate draft test submission succeeds');
 
 // 會員 2 建一筆待審（針對書 103），測試後台列表篩選與分頁
 $rM2 = submission_create($pdo, 2, 'book_issue', 103, [
@@ -318,6 +364,7 @@ $rM2 = submission_create($pdo, 2, 'book_issue', 103, [
     'description' => '這本書跟站上另一本完全重複。',
 ], $t0 + 200);
 check($rM2['ok'], 'member 2 submission created');
+$sidM2Iss = (int) $rM2['data']['submission_id'];
 
 check(submission_pending_count($pdo) === 2, 'pending count is 2');
 $admPend = submission_list_admin($pdo, 'pending', null, 1, 1);
@@ -330,13 +377,13 @@ check($admApprovedNew['total'] === 1 && $admApprovedNew['items'][0]['submission_
 // ── 7. 外鍵約束行為（ON DELETE SET NULL / CASCADE）──────
 // 刪除書籍 103 → 提報保留但 book_id 變 NULL（不會阻擋重複書合併）
 $pdo->exec('DELETE FROM books WHERE book_id = 103');
-$m2AfterDelBook = $pdo->query('SELECT book_id FROM user_submissions WHERE member_id = 2')->fetch(PDO::FETCH_ASSOC);
+$m2AfterDelBook = $pdo->query("SELECT book_id FROM user_submissions WHERE submission_id = {$sidM2Iss}")->fetch(PDO::FETCH_ASSOC);
 check(is_array($m2AfterDelBook) && $m2AfterDelBook['book_id'] === null, 'deleting book sets user_submissions.book_id to NULL');
 
-// 刪除會員 1 → 該會員提報全部 CASCADE 清除，會員 2 不受影響
+// 刪除會員 1 → 該會員提報全部 CASCADE 清除，會員 2 的 2 筆提報皆不受影響
 $pdo->exec('DELETE FROM members WHERE member_id = 1');
 check((int) $pdo->query('SELECT COUNT(*) FROM user_submissions WHERE member_id = 1')->fetchColumn() === 0, 'deleting member cascades user_submissions');
-check((int) $pdo->query('SELECT COUNT(*) FROM user_submissions WHERE member_id = 2')->fetchColumn() === 1, 'other member submissions untouched');
+check((int) $pdo->query('SELECT COUNT(*) FROM user_submissions WHERE member_id = 2')->fetchColumn() === 2, 'other member submissions untouched');
 
 // ── 8. 靜態安全與整合契約檢查 ──────────────────────────
 $root = dirname(__DIR__);
