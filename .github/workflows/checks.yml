@@ -16,7 +16,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'      # 正式站是 8.3，語法以它為準
-          extensions: mbstring, pdo_mysql, intl   # intl：test_lib_person 重算簡體姓氏表比對
+          extensions: mbstring, pdo_mysql, pdo_sqlite, intl   # intl：test_lib_person 重算簡體姓氏表比對；pdo_sqlite：test_category_suggestions 交易測試
           coverage: none
       - name: PHP 語法（php -l）
         run: git ls-files -z '*.php' | xargs -0 -r -n1 php -l > /dev/null
@@ -39,6 +39,8 @@ jobs:
         run: node tools/test_book_link_safeurl.js
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
+      - name: 會員建議分類修改與後台審核規則（SQLite 記憶體庫＋靜態安全守衛）
+        run: php tools/test_category_suggestions.php
       - name: 找重複／書名鍵規則（lib_dupmatch）
         run: php tools/test_lib_dupmatch.php
       - name: 基道列表首頁重試
