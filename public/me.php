@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
-// 我的帳號：暱稱、頭像、登出、刪除帳號（M2-1）。登出、刪除都只收 POST＋CSRF。
+// 我的帳號：暱稱、頭像、我的短評、登出、刪除帳號（M2-1／M2-3）。登出、刪除都只收 POST＋CSRF。
 require dirname(__DIR__) . '/app/lib/member.php';
+require dirname(__DIR__) . '/app/lib/reviews.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex');
@@ -40,6 +41,12 @@ if (!$m) {
     exit;
 }
 $csrf = (string) $_SESSION['csrf'];
+$myReviews = [];
+try {
+    $myReviews = review_list_for_member(db(), (int) $m['member_id'], 1, 20)['items'];
+} catch (Throwable $ex) {
+    $myReviews = []; // 資料表尚未建立時不影響帳號頁
+}
 ?>
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -62,6 +69,14 @@ button.danger{background:#fff;color:var(--danger);border-color:var(--danger)}
 label{display:block;margin:10px 0}
 :focus-visible{outline:3px solid #f0c04a;outline-offset:2px}
 .warn{color:var(--danger)}
+.rv-item{padding:12px 0;border-bottom:1px dashed var(--line)}
+.rv-item:last-child{border-bottom:0}
+.rv-stars{color:#d98a00}
+.rv-badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:.78rem;margin-left:6px}
+.rv-badge.pub{background:#e6f4ea;color:#137333}
+.rv-badge.hidden{background:#fce8e6;color:#b42318}
+.rv-badge.pending{background:#fef7e0;color:#8a4500}
+.rv-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font-size:.92rem}
 </style>
 </head>
 <body>
@@ -74,6 +89,24 @@ label{display:block;margin:10px 0}
 <section class="card" aria-labelledby="hPriv">
   <h2 id="hPriv" style="font-size:1.05rem;margin:0 0 6px">本站存了什麼</h2>
   <p class="note" style="margin:0">只存台灣聖經網給的會員編號、暱稱、頭像網址，以及第一次和最近一次登入時間；不存 Email、不存密碼。</p>
+</section>
+<section class="card" aria-labelledby="hRev">
+  <h2 id="hRev" style="font-size:1.05rem;margin:0 0 8px">我的短評（<?= count($myReviews) ?>）</h2>
+  <?php if (!$myReviews): ?>
+  <p class="note" style="margin:0">目前還沒有發表短評。瀏覽任一本書即可給予五星評分並撰寫 70–500 字短評。</p>
+  <?php else: ?>
+  <?php foreach ($myReviews as $rv):
+      $stLabel = $rv['status'] === 'hidden' ? '已隱藏' : ($rv['status'] === 'pending' ? '審核中' : '公開中');
+      $stCls = $rv['status'] === 'hidden' ? 'hidden' : ($rv['status'] === 'pending' ? 'pending' : 'pub');
+      $stars = str_repeat('★', $rv['rating']) . str_repeat('☆', 5 - $rv['rating']);
+  ?>
+  <div class="rv-item">
+    <div><a href="/book/<?= (int) $rv['book_id'] ?>"><?= member_e($rv['book_title']) ?></a><span class="rv-badge <?= $stCls ?>"><?= $stLabel ?></span></div>
+    <div class="note"><span class="rv-stars" aria-label="<?= (int) $rv['rating'] ?> 顆星"><?= $stars ?></span>・實用 <?= (int) $rv['helpful_cnt'] ?>・<?= member_e(substr($rv['created_at'], 0, 10)) ?></div>
+    <p class="rv-body"><?= member_e($rv['body']) ?></p>
+  </div>
+  <?php endforeach; ?>
+  <?php endif; ?>
 </section>
 <section class="card">
   <form method="post" action="/me.php"><input type="hidden" name="csrf" value="<?= member_e($csrf) ?>"><input type="hidden" name="act" value="logout"><button type="submit">登出</button></form>

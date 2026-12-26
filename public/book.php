@@ -305,6 +305,52 @@ footer{margin-top:60px;border-top:1px solid var(--line);background:var(--card)}
 header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:24px}
 .tag{display:inline-flex;align-items:center;min-height:24px;box-sizing:border-box}
 .search-box button{white-space:nowrap}
+/* M2-3 讀者評分與短評 */
+.rv-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.rv-avg{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.rv-avg-num{font-size:1.8rem;font-weight:700;color:var(--ink)}
+.rv-stars{color:#d98a00;letter-spacing:1px}
+.rv-cnt,.rv-date,.rv-hint{color:var(--ink-soft);font-size:.86rem}
+.rv-sort{display:flex;gap:6px}
+.rv-sort-btn{padding:6px 12px;min-height:32px;border-radius:6px;border:1px solid var(--line);background:var(--paper);color:var(--ink);cursor:pointer;font:inherit;font-size:.86rem}
+.rv-sort-btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.rv-guest{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid var(--line)}
+.rv-form,.rv-mine{padding:16px 0;border-bottom:1px solid var(--line)}
+.rv-form-row{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.rv-label{display:block;font-size:.9rem;font-weight:600;margin-bottom:6px}
+.rv-star-group{display:inline-flex;gap:4px}
+.rv-star-pick{width:36px;height:36px;border-radius:6px;border:1px solid var(--line);background:var(--paper);color:var(--ink-soft);font-size:1.25rem;line-height:1;cursor:pointer}
+.rv-star-pick.on{color:#d98a00;border-color:#d98a00;background:#fffaf0}
+.rv-textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:.94rem;line-height:1.65;resize:vertical;background:#fff;color:var(--ink)}
+.rv-form-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.rv-counter{font-size:.84rem;color:var(--ink-soft)}
+.rv-counter.ok{color:#157347;font-weight:600}
+.rv-form-actions,.rv-mine-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rv-sm{padding:6px 14px;min-height:34px;font-size:.86rem}
+.rv-danger{border-color:#b42318;color:#b42318}
+.rv-danger:hover{background:rgba(180,35,24,.06)}
+.rv-msg{margin:8px 0 0;font-size:.86rem;color:#b42318}
+.rv-mine-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.rv-badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:.78rem}
+.rv-badge.pub{background:#e6f4ea;color:#137333}
+.rv-badge.hidden{background:#fce8e6;color:#b42318}
+.rv-badge.pending{background:#fef7e0;color:#8a4500}
+.rv-list{list-style:none;margin:0;padding:0}
+.rv-card{padding:16px 0;border-bottom:1px dashed var(--line)}
+.rv-card:last-child{border-bottom:0}
+.rv-card-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.rv-av{width:28px;height:28px;border-radius:50%;object-fit:cover;flex:0 0 auto}
+.rv-av-ph{display:inline-flex;align-items:center;justify-content:center;background:#2f8fb8;color:#fff;font-size:.82rem;font-weight:600}
+.rv-author{font-weight:600;font-size:.92rem}
+.rv-body{margin:0 0 10px;white-space:pre-wrap;word-break:break-word;line-height:1.75}
+.rv-card-ft{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rv-act{padding:5px 11px;min-height:30px;border-radius:6px;border:1px solid var(--line);background:var(--paper);color:var(--ink);cursor:pointer;font:inherit;font-size:.84rem}
+.rv-act.on{background:#e6f2f8;border-color:var(--accent);color:var(--accent);font-weight:600}
+.rv-act-report{color:var(--ink-soft)}
+.rv-report-form{margin-top:10px;padding:12px;border-radius:8px;background:var(--paper);display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.86rem}
+.rv-report-form select,.rv-report-form input[type=text]{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
+.rv-report-form input[type=text]{flex:1 1 200px;min-width:160px}
+.rv-pager{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:16px}
 </style>
 <?php if ($book): ?>
 <?php if (($ld = ssr_jsonld($book, $ogUrl)) !== ''): ?><script type="application/ld+json"><?= $ld ?></script><?php endif; ?>
@@ -376,6 +422,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 ?>
 <section class="sec" id="secLinks"<?= $linkItems !== '' ? '' : ' hidden' ?>><h2 class="serif">延伸連結</h2><div class="body"><ul class="linklist" id="bLinks"><?= $linkItems ?></ul></div></section>
 <section class="sec" id="secEditions"<?= $edItems !== '' ? '' : ' hidden' ?>><h2 class="serif">版本資訊</h2><div class="body"><ul class="linklist" id="bEditions"><?= $edItems ?></ul></div></section>
+<section class="sec" id="secReviews" hidden><h2 class="serif">讀者評分與短評</h2><div class="body" id="bReviews"></div></section>
 <div class="msg" id="msg" hidden></div>
 <script type="application/json" id="bookData"><?= json_encode($b, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null' ?></script>
 <?php elseif ($dbError): ?>
@@ -407,6 +454,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 </div></footer>
 
 <script src="<?= asset_url('/assets/lang.js') ?>"></script>
+<script src="<?= asset_url('/assets/reviews.js') ?>" defer></script>
 <script>
 "use strict";
 const API = "/api";

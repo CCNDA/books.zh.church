@@ -21,6 +21,9 @@ require dirname(__DIR__, 2) . '/app/lib/release.php';
 require dirname(__DIR__, 2) . '/app/lib/book_detail.php';
 require dirname(__DIR__, 2) . '/app/lib/entity_detail.php'; // 作者頁／出版社頁資料
 require dirname(__DIR__, 2) . '/app/lib/lang_group.php';   // LANG_GROUPS（語言篩選）
+require dirname(__DIR__, 2) . '/app/lib/member.php';       // M2-1 會員登入與 CSRF
+require dirname(__DIR__, 2) . '/app/lib/reviews.php';      // M2-3 評分與短評
+require dirname(__DIR__, 2) . '/app/lib/review_reports.php'; // M2-4 短評檢舉與自動隱藏
 
 /**
  * 購書平台顯示名與排序(新增來源時在此擴充即可;platform 代碼由匯入器寫入
@@ -96,6 +99,27 @@ try {
     }
     if ($method === 'POST' && preg_match('#^/books/(\d+)/click$#', $path, $m)) {
         post_book_click((int) $m[1]);
+    }
+    if ($method === 'GET' && preg_match('#^/books/(\d+)/reviews$#', $path, $m)) {
+        get_book_reviews((int) $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/books/(\d+)/reviews$#', $path, $m)) {
+        post_book_review((int) $m[1]);
+    }
+    if ($method === 'GET' && $path === '/me/reviews') {
+        get_me_reviews();
+    }
+    if ($method === 'PUT' && preg_match('#^/reviews/(\d+)$#', $path, $m)) {
+        put_review((int) $m[1]);
+    }
+    if ($method === 'DELETE' && preg_match('#^/reviews/(\d+)$#', $path, $m)) {
+        delete_review((int) $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/reviews/(\d+)/helpful$#', $path, $m)) {
+        post_review_helpful((int) $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/reviews/(\d+)/report$#', $path, $m)) {
+        post_review_report((int) $m[1]);
     }
     if ($method === 'GET' && preg_match('#^/books/(\d+)$#', $path, $m)) {
         get_book((int) $m[1]);
@@ -715,4 +739,167 @@ function get_book(int $id): never
         json_error('找不到此書', 404);
     }
     json_data($book);
+}
+
+// ── M2-3 評分與短評端點（Asana 1218125899210184）────────────────────────
+
+function json_review_error(string $code, string $message, int $status = 400): never
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['error' => ['code' => $code, 'message' => $message]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function review_read_json_body(): array
+{
+    $raw = file_get_contents('php://input');
+    $decoded = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+    return is_array($decoded) ? $decoded : [];
+}
+
+function review_require_member_and_csrf(array $body, bool $needCsrf = true): array
+{
+    header_remove('Access-Control-Allow-Origin');
+    header('Cache-Control: no-store');
+    $m = member_current();
+    if (!$m) {
+        json_review_error('unauthorized', '請先登入會員', 401);
+    }
+    if ($needCsrf) {
+        $tok = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($body['csrf'] ?? ''));
+        $expected = (string) ($_SESSION['csrf'] ?? '');
+        if ($tok === '' || $expected === '' || !hash_equals($expected, $tok)) {
+            json_review_error('csrf_invalid', '安全驗證失效，請重新整理頁面後再試', 403);
+        }
+    }
+    return $m;
+}
+
+function get_book_reviews(int $bookId): never
+{
+    header_remove('Access-Control-Allow-Origin');
+    header('Cache-Control: no-store');
+    $sort = (string) ($_GET['sort'] ?? 'helpful');
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+
+    // 僅在已有會員 session cookie 時讀取登入狀態，避免匿名訪客被動產生 session cookie
+    $me = null;
+    if (isset($_COOKIE['books_member'])) {
+        $m = member_current();
+        if ($m) {
+            $me = [
+                'member_id'  => (int) $m['member_id'],
+                'name'       => (string) $m['name'],
+                'avatar_url' => $m['avatar_url'] !== null ? (string) $m['avatar_url'] : null,
+                'csrf'       => (string) ($_SESSION['csrf'] ?? ''),
+            ];
+        }
+    }
+
+    try {
+        $res = review_list_for_book(db(), $bookId, $sort, $page, REVIEW_PER_PAGE, $me ? $me['member_id'] : null);
+    } catch (PDOException $e) {
+        if ((string) $e->getCode() === '42S02') {
+            json_review_error('unavailable', '短評功能尚未啟用', 503);
+        }
+        throw $e;
+    }
+    if ($res === null) {
+        json_review_error('book_not_found', '找不到此書', 404);
+    }
+    $res['me'] = $me;
+    json_data($res);
+}
+
+function get_me_reviews(): never
+{
+    $m = review_require_member_and_csrf([], false);
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    $res = review_list_for_member(db(), (int) $m['member_id'], $page, REVIEW_PER_PAGE);
+    $res['csrf'] = (string) ($_SESSION['csrf'] ?? '');
+    json_data($res);
+}
+
+function post_book_review(int $bookId): never
+{
+    $body = review_read_json_body();
+    $m = review_require_member_and_csrf($body, true);
+    $mid = (int) $m['member_id'];
+    if (!review_rate_limit($mid, 'write')) {
+        json_review_error('rate_limited', '每小時新增或編輯短評次數已達上限，請稍後再試', 429);
+    }
+    $res = review_create(db(), $bookId, $mid, $body['rating'] ?? null, $body['body'] ?? null);
+    if (!$res['ok']) {
+        json_review_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+function put_review(int $reviewId): never
+{
+    $body = review_read_json_body();
+    $m = review_require_member_and_csrf($body, true);
+    $mid = (int) $m['member_id'];
+    if (!review_rate_limit($mid, 'write')) {
+        json_review_error('rate_limited', '每小時新增或編輯短評次數已達上限，請稍後再試', 429);
+    }
+    $res = review_update(db(), $reviewId, $mid, $body['rating'] ?? null, $body['body'] ?? null);
+    if (!$res['ok']) {
+        json_review_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+function delete_review(int $reviewId): never
+{
+    $body = review_read_json_body();
+    $m = review_require_member_and_csrf($body, true);
+    $mid = (int) $m['member_id'];
+    $res = review_delete(db(), $reviewId, $mid);
+    if (!$res['ok']) {
+        json_review_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+function post_review_helpful(int $reviewId): never
+{
+    $body = review_read_json_body();
+    $m = review_require_member_and_csrf($body, true);
+    $mid = (int) $m['member_id'];
+    if (!review_rate_limit($mid, 'helpful')) {
+        json_review_error('rate_limited', '每小時按實用次數已達上限，請稍後再試', 429);
+    }
+    $res = review_toggle_helpful(db(), $reviewId, $mid);
+    if (!$res['ok']) {
+        json_review_error($res['code'], $res['message'], $res['status']);
+    }
+    json_data($res['data'], $res['status']);
+}
+
+function post_review_report(int $reviewId): never
+{
+    $body = review_read_json_body();
+    $m = review_require_member_and_csrf($body, true);
+    $mid = (int) $m['member_id'];
+    if (!review_rate_limit($mid, 'report')) {
+        json_review_error('rate_limited', '每小時檢舉次數已達上限，請稍後再試', 429);
+    }
+    $reason = is_string($body['reason'] ?? null) ? $body['reason'] : '';
+    $note = array_key_exists('note', $body) && is_string($body['note']) ? $body['note'] : null;
+    $r = review_report(db(), $reviewId, $mid, $reason, $note);
+    if (!$r['ok']) {
+        $map = [
+            'not_found'     => [404, '找不到這則短評'],
+            'own'           => [403, '不能檢舉自己的短評'],
+            'hidden'        => [409, '這則短評目前無法檢舉'],
+            'bad_reason'    => [400, '請選擇正確的檢舉原因'],
+            'note_too_long' => [400, '補充說明不可超過 200 字'],
+        ];
+        [$st, $msg] = $map[$r['error'] ?? ''] ?? [400, '無法送出檢舉'];
+        json_review_error((string) ($r['error'] ?? 'report_failed'), $msg, $st);
+    }
+    // 依規格不告訴檢舉人是否觸發自動隱藏或是否重複計數
+    json_data(['ok' => true]);
 }
