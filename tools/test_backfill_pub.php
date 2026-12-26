@@ -1,0 +1,33 @@
+<?php
+declare(strict_types=1);
+/**
+ * backfill_pub_from_extra.php 的取值規則（不連資料庫）：php tools/test_backfill_pub.php
+ * 要跟修好後的 import.php map_record() 同一條路（Asana 1221840943266840）。
+ */
+require __DIR__ . '/backfill_pub_from_extra.php';
+
+$ok = $bad = 0;
+function t(string $name, bool $cond, string $info = ''): void { global $ok, $bad; if ($cond) { $ok++; echo "  ✓ $name\n"; } else { $bad++; echo "  ✗ $name $info\n"; } }
+
+$pubMap = ['校園書房' => 1, '福音證主協會' => 2];
+[$p, $b, $e] = bf_values(['publisher_raw' => '啟示', 'pub_date' => '2021-07'], $pubMap);
+t('cciusa 形狀：publisher_raw／pub_date 讀得到', $p === '啟示' && $e !== null && $b !== null, json_encode([$p, $b, $e], JSON_UNESCAPED_UNICODE));
+[$p2, $b2, $e2] = bf_values(['publisher' => '啟示', 'publish_date' => '2021-07'], $pubMap);
+t('跟正式欄位名算出來一模一樣', [$p, $b, $e] === [$p2, $b2, $e2]);
+[$p] = bf_values(['publisher' => '天道書樓', 'publisher_raw' => 'Tien Dao'], $pubMap);
+t('兩個都有用正式欄位', $p === '天道書樓');
+[$p] = bf_values(['publisher_raw' => '群言出版社 出版時間 : 2014-01'], $pubMap);
+t('出版社尾巴照樣剝', $p === '群言出版社', (string) $p);
+[$p] = bf_values(['publisher_raw' => '某個站上沒有的出版社', 'needs_zh_title' => true], $pubMap);
+t('needs_zh_title＋站上沒有 → 不掛', $p === null);
+[$p] = bf_values(['publisher_raw' => '福音證主協會', 'needs_zh_title' => true], $pubMap);
+t('needs_zh_title＋站上有 → 掛', $p === '福音證主協會');
+[$p, $b, $e] = bf_values(['title' => 'x'], $pubMap);
+t('原始紀錄什麼都沒有 → 全 null', $p === null && $b === null && $e === null);
+[$p] = bf_values(['publisher_raw' => '出版社：'], $pubMap);
+t('純標籤殘值當空', $p === null);
+[$p] = bf_values(['publisher_raw' => str_repeat('長', 150)], $pubMap);
+t('截到 100 字', mb_strlen((string) $p) === 100);
+
+echo "\n通過 {$ok}、失敗 {$bad}\n";
+exit($bad ? 1 : 0);
