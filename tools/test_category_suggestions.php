@@ -171,6 +171,21 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     check($cat102 === 1, '駁回後 books.category_id 維持原分類 1');
     $res4 = cat_suggest_submit($pdo, 102, 10, 3, '改建議靈修禱告');
     check($res4['ok'], '駁回後會員可對同書提出新建議（pending_flag 已釋放）');
+
+    // 每小時限流測試（CAT_SUGGEST_HOURLY_LIMIT）
+    for ($b = 200; $b < 200 + CAT_SUGGEST_HOURLY_LIMIT; $b++) {
+        $pdo->prepare('INSERT INTO books (book_id, title, category_id, is_published) VALUES (?, ?, 1, 1)')
+            ->execute([$b, "限流書{$b}"]);
+    }
+    $hitLimit = false;
+    for ($b = 200; $b < 200 + CAT_SUGGEST_HOURLY_LIMIT; $b++) {
+        $rl = cat_suggest_submit($pdo, $b, 10, 2, '');
+        if (!$rl['ok'] && $rl['error'] === 'rate_limited') {
+            $hitLimit = true;
+            break;
+        }
+    }
+    check($hitLimit, '超過每小時上限（' . CAT_SUGGEST_HOURLY_LIMIT . ' 筆）觸發 rate_limited');
 }
 
 echo "3. 靜態安全守衛檢查\n";
@@ -182,7 +197,7 @@ check(str_contains($adminSrc, 'Cache-Control: no-store'), '後台頁帶 no-store
 check(str_contains($adminSrc, '<!--email_off-->'), '後台頁含 email_off 防 Cloudflare 混淆');
 
 $jsSrc = (string) file_get_contents($root . '/public/assets/category_suggest.js');
-check(!str_contains($jsSrc, 'innerHTML'), '前台 category_suggest.js 不使用 innerHTML');
+check(!preg_match('/\.\s*(?:innerHTML|outerHTML)\b/', $jsSrc), '前台 category_suggest.js 不使用 .innerHTML／.outerHTML');
 check(str_contains($jsSrc, 'X-CSRF-Token') && str_contains($jsSrc, 'same-origin'), '前台 POST 帶 CSRF 與 same-origin');
 
 $apiSrc = (string) file_get_contents($root . '/public/api/index.php');
