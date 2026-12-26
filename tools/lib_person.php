@@ -1251,6 +1251,59 @@ function pn_fuzzy_author(?string $name): ?string
     return $t;
 }
 
+/**
+ * 同一本書同角色已經掛著的人,用來擋「同一人換個寫法再掛一次」(Asana 1221842905370390)。
+ * 12/26 cciusa 併進既有書時,署名「倪柝聲 (Watchman Nee)」在站上沒有一字不差的列 → 新建一個人再掛上去,
+ * 書頁就出現「倪柝聲 (Watchman Nee)、倪柝聲」(正式庫 1,001 本)。
+ * 比對鍵:pn_fuzzy_author() 拿掉括號原文名(剩不到兩個字照原值),再拿掉空白與各種間隔號(．‧.・·),不分大小寫。
+ * 只在同一本書、同一角色裡比,不拿來跨書認人(同名不同人的風險留給人工)。
+ * import.php(併進既有書)與 fix_person_names.php(從 extra 各來源重切補掛)共用。
+ */
+function pn_person_key(string $name): string
+{
+    $t = (string) pn_fuzzy_author($name);
+    $t = (string) preg_replace('/[\s\x{3000}.\x{FF0E}\x{2027}\x{30FB}\x{00B7}\x{FF65}\x{2022}]+/u', '', $t);
+    return mb_strtolower($t, 'UTF-8');
+}
+
+/** $existing:這本書這個角色已掛的人名(persons.name)。有同一人 → true(不要再建、再掛) */
+function pn_dup_on_book(string $name, array $existing): bool
+{
+    $k = pn_person_key($name);
+    if ($k === '') return false;
+    foreach ($existing as $e) {
+        if ($e !== null && $e !== $name && pn_person_key((string) $e) === $k) return true;
+    }
+    return false;
+}
+
+/**
+ * 從要補的清單拿掉「同書同角色已有同一人」的寫法(Asana 1221842905370390)。
+ * $cur:"name\trole" => person_id(已掛);$want:"name\trole" => [...](重切結果);$missing ⊂ $want。
+ * 已掛的有同一人 → 不補;都沒掛 → 同一人的幾個寫法只留最短的(一樣長取字典序小的),其他不補。
+ */
+function pn_drop_same_person(array $missing, array $cur, array $want): array
+{
+    $byRole = [];
+    foreach (array_keys($cur) as $k) { [$n, $r] = explode("\t", $k, 2); $byRole[$r]['cur'][] = $n; }
+    foreach ($want as $v) { $byRole[$v['role']]['want'][] = $v['name']; }
+    $out = [];
+    foreach ($missing as $k => $v) {
+        $r = $v['role'];
+        if (pn_dup_on_book($v['name'], $byRole[$r]['cur'] ?? [])) continue;
+        $key = pn_person_key($v['name']);
+        $better = false;
+        foreach ($byRole[$r]['want'] ?? [] as $o) {
+            if ($o === $v['name'] || pn_person_key($o) !== $key) continue;
+            $lo = mb_strlen($o, 'UTF-8'); $lv = mb_strlen($v['name'], 'UTF-8');
+            if ($lo < $lv || ($lo === $lv && strcmp($o, $v['name']) < 0)) { $better = true; break; }
+        }
+        if ($better) continue;
+        $out[$k] = $v;
+    }
+    return $out;
+}
+
 /** 名字裡括號中的英文(原文名),每個括號一筆原字串;沒有回 [] */
 function pn_fuzzy_paren_latin(?string $name): array
 {
