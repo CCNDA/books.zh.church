@@ -564,7 +564,9 @@ $stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'skip_
           // 2026-12-24:規則 hold 且站上沒有同名列 → 不建人;沒有中文書名又沒 ISBN 命中 → 不匯;出版社欄剝掉書目尾巴
           'hold_skip' => 0, 'skip_nozh' => 0, 'pub_cut' => 0,
           // 小布 12/24:needs_zh_title 併進中文書時,署名／出版社站上沒有同名的就不建不掛
-          'nozh_person_skip' => 0, 'nozh_pub_skip' => 0];
+          'nozh_person_skip' => 0, 'nozh_pub_skip' => 0,
+          // 1221842905370390:同書同角色已掛同一人(只差括號原文名／間隔號)→ 不建不掛
+          'dup_on_book_skip' => 0];
 $holdSamples = [];    // [書名, 人名, 角色]
 $nozhSamples = [];    // [商品名(拼音), ISBN, 網址]
 $pubCutSamples = [];  // [原值, 剝完]
@@ -857,6 +859,14 @@ foreach (imp_lines($fh, $source) as $line) {
     ] as $role => $people) {
         $order = 0;
         foreach ($people as $a) {
+            // 1221842905370390:這本書這個角色已經掛著同一人(只差括號原文名、間隔號)→ 不建也不掛
+            $stDup = $pdo->prepare("SELECT p.name FROM book_persons bp JOIN persons p ON p.person_id = bp.person_id
+                                     WHERE bp.book_id = :b AND bp.role = :r");
+            $stDup->execute([':b' => $bookId, ':r' => $a['role'] ?? $role]);
+            if (pn_dup_on_book($a['name'], $stDup->fetchAll(PDO::FETCH_COLUMN))) {
+                $stats['dup_on_book_skip']++;
+                continue;
+            }
             // 2026-12-24:規則 hold(照原署名走、沒拆)而且站上沒有同名列 → 不建也不掛,
             //   原值還在 books.author 與 books.extra[來源];跟 fix_person_names.php 同一條(Asana 1221699693119906)
             $plan = imp_person_plan($a, $personMap, $needsZh);
@@ -994,7 +1004,7 @@ echo ($dry ? "[dry-run 模擬] " : "") . "完成:讀 {$stats['read']}、新書 {
    . ($isbnOnly ? "、無 ISBN 不匯 {$stats['skip_noisbn']}(--isbn-only)" : '') . "\n";
 echo "  規則 hold 不建人 {$stats['hold_skip']}、沒有中文書名又沒 ISBN 命中不匯 {$stats['skip_nozh']}、"
    . "出版社欄剝掉書目尾巴 {$stats['pub_cut']}、沒中文書名的署名／出版社站上沒有不掛 "
-   . "{$stats['nozh_person_skip']}／{$stats['nozh_pub_skip']}\n";
+   . "{$stats['nozh_person_skip']}／{$stats['nozh_pub_skip']}、同書已掛同一人不再掛 {$stats['dup_on_book_skip']}\n";
 if ($holdSamples) {
     echo "  hold 不建人(共 {$stats['hold_skip']} 筆,列前 " . count($holdSamples) . " 筆;原值仍在 books.author／extra,"
        . "解除 hold 後 fix_person_names.php 可從 extra 補建):\n";
