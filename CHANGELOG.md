@@ -18,7 +18,9 @@
 - 台灣聖經網 SSO 換了新的簽章金鑰，`twsso` 驗章改用新公鑰（新指紋 2481c7c5b3190554）。
 - 會員 session 名稱從 `books_member` 改成 `books_member_r2`（`MEMBER_SESSION_NAME` 常數）：舊 cookie 一律對不到 session，部署後所有會員要重新登入一次。
 - 本版只含換金鑰的兩個修改（cherry-pick 自 PR #98），不含尚未上線的「我的書庫」（M2-2）。
-- tests/test_member_dev.php 9a：新名 cookie 是登入狀態、舊名不是。
+- session 另記世代標記 `_epoch`（`MEMBER_SESSION_EPOCH`＝2）：沒有或不同的 session 整包清空並換新 id。只改名的話，知道自己舊 session id 的人改用新 cookie 名帶同一個 id 仍是登入狀態（小秘 12/26 每晚自動審查）。
+- tools/sso_rotate_verify.php：換鑰驗收工具，`sig` 改白名單判（只有簽章之後才會出現的 why 才算 pass，壞檔與沒列到的印 unknown），結束碼 0／1／3 跟 sig 一致。
+- tests/test_member_dev.php 9a：新名 cookie 是登入狀態、舊名不是；9b：舊世代 session 檔改帶新 cookie 名也不是登入狀態，舊檔會被刪掉。
 
 ## [1.33.1] - 2026-12-26
 
