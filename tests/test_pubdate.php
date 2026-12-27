@@ -41,7 +41,7 @@ $cases = [
     ['1905-06', ['1905-06', '1905-06']],            // 只有年月（沒有日）：不是這種錯，照舊
     ['1905', ['1905', '1905']],
     ['1905-03-10', ['1905-03', '1905-03-10']],      // 5～9 月以外：照舊
-    ['1905-06-31', ['1905-06', '1905-06-31']],      // 不存在的日子：不當天數算，照既有行為原樣留著
+    ['1905-06-31', ['1905-06', '1905-06']],         // 不存在的日子：不當天數算；12/27 起照 checkdate 只留年月（小霏 PR #106 第二審）
     // 認不出來 → 空，不要猜
     ['2108-01', [null, null]],
     ['0008-11-01', [null, null]],
@@ -64,6 +64,10 @@ $cases = [
     // 來源原文本身壞的：不硬湊，只留看得懂的部分（會記警告）
     ['1993-41-05', ['1993', '1993']],
     ['2000/4/41', ['2000-04', '2000-04']],
+    ['2015/2/29', ['2015-02', '2015-02']],   // 平年 2/29 不存在 → 只留年月
+    ['2014/2/30', ['2014-02', '2014-02']],
+    ['2016/2/29', ['2016-02', '2016-02-29']],   // 閏年 2/29 合法
+    ['2014/4/31', ['2014-04', '2014-04']],
     ['2004/0/1', ['2004', '2004']],
     // 有分隔字的佔位值、年份被當天數，照舊擋／還原
     ['1899/12/30', [null, null]],
@@ -88,9 +92,11 @@ if (function_exists('pubdate_warnings')) {
     pubdate_warnings(true);
     parse_date('2014/4/1');
     $w0 = pubdate_warnings(true);
-    parse_date('1993-41-05'); parse_date('2000/4/41');
+    parse_date('1993-41-05'); parse_date('2000/4/41'); parse_date('2015/2/29');
     $w2 = pubdate_warnings(true);
-    if ($w0 === [] && count($w2) === 2) { $pass++; } else { $fail++; echo "  FAIL 警告 好值 ", json_encode($w0, JSON_UNESCAPED_UNICODE), " 壞值 ", json_encode($w2, JSON_UNESCAPED_UNICODE), "\n"; }
+    parse_date('2016/2/29');
+    $w3 = pubdate_warnings(true);
+    if ($w0 === [] && count($w2) === 3 && $w3 === []) { $pass++; } else { $fail++; echo "  FAIL 警告 好值 ", json_encode($w0, JSON_UNESCAPED_UNICODE), " 壞值 ", json_encode($w2, JSON_UNESCAPED_UNICODE), "\n"; }
 } else { $fail++; echo "  FAIL 沒有 pubdate_warnings()\n"; }
 echo "結果：PASS {$pass}／FAIL {$fail}\n";
 exit($fail ? 1 : 0);
