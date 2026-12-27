@@ -213,9 +213,14 @@ button:disabled{opacity:.5;cursor:not-allowed}
 button.primary:disabled:hover{background:var(--accent)}
 fieldset.edit-fields{border:0;margin:0;padding:0}
 fieldset.edit-fields:disabled{opacity:.65}
-.tag{display:inline-block;font-size:.78rem;padding:1px 10px;border-radius:10px;border:1px solid currentColor;margin-right:6px}
+.tag{display:inline-block;font-size:.78rem;padding:1px 10px;border-radius:10px;border:1px solid currentColor;margin-right:6px;white-space:nowrap}
 .tag.ok{color:var(--ok)} .tag.danger{color:var(--danger)}
 .tbl-wrap{overflow-x:auto}
+.tbl-wrap table{min-width:760px}
+td.c-title{min-width:12em} td.c-cat{white-space:nowrap}
+.nowrap{white-space:nowrap}
+.scroll-hint{display:none;font-size:.82rem;color:var(--ink-soft);margin:0 0 6px}
+@media (max-width:800px){.scroll-hint{display:block}}
 table{width:100%;border-collapse:collapse;font-size:.92rem}
 th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--ink-soft);font-weight:500;white-space:nowrap}
@@ -264,7 +269,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
   <h3 id="edit-heading" style="margin:0 0 8px">
     編修書目 #<?= (int) $editing['book_id'] ?>
     <span class="tag <?= (int) $editing['is_published'] === 1 ? 'ok' : 'danger' ?>"><?= (int) $editing['is_published'] === 1 ? '上架中' : '已下架' ?></span>
-    <a href="/book/<?= (int) $editing['book_id'] ?>" target="_blank" rel="noopener" style="font-size:.86rem;font-weight:400">前台書目頁 ↗</a>
+    <a href="/book/<?= (int) $editing['book_id'] ?>" target="_blank" rel="noopener" class="nowrap" style="font-size:.86rem;font-weight:400">前台書目頁&nbsp;↗</a>
   </h3>
   <p class="meta">來源：<?= e($editing['source'] ?: '—') ?> ・ ISBN13：<?= e($editing['isbn13'] ?: '—') ?> ・ 最後更新：<?= e($editing['updated_at']) ?></p>
   <p class="meta">前台顯示（唯讀）：作者「<?= e($editing['author'] ?: '—') ?>」・譯者「<?= e($editing['translator'] ?: '—') ?>」・出版社「<?= e($editing['publisher'] ?: '—') ?>」・出版日「<?= e($editing['publish_date'] ?: '—') ?>」</p>
@@ -369,7 +374,8 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
   <?php if (!$rows): ?>
     <p class="meta">查無符合條件的書目。</p>
   <?php else: ?>
-  <div class="tbl-wrap">
+  <p class="scroll-hint" id="tbl-hint">表格較寬，可左右捲動看分類、更新時間與「編修」按鈕。</p>
+  <div class="tbl-wrap" role="region" aria-labelledby="list-heading" aria-describedby="tbl-hint" tabindex="0">
     <table>
       <thead>
         <tr>
@@ -388,10 +394,10 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
         <tr>
           <td>#<?= $bid ?></td>
           <td><span class="tag <?= (int) $r['is_published'] === 1 ? 'ok' : 'danger' ?>"><?= (int) $r['is_published'] === 1 ? '上架' : '下架' ?></span></td>
-          <td><a href="/book/<?= $bid ?>" target="_blank" rel="noopener"><?= e($r['title']) ?></a></td>
+          <td class="c-title"><a href="/book/<?= $bid ?>" target="_blank" rel="noopener"><?= e($r['title']) ?></a></td>
           <td><?= e($r['author'] ?: '—') ?></td>
           <td><?= e($r['publisher'] ?: '—') ?></td>
-          <td><?= e($r['category_name'] ?: '未分類') ?></td>
+          <td class="c-cat"><?= e($r['category_name'] ?: '未分類') ?></td>
           <td style="white-space:nowrap"><?= e($r['updated_at']) ?></td>
           <td style="white-space:nowrap"><a class="btn" href="?id=<?= $bid ?><?= $q !== '' ? '&amp;q=' . e(rawurlencode($q)) : '' ?><?= $status !== 'all' ? '&amp;status=' . e(rawurlencode($status)) : '' ?><?= $page > 1 ? '&amp;p=' . $page : '' ?>">編修</a></td>
         </tr>
