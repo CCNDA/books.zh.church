@@ -122,13 +122,23 @@ t('session 名稱已改成 books_member_r2', MEMBER_SESSION_NAME === 'books_memb
 [$c, , $b] = $http('GET', '/me.php', [], $sid);
 t('新 cookie 名稱：/me.php 是登入狀態（看得到暱稱「改名了」）', $c === 200 && str_contains($b, '改名了'), (string) $c);
 [$c, , $b] = $http('GET', '/me.php', [], $sid, 'books_member');
-t('舊 cookie 名稱 books_member：/me.php 不是登入狀態', !str_contains($b, '改名了'), (string) $c);
+t('舊 cookie 名稱 books_member：/me.php 不是登入狀態（302 去登入）', $c === 302 && !str_contains($b, '改名了'), (string) $c);
 // release/1.33.2-sso 從正式站 8dee757 開，沒有 M2-2 的 /api/me/books；改用短評端點驗 cookie 判斷（api/index.php get_book_reviews）
 $bid = (int) db()->query('SELECT book_id FROM books ORDER BY book_id LIMIT 1')->fetchColumn();
 [$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid);
 t('新 cookie 名稱：/api/books/{id}/reviews 的 me 是登入者（對照）', $c === 200 && str_contains($b, '"member_id"'), "{$bid} {$c}");
 [$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid, 'books_member');
 t('舊 cookie 名稱：/api/books/{id}/reviews 的 me 不是登入者', $c === 200 && !str_contains($b, '"member_id"'), "{$bid} {$c}");
+// 9b 知道自己舊 sid 的人改用新 cookie 名：舊世代的 session 檔（沒有 _epoch）要被作廢，不是登入狀態（小秘 12/26 自動審查【高】）
+$oldSid = 'old' . bin2hex(random_bytes(8));
+file_put_contents("{$sessDir}/sess_{$oldSid}", 'member_id|i:' . (int) $id . ';csrf|s:64:"' . str_repeat('a', 64) . '";');
+[$c, , $b] = $http('GET', '/me.php', [], $oldSid);
+t('舊世代 session 檔＋新 cookie 名：/me.php 不是登入狀態（302 去登入）', $c === 302 && !str_contains($b, '改名了'), (string) $c);
+t('舊世代 session 檔被刪掉（換新 id）', !is_file("{$sessDir}/sess_{$oldSid}"));
+$oldSid2 = 'old' . bin2hex(random_bytes(8));
+file_put_contents("{$sessDir}/sess_{$oldSid2}", 'member_id|i:' . (int) $id . ';');
+[$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $oldSid2);
+t('舊世代 session 檔＋新 cookie 名：/api/books/{id}/reviews 的 me 不是登入者', $c === 200 && !str_contains($b, '"member_id"'), "{$bid} {$c}");
 [$c, $h] = $http('GET', '/login_confirm.php');
 t("確認頁自己送 CSP frame-ancestors 'none'（不靠 nginx）", (bool) preg_match("#^Content-Security-Policy:.*frame-ancestors 'none'#mi", $h), "{$c} {$h}");
 t('確認頁自己送 X-Frame-Options: DENY', (bool) preg_match('#^X-Frame-Options:\s*DENY\s*$#mi', $h), "{$c}");
