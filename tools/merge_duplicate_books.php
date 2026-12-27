@@ -202,6 +202,9 @@ if ($hasCatLocks) {
 // 會員書庫（M2-2；Asana 1218125899197458）：合併重複書時把 member_books 搬到主檔（同一會員兩本都有時留 updated_at 較新者）；表未建時略過
 require_once dirname(__DIR__) . '/app/lib/shelves.php';
 $hasMemberBooks = shelf_table_exists($pdo, 'member_books');
+// 各地讀書心得與影片（M3-1；Asana 1221671980210643）：fk_ber_book 故意不設 ON DELETE CASCADE，合併重複書時先將 book_external_reviews 搬到主檔；表未建時略過
+require_once dirname(__DIR__) . '/app/lib/external_reviews.php';
+$hasExternalReviews = ext_review_table_exists($pdo);
 // 轉址表不在就不合併:併了卻沒記轉址,舊網址會變 404(先跑 database/migrations/2026-10-20_book_redirects.sql)
 if (!$pdo->query("SHOW TABLES LIKE 'book_redirects'")->fetchColumn()) {
     fwrite(STDERR, "找不到 book_redirects 表,先跑 database/migrations/2026-10-20_book_redirects.sql 再合併\n"); exit(1);
@@ -270,6 +273,9 @@ foreach ($plans as [$p, $dups]) {
         }
         if ($hasMemberBooks) {
             shelf_merge_book($pdo, (int) $p['book_id'], $d);
+        }
+        if ($hasExternalReviews) {
+            ext_review_merge_book($pdo, (int) $p['book_id'], $d);
         }
         $stDelBook->execute([':id' => $d]);   // 殘餘撞鍵列由 FK CASCADE 清掉
         $stRedirFlat->execute([':p' => (int) $p['book_id'], ':d' => $d]);

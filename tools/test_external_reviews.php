@@ -336,6 +336,22 @@ check($moved === 1, 'ext_review_merge_book moves 1 item from 202 to 201');
 $pdo->exec('DELETE FROM books WHERE book_id = 202'); // FK ON：若未搬移乾淨這裡會拋錯
 check(ext_review_get($pdo, (int) $cDupBook['data']['id'])['book_id'] === 201, 'merged item now belongs to primary book 201 and dup book deleted cleanly');
 
+// ext_review_table_exists() 正反測試＋merge_duplicate_books.php 接線檢查（刪副檔前搬移、表未建略過）
+check(ext_review_table_exists($pdo) === true, 'ext_review_table_exists returns true when table exists');
+$emptyPdo = new PDO('sqlite::memory:');
+check(ext_review_table_exists($emptyPdo) === false, 'ext_review_table_exists returns false when table not yet migrated');
+$mergeSrc = (string) file_get_contents(dirname(__DIR__) . '/tools/merge_duplicate_books.php');
+$posExtMerge = strpos($mergeSrc, 'ext_review_merge_book($pdo,');
+$posDelBook  = strpos($mergeSrc, '$stDelBook->execute(');
+check(
+    str_contains($mergeSrc, "/app/lib/external_reviews.php'")
+    && str_contains($mergeSrc, 'ext_review_table_exists($pdo)')
+    && $posExtMerge !== false
+    && $posDelBook !== false
+    && $posExtMerge < $posDelBook,
+    'merge_duplicate_books.php checks ext_review_table_exists and calls ext_review_merge_book before deleting dup book'
+);
+
 // 驗證 /story/ 與 /story 可同時收錄不誤判重複，且各自保留原始路徑
 $cStorySlash = ext_review_create($pdo, 201, [
     'type'        => 'article',
