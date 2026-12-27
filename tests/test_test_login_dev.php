@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 // 測試站專用登入（test_login.php）測試。books_dev；用 tools/dev/mkjwt.php 的開發測試金鑰簽 Cloudflare Access JWT。
-// 用法：php tests/test_test_login_dev.php（第三段 HTTP 測試要先放測試包裝的 config/app.local.php，見 PR #說明）
+// 用法：php tests/test_test_login_dev.php（第三段 HTTP 測試要先放測試包裝的 config/app.local.php，見 PR #104 說明）
 // 只動 sso_id 900000101～900000102 兩個測試會員，跑完刪掉。
 ob_start();
 require dirname(__DIR__) . '/app/lib/test_login.php';

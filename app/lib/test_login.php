@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * 測試站專用會員登入（不經台灣聖經網 SSO）——只給驗收用（Asana 見 PR；大蘇 12/27 M2-3 驗收被 SSO 的 Turnstile 擋住）。
+ * 測試站專用會員登入（不經台灣聖經網 SSO）——只給驗收用（Asana 1221845948888074、PR #104；大蘇 12/27 M2-3 驗收被 SSO 的 Turnstile 擋住）。
  *
  * ★ 預設不存在：以下「全部」成立才開，任何一項不成立一律當作沒有這個網址（404），fail-closed：
  *   1. config test_login.enabled === true（嚴格 true；正式機 config 不要有 test_login 這一段，deploy.sh 也會擋）
