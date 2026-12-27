@@ -11,6 +11,14 @@
 
 ---
 
+## [未發布]
+
+### 修正：重複書合併工具沒帶參數就直接寫入正式庫
+
+- 12/27 13:27 有人在正式機跑 `php tools/merge_duplicate_books.php --help` 想看用法；工具用 getopt() 會默默忽略不認得的參數、又是「沒帶 --dry-run 就寫入」，結果對正式庫做了一次全庫自動合併 68 組（事故記在 Asana 1221359930458792；熊哥裁示保留、逐組抽審）。
+- tools/merge_duplicate_books.php 改成連資料庫前先檢查參數：`--dry-run`（只看）與 `--commit`（寫入）一定要擇一、不能同時給；任何不認得的參數（含 `--help`、`-h`、`--limit` 沒給值、`--pairs` 沒給檔名）都印用法、exit 2，不連資料庫。`--full`／`--limit=N`／`--pairs=FILE` 照舊，`--pairs` 寫入也要 `--commit`。
+- 新增 tools/test_merge_tool_args.php 19 項（CI 掛載要改 .github/workflows，權杖沒有 workflow 權限，PR 附了要加的兩行）：用假的 db()（一被呼叫就留記號並丟例外）在暫存目錄跑，不連任何資料庫；舊版跑會失敗 13 項。
+
 ## [1.33.1] - 2026-12-26
 
 ### 修正：休士頓證主（cciusa）、ccsg 匯入的出版社、出版日期是空的
