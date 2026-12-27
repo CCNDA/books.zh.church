@@ -20,6 +20,9 @@ require_once __DIR__ . '/twsso.php';
 // 2026-12-27 換 SSO 簽章金鑰時改名（舊名 books_member）：舊 cookie 一律對不到 session，等於全部登出，
 //   包含可能用外流舊私鑰偽造登入的 session（小布、熊叔叔 12/26 按「清」；Asana 1221842944883776）
 const MEMBER_SESSION_NAME = 'books_member_r2';
+// 只改名擋不住「知道自己舊 sid 的人」：session 檔名只看 id（sess_<id>），改用新 cookie 名帶同一個舊 sid 還是讀得到舊檔（小秘 12/26 每晚自動審查【高】）。
+//   所以 session 裡另記世代：沒有或不等於 MEMBER_SESSION_EPOCH 的一律清空、換新 id（舊檔刪掉）。之後再換金鑰時把數字加 1 即可。
+const MEMBER_SESSION_EPOCH = 2;
 const MEMBER_LOGIN_TTL = 600;   // 按「登入」後 10 分鐘內要回來
 const MEMBER_CONFIRM_TTL = 300; // 回來後 5 分鐘內要按「確認登入」
 
@@ -34,6 +37,11 @@ function member_session(): void
     session_name(MEMBER_SESSION_NAME);
     session_set_cookie_params(['path' => '/', 'secure' => member_https(), 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
+    if (($_SESSION['_epoch'] ?? null) !== MEMBER_SESSION_EPOCH) {   // 舊世代（12/27 換金鑰前）的 session：整包作廢
+        $_SESSION = [];
+        if (!headers_sent()) session_regenerate_id(true);
+        $_SESSION['_epoch'] = MEMBER_SESSION_EPOCH;
+    }
     if (empty($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
     }
