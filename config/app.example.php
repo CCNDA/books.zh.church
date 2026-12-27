@@ -68,4 +68,17 @@ return [
         // 兩個都是空的就不寄警報(daily_new.sh 會記 [警告]);關掉摘要信又要收警報,這裡要填
         'to' => [],
     ],
+    // 'test_login' => [
+    //     // ★ 只給測試站（test-books.ps194.net）驗收用，正式機一律不要有這一段（deploy.sh 看到就停）。
+    //     // 不經台灣聖經網 SSO 的測試會員登入（public/test_login.php；設計見 app/lib/test_login.php 檔頭）。
+    //     // 全部成立才開：enabled 嚴格 true、資料庫是 books_dev、Host 在 hosts、Cloudflare Access 驗過且身分在 identities。
+    //     'enabled'    => true,
+    //     'audit_file' => '/srv/dev/books-test-login/audit.jsonl',    // 稽核 log（沒設就不開）
+    //     'hosts'      => ['test-books.ps194.net'],
+    //     'identities' => ['someone@example.org', 'service:<Cloudflare 服務權杖 Client ID>'],
+    //     'accounts'   => [                                           // sso_id 只收 900000100～900000199 保留號碼
+    //         'A' => ['sso_id' => 900000101, 'name' => '書目網驗收測試A'],
+    //         'B' => ['sso_id' => 900000102, 'name' => '書目網驗收測試B'],
+    //     ],
+    // ],
 ];

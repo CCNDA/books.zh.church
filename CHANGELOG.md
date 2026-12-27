@@ -11,6 +11,17 @@
 
 ---
 
+## [未發布]
+
+### 測試站專用會員登入（驗收用，不經台灣聖經網 SSO；正式站不存在）
+
+- 大蘇用自動化瀏覽器驗收 M2-3 時被台灣聖經網 SSO 的 Turnstile 擋住，SSO 只有正式環境不能改，所以在測試站加一個只給驗收用的登入：public/test_login.php＋app/lib/test_login.php（Asana 見 PR #）。
+- 全部成立才開，不然一律 404：config test_login.enabled 嚴格 true、資料庫是 books_dev、Host 在白名單且不是 books.zh.church（寫死）、Cloudflare Access JWT 驗過且身分（email／服務權杖 Client ID）在白名單。身分由 Cloudflare Access 證明，不另外發 token。
+- 只能登入 config 指定的測試會員（sso_id 限 900000100～900000199 保留段）；POST＋CSRF＋同源；每身分 10 分鐘 10 次；成功／失敗都寫稽核 log。
+- app/lib/cf_access.php：把「只驗 JWT（簽章、iss、aud、到期）」拆成 cf_access_claims()，後台 cf_access_user() 行為不變。
+- deploy/deploy.sh：正式機 config 有 test_login 設定就停；/test_login.php 不是 404 就報錯。
+- 新增 tests/test_test_login_dev.php 36 項。
+
 ## [1.33.1] - 2026-12-26
 
 ### 修正：休士頓證主（cciusa）、ccsg 匯入的出版社、出版日期是空的

@@ -16,10 +16,11 @@ declare(strict_types=1);
  */
 
 /**
- * @param array{access_team?: string, access_aud?: list<string>, email_domain?: string, emails?: list<string>, certs_file?: string} $cfg
- * @return array{email: string, claims: array}|null
+ * 只驗 Cloudflare Access JWT：簽章、iss（信任清單）、aud、到期。都過回 claims，任何一項不對回 null（$why 寫原因）。
+ * 不做 email 網域／白名單判斷——那是呼叫端（後台 cf_access_user、測試站專用登入 test_login.php）各自的規則。
+ * @param array{access_team?: string, access_aud?: list<string>, certs_file?: string, extra_trust?: list<array>} $cfg
  */
-function cf_access_user(array $cfg, ?string &$why = null): ?array
+function cf_access_claims(array $cfg, ?string &$why = null): ?array
 {
     // 信任的發行者：主要那組（access_team／access_aud／certs_file），加上 extra_trust 裡的。
     // ★ extra_trust 只給開發站放「自簽測試金鑰」用，讓自動測試不用切換設定
@@ -32,9 +33,8 @@ function cf_access_user(array $cfg, ?string &$why = null): ?array
             $trust["https://{$tt}"] = ['team' => $tt, 'auds' => $ta, 'certs_file' => $t['certs_file'] ?? null];
         }
     }
-    $domain = strtolower((string) ($cfg['email_domain'] ?? ''));
-    if (!isset($trust['https://' . ($cfg['access_team'] ?? '')]) || $domain === '') {
-        $why = '後台登入尚未設定（config admin.access_team／access_aud／email_domain）';
+    if (!isset($trust['https://' . ($cfg['access_team'] ?? '')])) {
+        $why = 'Cloudflare Access 尚未設定（config admin.access_team／access_aud）';
         return null;
     }
 
@@ -76,6 +76,24 @@ function cf_access_user(array $cfg, ?string &$why = null): ?array
     if (!is_int($claims['exp'] ?? null) || $claims['exp'] < $now - 30
         || (is_int($claims['nbf'] ?? null) && $claims['nbf'] > $now + 60)) {
         $why = '登入已過期，請重新整理頁面';
+        return null;
+    }
+    return $claims;
+}
+
+/**
+ * @param array{access_team?: string, access_aud?: list<string>, email_domain?: string, emails?: list<string>, certs_file?: string} $cfg
+ * @return array{email: string, claims: array}|null
+ */
+function cf_access_user(array $cfg, ?string &$why = null): ?array
+{
+    $claims = cf_access_claims($cfg, $why);
+    if ($claims === null) {
+        return null;
+    }
+    $domain = strtolower((string) ($cfg['email_domain'] ?? ''));
+    if ($domain === '') {
+        $why = '後台登入尚未設定（config admin.email_domain）';
         return null;
     }
 
