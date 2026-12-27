@@ -393,6 +393,9 @@ function map_record(string $source, array $r): array
     $isJunkTitle = !tidy($r['title'] ?? null);
     [$isbn13, $isbn10] = pick_isbn($r);
     [$bDate, $eDate]   = parse_date($r['publish_date'] ?? null);
+    foreach (pubdate_warnings(true) as $pw) {   // 2026-12-27：來源原文日期壞（例 1993-41-05）只留看得懂的部分，記一行給人看
+        fwrite(STDERR, '  [出版日期] ' . $source . ' ' . ($r['product_id'] ?? $r['source_url'] ?? '?') . ' ' . $pw . "\n");
+    }
     // 以琳多人名以「/」分隔(如「薛玉光/古維華」)→ 先換成頓號再拆;
     // 僅 elim 適用,避免影響其他來源既有行為。原始字串仍完整保留於 *_raw 與 extra。
     $names = fn(?string $s): array => split_names(
