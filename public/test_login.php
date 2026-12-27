@@ -26,14 +26,14 @@ $identity = (string) $gate['identity'];
 member_session();
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
-    $key = (string) ($_POST['account'] ?? '');
+    $key = is_string($_POST['account'] ?? null) ? $_POST['account'] : '';   // account[]=x 這種陣列當成沒填，不噴 Warning
     $fail = static function (string $why, int $code) use ($audit, $identity, $key): void {
         test_login_audit($audit, ['ev' => 'fail', 'why' => $why, 'identity' => $identity, 'account' => $key]);
         http_response_code($code);
         echo $code === 429 ? '嘗試太多次，請 10 分鐘後再試' : '表單過期或來源不對，請重新整理再試一次';
         exit;
     };
-    if (!test_login_rate_ok($identity, time())) $fail('rate', 429);
+    if (!test_login_rate_ok($identity, time(), dirname($audit))) $fail('rate', 429);   // 限流檔放稽核 log 同一個專屬目錄，不靠 /tmp
     if (!test_login_same_origin()) $fail('origin', 400);
     if (!member_check_csrf()) $fail('csrf', 400);
     $acct = $gate['accounts'][$key] ?? null;

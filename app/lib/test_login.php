@@ -65,10 +65,10 @@ function test_login_gate(array $config, ?string &$why = null): ?array
     if ($claims === null) { $why = 'cf:' . (string) $whyCf; return null; }
 
     $email = strtolower(trim((string) ($claims['email'] ?? '')));
-    $cn = (string) ($claims['common_name'] ?? '');
-    $identity = $email !== '' ? $email : ($cn !== '' ? 'service:' . $cn : '');
+    $cn = trim((string) ($claims['common_name'] ?? ''));
+    $identity = strtolower($email !== '' ? $email : ($cn !== '' ? 'service:' . $cn : ''));   // 限流 key、稽核 log 跟白名單比對都用同一個小寫值
     $allow = array_map('strtolower', array_values(array_filter((array) ($cfg['identities'] ?? []), 'is_string')));
-    if ($identity === '' || !in_array(strtolower($identity), $allow, true)) { $why = 'identity-not-allowed:' . $identity; return null; }
+    if ($identity === '' || !in_array($identity, $allow, true)) { $why = 'identity-not-allowed:' . $identity; return null; }
 
     return ['identity' => $identity, 'cfg' => $cfg, 'accounts' => $accounts];
 }
@@ -102,6 +102,7 @@ function test_login_rate_ok(string $identity, int $now, ?string $dir = null): bo
         $hits[] = $now;
         ftruncate($fh, 0); rewind($fh);
         fwrite($fh, json_encode($hits));
+        fflush($fh);   // 放鎖前寫進檔案，下一個拿到鎖的請求才不會讀到空檔而重置計數
         return true;
     } finally {
         flock($fh, LOCK_UN);

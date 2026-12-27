@@ -85,8 +85,12 @@ main() {
   [ "$missing" -eq 0 ] || { echo "!! 缺檔,停止"; exit 1; }
 
   # 測試站專用登入（public/test_login.php）只准在測試站開：正式機 config 出現 test_login 就停（程式本身對 books.zh.church 也寫死不開，這是第二道）
-  if grep -Eq '^[[:space:]]*.test_login.[[:space:]]*=>' config/app.local.php; then   # 只看沒註解掉的設定（app.example.php 裡是註解範例）
+  # 用 PHP 真的讀 config 判斷有沒有 test_login 這個鍵（不受排版、單行陣列、註解影響）；讀不了 config 也停
+  php deploy/check_no_test_login.php config/app.local.php; rc=$?
+  if [ "$rc" -eq 1 ]; then
     echo "!! config/app.local.php 有 test_login 設定:那是測試站專用登入,正式機不可以有,停止"; exit 1
+  elif [ "$rc" -ne 0 ]; then
+    echo "!! 讀不了 config/app.local.php(rc=$rc),無法確認沒有 test_login,停止"; exit 1
   fi
   echo "OK   config 沒有 test_login(測試站專用登入未開)"
 

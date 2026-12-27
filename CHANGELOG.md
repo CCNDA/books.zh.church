@@ -19,8 +19,8 @@
 - 全部成立才開，不然一律 404：config test_login.enabled 嚴格 true、資料庫是 books_dev、Host 在白名單且不是 books.zh.church（寫死）、Cloudflare Access JWT 驗過且身分（email／服務權杖 Client ID）在白名單。身分由 Cloudflare Access 證明，不另外發 token。
 - 只能登入 config 指定的測試會員（sso_id 限 900000100～900000199 保留段）；POST＋CSRF＋同源；每身分 10 分鐘 10 次；成功／失敗都寫稽核 log。
 - app/lib/cf_access.php：把「只驗 JWT（簽章、iss、aud、到期）」拆成 cf_access_claims()，後台 cf_access_user() 行為不變。
-- deploy/deploy.sh：正式機 config 有 test_login 設定就停；/test_login.php 不是 404 就報錯。
-- 新增 tests/test_test_login_dev.php 36 項。
+- deploy/deploy.sh：正式機 config 有 test_login 設定就停（改用 deploy/check_no_test_login.php 真的讀 config 判斷，不用 regex；讀不了也停）；/test_login.php 不是 404 就報錯。
+- 新增 tests/test_test_login_dev.php 45 項。小雙審查建議（R-cora-1227-30）：身分統一 trim＋小寫、account 收到陣列不噴 Warning、限流寫檔後 fflush、限流檔改放稽核 log 同目錄。
 
 ## [1.33.1] - 2026-12-26
 

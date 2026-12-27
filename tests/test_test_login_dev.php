@@ -69,6 +69,23 @@ unset($_SERVER['HTTP_ORIGIN']); $_SERVER['HTTP_REFERER'] = 'https://test-books.p
 $_SERVER['HTTP_REFERER'] = 'https://test-books.ps194.net.evil.example/'; t('Referer 假冒前綴 → 擋', !test_login_same_origin());
 unset($_SERVER['HTTP_REFERER']); t('兩個都沒有 → 擋', !test_login_same_origin());
 
+echo "二之二、身分正規化、限流寫檔、deploy 防呆\n";
+$req('test-books.ps194.net', $jwt('--svc= SVC-OK '));
+$g = test_login_gate($cfg(), $why);
+t('服務權杖 Client ID 前後空白、大小寫不同 → 正規化成同一個 service:svc-ok', is_array($g) && $g['identity'] === 'service:svc-ok', (string) $why);
+$req('test-books.ps194.net', $jwt('ItUncle@CCRA.tw'));
+$g = test_login_gate($cfg(), $why);
+t('email 大小寫不同 → 回傳的身分是小寫（限流 key／稽核一致）', is_array($g) && $g['identity'] === 'ituncle@ccra.tw', (string) $why);
+test_login_rate_ok('flush@test', 2000, $tmp);
+$rf = $tmp . '/books_test_login_rate_' . hash('sha256', 'flush@test') . '.json';
+t('限流檔放到指定的目錄，而且放鎖前已寫進檔案', is_file($rf) && json_decode((string) file_get_contents($rf), true) === [2000]);
+$chk = function (string $php): int { global $tmp; $f = "$tmp/cfg_" . bin2hex(random_bytes(3)) . '.php'; file_put_contents($f, $php); exec('php ' . escapeshellarg(dirname(__DIR__) . '/deploy/check_no_test_login.php') . ' ' . escapeshellarg($f) . ' 2>/dev/null', $o, $rc); return $rc; };
+t('deploy 防呆：沒有 test_login → 0', $chk("<?php return ['db' => []];") === 0);
+t('deploy 防呆：單行陣列裡的 test_login 也抓得到 → 1', $chk("<?php return ['db' => [], 'test_login' => ['enabled' => true]];") === 1);
+t('deploy 防呆：$c[\'test_login\'] = … 的寫法也抓得到 → 1', $chk("<?php \$c = ['db' => []];\n\$c['test_login'] = [];\nreturn \$c;") === 1);
+t('deploy 防呆：只出現在註解裡 → 0（不誤報）', $chk("<?php /*\n 'test_login' => [],\n*/\nreturn ['db' => []];") === 0);
+t('deploy 防呆：config 壞掉 → 2（停，不當成沒有）', $chk("<?php return ;;( ") === 2);
+
 echo "三、實際用 HTTP 打（php -S）\n";
 // 這段要 config/app.local.php 支援 TL_ENABLE／TL_CFG 環境變數（測試時暫放的包裝檔，見 PR 說明；不進版控）
 if (!str_contains((string) @file_get_contents("$root/config/app.local.php"), 'TL_ENABLE')) { echo "config/app.local.php 不是測試包裝檔，略過 HTTP 測試\n"; $bad++; }
@@ -76,7 +93,7 @@ else {
     $serve = function (bool $enable) use ($root, $tl, $tmp): array {
         $port = random_int(20000, 29999);
         $env = 'TL_ENABLE=' . ($enable ? '1' : '0') . ' TL_CFG=' . escapeshellarg(json_encode($tl)) . ' TMPDIR=' . escapeshellarg($tmp);
-        $pid = (int) shell_exec("$env php -d session.save_path=" . escapeshellarg($tmp) . " -S 127.0.0.1:$port -t " . escapeshellarg("$root/public") . " >/dev/null 2>&1 & echo \$!");
+        $pid = (int) shell_exec("$env php -d display_errors=1 -d error_reporting=E_ALL -d session.save_path=" . escapeshellarg($tmp) . " -S 127.0.0.1:$port -t " . escapeshellarg("$root/public") . " >/dev/null 2>&1 & echo \$!");
         for ($i = 0; $i < 50 && @fsockopen('127.0.0.1', $port) === false; $i++) usleep(100000);
         return [$port, $pid];
     };
@@ -116,6 +133,8 @@ else {
     $evs = array_count_values(array_map(fn ($r) => (string) ($r['ev'] ?? ''), $rows));
     t('稽核 log：成功 1 筆、失敗 3 筆、擋門的都有記，而且記了身分', ($evs['login'] ?? 0) === 1 && ($evs['fail'] ?? 0) === 3 && ($evs['gate-deny'] ?? 0) >= 3
       && in_array('ituncle@ccra.tw', array_map(fn ($r) => (string) ($r['identity'] ?? ''), $rows), true), json_encode($evs));
+    [$c, , $b] = array_pad($post(['account[]' => 'A', 'csrf' => $csrf], ['Origin: https://test-books.ps194.net']), 3, '');
+    t('account 送成陣列 → 400，不噴 PHP Warning', $c === 400 && !str_contains((string) $b, 'Warning'), (string) $c);
     for ($i = 0; $i < 12; $i++) { [$c] = $post(['account' => 'A', 'csrf' => 'x'], ['Origin: https://test-books.ps194.net']); }
     t('同一身分連打 → 429', $c === 429, (string) $c);
     exec("kill $pid");
