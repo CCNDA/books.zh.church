@@ -217,7 +217,7 @@ fieldset.edit-fields:disabled{opacity:.65}
 .tag.ok{color:var(--ok)} .tag.danger{color:var(--danger)}
 .tbl-wrap{overflow-x:auto}
 .tbl-wrap table{min-width:760px}
-td.c-title{min-width:12em} td.c-cat{white-space:nowrap}
+td.c-title{min-width:12em} td.c-author{min-width:7em} td.c-cat{white-space:nowrap}
 .nowrap{white-space:nowrap}
 .scroll-hint{display:none;font-size:.82rem;color:var(--ink-soft);margin:0 0 6px}
 @media (max-width:800px){.scroll-hint{display:block}}
@@ -395,7 +395,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);background:var(--card)}
           <td>#<?= $bid ?></td>
           <td><span class="tag <?= (int) $r['is_published'] === 1 ? 'ok' : 'danger' ?>"><?= (int) $r['is_published'] === 1 ? '上架' : '下架' ?></span></td>
           <td class="c-title"><a href="/book/<?= $bid ?>" target="_blank" rel="noopener"><?= e($r['title']) ?></a></td>
-          <td><?= e($r['author'] ?: '—') ?></td>
+          <td class="c-author"><?= e($r['author'] ?: '—') ?></td>
           <td><?= e($r['publisher'] ?: '—') ?></td>
           <td class="c-cat"><?= e($r['category_name'] ?: '未分類') ?></td>
           <td style="white-space:nowrap"><?= e($r['updated_at']) ?></td>
