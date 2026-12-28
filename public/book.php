@@ -360,6 +360,23 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 .rv-report-form select,.rv-report-form input[type=text]{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
 .rv-report-form input[type=text]{flex:1 1 200px;min-width:160px}
 .rv-pager{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:16px}
+/* M3-2 各地心得與影片 */
+.er-list{list-style:none;margin:0;padding:0;display:grid;gap:16px}
+.er-card{padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.er-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:.84rem;color:var(--ink-soft)}
+.er-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:.76rem;font-weight:600}
+.er-badge-article{background:#e6f2f8;color:var(--gold)}
+.er-badge-video{background:#fef3e2;color:#8a4500}
+.er-source{font-weight:500;color:var(--ink)}
+.er-date{color:var(--ink-soft)}
+.er-title{margin:0 0 8px;font-size:1.02rem;line-height:1.5;font-weight:600}
+.er-title a{display:inline-block;min-height:24px;color:var(--gold);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:rgba(14,109,148,.45)}
+.er-title a:hover{color:var(--ink)}
+.er-summary{margin:0;font-size:.92rem;line-height:1.7;color:var(--ink);word-break:break-word}
+.er-video-wrap{position:relative;width:100%;max-width:640px;aspect-ratio:16/9;margin:10px 0;border-radius:8px;overflow:hidden;background:#0f172a}
+.er-iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.er-empty{margin:0;font-size:.9rem;color:var(--ink-soft)}
+.er-pager{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:16px}
 </style>
 <?php if ($book): ?>
 <?php if (($ld = ssr_jsonld($book, $ogUrl)) !== ''): ?><script type="application/ld+json"><?= $ld ?></script><?php endif; ?>
@@ -433,6 +450,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 <section class="sec" id="secLinks"<?= $linkItems !== '' ? '' : ' hidden' ?>><h2 class="serif">延伸連結</h2><div class="body"><ul class="linklist" id="bLinks"><?= $linkItems ?></ul></div></section>
 <section class="sec" id="secEditions"<?= $edItems !== '' ? '' : ' hidden' ?>><h2 class="serif">版本資訊</h2><div class="body"><ul class="linklist" id="bEditions"><?= $edItems ?></ul></div></section>
 <section class="sec" id="secReviews" hidden><h2 class="serif">讀者評分與短評</h2><div class="body" id="bReviews"></div></section>
+<section class="sec" id="secExternalReviews" aria-labelledby="erHeading" hidden><h2 class="serif" id="erHeading">各地心得與影片</h2><div class="body" id="bExternalReviews"></div></section>
 <div class="msg" id="msg" hidden></div>
 <script type="application/json" id="bookData"><?= json_encode($b, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null' ?></script>
 <?php elseif ($dbError): ?>
@@ -466,6 +484,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 
 <script src="<?= asset_url('/assets/lang.js') ?>"></script>
 <script src="<?= asset_url('/assets/reviews.js') ?>" defer></script>
+<script src="<?= asset_url('/assets/external-reviews.js') ?>" defer></script>
 <script>
 "use strict";
 const API = "/api";
