@@ -398,18 +398,33 @@ check(
 check(ext_review_list_approved_for_book($noExtPdo, 103) === null, 'M3-2: missing table still returns null for unpublished book');
 check(ext_review_list_approved_for_book($noExtPdo, 999) === null, 'M3-2: missing table still returns null for nonexistent book');
 
-// 10b. 縱深防禦：資料庫若遭手動寫入不安全 URL 或非法 video_id，公開清單仍自動濾除
+// 10b. 縱深防禦：資料庫若遭手動寫入不安全 URL 或非法 video_id，公開清單先過濾再計 total／分頁，確保 total 與分頁一致且安全項目可到達
 $pdo->exec("INSERT INTO book_external_reviews
     (book_id, type, title, source_name, url, url_hash, video_id, summary, submitted_by, status, reviewed_by, reviewed_at, created_at, approved_at)
     VALUES
-    (101, 'article', '惡意文章', '測試', 'javascript:alert(1)', 'bad_hash_1', NULL, 'bad', 'u1', 'approved', 'admin', '2026-12-29 00:00:00', '2026-12-29 00:00:00', '2026-12-29 00:00:00'),
-    (101, 'video', '惡意影片', '測試', 'https://www.youtube.com/watch?v=bad', 'bad_hash_2', '../evil1234', 'bad', 'u1', 'approved', 'admin', '2026-12-29 00:00:00', '2026-12-29 00:00:00', '2026-12-29 00:00:00')");
-$pubSafe = ext_review_list_approved_for_book($pdo, 101);
+    (101, 'article', '惡意文章', '測試', 'javascript:alert(1)', 'bad_hash_1', NULL, 'bad', 'u1', 'approved', 'admin', '2026-12-29 01:00:00', '2026-12-29 01:00:00', '2026-12-29 01:00:00'),
+    (101, 'video', '惡意影片', '測試', 'https://www.youtube.com/watch?v=bad', 'bad_hash_2', '../evil1234', 'bad', 'u1', 'approved', 'admin', '2026-12-29 00:30:00', '2026-12-29 00:30:00', '2026-12-29 00:30:00')");
+$pubSafe = ext_review_list_approved_for_book($pdo, 101, 1, 2);
 check(
     $pubSafe !== null
+    && $pubSafe['total'] === 1
+    && $pubSafe['total_pages'] === 1
     && count($pubSafe['items']) === 1
     && $pubSafe['items'][0]['id'] === $vidId,
-    'M3-2: public list filters out manually injected unsafe URLs and invalid video IDs'
+    'M3-2: public list filters unsafe rows before total/pagination so page 1 reaches safe item with consistent total'
+);
+
+// 再加一筆較早核准的安全文章，驗證跨不安全列的多頁分頁（perPage=1）total=2、total_pages=2、第 1 與第 2 頁皆為安全項目
+$pdo->exec("INSERT INTO book_external_reviews
+    (book_id, type, title, source_name, url, url_hash, video_id, summary, submitted_by, status, reviewed_by, reviewed_at, created_at, approved_at)
+    VALUES
+    (101, 'article', '安全文章二', '測試讀書會', 'https://bookclub.taiwanbible.com/2026/12/safe-page2.html', 'safe_hash_2', NULL, '第二頁安全項目', 'u2', 'approved', 'admin', '2026-12-25 10:00:00', '2026-12-25 10:00:00', '2026-12-25 10:00:00')");
+$pubP1 = ext_review_list_approved_for_book($pdo, 101, 1, 1);
+$pubP2 = ext_review_list_approved_for_book($pdo, 101, 2, 1);
+check(
+    $pubP1 !== null && $pubP1['total'] === 2 && $pubP1['total_pages'] === 2 && count($pubP1['items']) === 1 && $pubP1['items'][0]['id'] === $vidId
+    && $pubP2 !== null && $pubP2['total'] === 2 && $pubP2['total_pages'] === 2 && count($pubP2['items']) === 1 && $pubP2['items'][0]['title'] === '安全文章二',
+    'M3-2: multi-page pagination over mixed unsafe/safe rows keeps total=2, total_pages=2 and both pages reachable'
 );
 $allowedPublicKeys = ['id', 'book_id', 'type', 'title', 'source_name', 'url', 'video_id', 'embed_url', 'summary', 'approved_at'];
 $actualKeys = array_keys($pubSafe['items'][0]);

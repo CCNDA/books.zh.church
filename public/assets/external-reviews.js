@@ -148,16 +148,25 @@
       }
     }
 
-    if (rendered === 0) {
+    var page = Number(data && data.page) || 1;
+    var totalPages = Number(data && data.total_pages) || 1;
+    var hasOtherPages = totalPages > 1 && typeof onPage === "function";
+
+    if (rendered === 0 && !hasOtherPages) {
       sec.hidden = true;
       return 0;
     }
 
-    box.appendChild(ul);
+    if (rendered > 0) {
+      box.appendChild(ul);
+    } else {
+      var emptyNote = doc.createElement("p");
+      emptyNote.className = "er-empty";
+      emptyNote.textContent = "本頁目前沒有可顯示的心得或影片，請切換其他頁碼。";
+      box.appendChild(emptyNote);
+    }
 
-    var page = Number(data && data.page) || 1;
-    var totalPages = Number(data && data.total_pages) || 1;
-    if (totalPages > 1 && typeof onPage === "function") {
+    if (hasOtherPages) {
       var pager = doc.createElement("nav");
       pager.className = "er-pager";
       pager.setAttribute("aria-label", "各地心得與影片分頁");

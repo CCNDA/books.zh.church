@@ -375,6 +375,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 .er-summary{margin:0;font-size:.92rem;line-height:1.7;color:var(--ink);word-break:break-word}
 .er-video-wrap{position:relative;width:100%;max-width:640px;aspect-ratio:16/9;margin:10px 0;border-radius:8px;overflow:hidden;background:#0f172a}
 .er-iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.er-empty{margin:0;font-size:.9rem;color:var(--ink-soft)}
 .er-pager{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:16px}
 </style>
 <?php if ($book): ?>

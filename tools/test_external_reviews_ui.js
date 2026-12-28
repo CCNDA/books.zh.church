@@ -183,7 +183,7 @@ for (const badItem of [
   check(c2 === 0 && sec.hidden === true, 'all-invalid items hides section');
 }
 
-// ── 5. 分頁控制 ────────────────────────────────────────────────────────
+// ── 5. 分頁控制與首頁／中間空頁可到達安全項目 ──────────────────────────
 {
   const sec = makeEl('section');
   const box = makeEl('div');
@@ -204,6 +204,58 @@ for (const badItem of [
   check(btns[0].disabled === true && btns[1].disabled === false, 'page 1 disables prev and enables next');
   btns[1].listeners.click[0]();
   check(requestedPage === 2, 'clicking next requests page 2');
+}
+
+// 5a. 首頁全遭過濾或為空，但 total_pages=2 → 不可隱藏整區，必須保留分頁鈕讓讀者翻到第 2 頁安全項目
+{
+  const sec = makeEl('section');
+  sec.hidden = true;
+  const box = makeEl('div');
+  const pages = {
+    1: {
+      page: 1,
+      total_pages: 2,
+      items: [{ type: 'article', title: '惡意舊資料', source_name: '壞站', url: 'javascript:alert(1)' }],
+    },
+    2: {
+      page: 2,
+      total_pages: 2,
+      items: [{ type: 'article', title: '第二頁安全文章', source_name: '網協讀書會', url: 'https://bookclub.taiwanbible.com/p2' }],
+    },
+  };
+  let renderedP2 = 0;
+  function load(p) {
+    renderedP2 = ui.renderExternalReviews(mockDoc, sec, box, pages[p], load);
+  }
+  const c1 = ui.renderExternalReviews(mockDoc, sec, box, pages[1], load);
+  const btns1 = findAll(box, n => n.tagName === 'BUTTON');
+  check(c1 === 0 && sec.hidden === false, 'empty first page with total_pages=2 keeps section visible');
+  check(btns1.length === 2 && btns1[0].disabled === true && btns1[1].disabled === false, 'empty first page keeps next button enabled');
+  btns1[1].listeners.click[0]();
+  const links2 = findAll(box, n => n.tagName === 'A');
+  check(renderedP2 === 1 && sec.hidden === false && links2.length === 1 && links2[0].textContent === '第二頁安全文章',
+    'clicking next from empty first page reaches safe item on page 2');
+}
+
+// 5b. 中間頁（第 2/3 頁）全為空或全被濾除 → 保留前後翻頁鈕，皆可點擊前往第 1 與第 3 頁
+{
+  const sec = makeEl('section');
+  sec.hidden = true;
+  const box = makeEl('div');
+  const visited = [];
+  const cMid = ui.renderExternalReviews(
+    mockDoc,
+    sec,
+    box,
+    { page: 2, total_pages: 3, items: [] },
+    p => { visited.push(p); }
+  );
+  const btns = findAll(box, n => n.tagName === 'BUTTON');
+  check(cMid === 0 && sec.hidden === false, 'empty middle page with total_pages=3 keeps section visible');
+  check(btns.length === 2 && btns[0].disabled === false && btns[1].disabled === false, 'empty middle page enables both prev and next buttons');
+  btns[0].listeners.click[0]();
+  btns[1].listeners.click[0]();
+  check(JSON.stringify(visited) === JSON.stringify([1, 3]), 'empty middle page prev/next navigate to page 1 and page 3');
 }
 
 console.log(`PASS ${pass} / FAIL ${fail}`);

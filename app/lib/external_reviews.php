@@ -722,25 +722,17 @@ function ext_review_list_approved_for_book(
         ];
     }
 
-    $offset = ($page - 1) * $perPage;
-
-    $stCnt = $pdo->prepare("SELECT COUNT(*) FROM book_external_reviews WHERE book_id = ? AND status = 'approved'");
-    $stCnt->execute([$bookId]);
-    $total = (int) $stCnt->fetchColumn();
-
     $st = $pdo->prepare(
         "SELECT id, book_id, type, title, source_name, url, video_id, summary, approved_at
            FROM book_external_reviews
           WHERE book_id = :bid AND status = 'approved'
-          ORDER BY approved_at DESC, id DESC
-          LIMIT :lim OFFSET :off"
+          ORDER BY approved_at DESC, id DESC"
     );
     $st->bindValue(':bid', $bookId, PDO::PARAM_INT);
-    $st->bindValue(':lim', $perPage, PDO::PARAM_INT);
-    $st->bindValue(':off', $offset, PDO::PARAM_INT);
     $st->execute();
 
-    $items = array_values(array_filter(
+    // 先過濾不安全項目，再計算公開 total、total_pages 與分頁切片，確保 total 與分頁完全一致且不產生空頁
+    $safeItems = array_values(array_filter(
         array_map(
             static fn (array $r): array => ext_review_format_row($r, true),
             $st->fetchAll(PDO::FETCH_ASSOC)
@@ -748,12 +740,17 @@ function ext_review_list_approved_for_book(
         'ext_review_is_safe_public_item'
     ));
 
+    $total = count($safeItems);
+    $totalPages = $total > 0 ? (int) ceil($total / $perPage) : 1;
+    $offset = ($page - 1) * $perPage;
+    $items = array_slice($safeItems, $offset, $perPage);
+
     return [
         'book_id'     => $bookId,
         'total'       => $total,
         'page'        => $page,
         'per_page'    => $perPage,
-        'total_pages' => $total > 0 ? (int) ceil($total / $perPage) : 1,
+        'total_pages' => $totalPages,
         'items'       => $items,
     ];
 }
