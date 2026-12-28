@@ -11,6 +11,19 @@
 
 ---
 
+## [1.33.3] - 2026-12-29
+
+### 修正：Search Console 索引錯誤（作者／出版社頁的標準網址、舊網址、空作者頁）
+
+小秘 12/29 盤點 GSC（Asana 母票 1221869054782067、原票 1221826631776389）：「Google 選擇的標準網頁不同」1,716 頁、404 186 頁。
+
+- 作者／出版社／分類頁直接打 `person.php?id=N`（`publisher.php`、`category.php` 同）→ 301 到短網址 `/person/N`（第 2 頁起帶 `?page=N`；出版社變體轉到正規社）。不存在、分頁超界、頁碼不是數字的照舊 404，不轉。nginx 的短網址 rewrite 不會觸發（REQUEST_URI 仍是 `/person/N`），nginx 設定不用改。
+- 首頁只篩一位作者／一家出版社時，canonical 原本指 `person.php?id=N`，跟作者頁自己的 canonical `/person/N` 不同，Google 因此另選標準網頁 → 改指 `/person/N`、`/publisher/N`。首頁「看作者頁」連結同步改短網址。
+- 首頁作者／出版社再加其他篩選（分類、換頁、另一位作者…），例如 `/?publisher=7043&category=37` → `noindex,follow`（組合太多）。
+- 沒有上架書的作者／出版社／分類頁：照常 200 給人看，加 `noindex,follow`（sitemap 本來就只列有書的）。
+- 不做：`/?person=N`、`/?publisher=N` 不 301 —— 作者頁「在搜尋頁篩選全部」按鈕就是這個網址，轉走會回不到篩選頁；改靠 canonical。`login.php?r=` 的 noindex 是刻意的（另票 1221849802838842）。被併掉的書號（book_redirects）本來就不在 sitemap（只列存在且上架的書）。
+- 測試：tools/test_home_seo.js 13 項（舊版 index.html 7 項不過）；tests/test_pp_pages_dev.sh 45 項（舊版 entity_page.php 5 項不過），新增 tests/pp_router.php 讓 php -S 走跟 nginx 一樣的短網址；test_ad_slots_dev.sh、test_nginx_csp_dev.sh 改走短網址並驗 .php 會 301。
+
 ## [1.33.2] - 2026-12-27
 
 ### 安全：換台灣聖經網 SSO 驗章公鑰，會員全部重新登入

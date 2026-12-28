@@ -38,12 +38,14 @@ csp(){ curl -s -o /dev/null -D - -H "Host: books.zh.church" "http://127.0.0.1:$P
 code(){ curl -s -o /dev/null -w '%{http_code}' -H "Host: books.zh.church" "http://127.0.0.1:$PORT$1"; }
 relaxed(){ grep -q "frame-src https:" <<< "$1" && grep -qE "script-src [^;]*https:;" <<< "$1"; }
 strict(){ grep -q "frame-src 'none'" <<< "$1" && ! grep -qE "script-src [^;]*https:;" <<< "$1"; }
-for u in "/" "/?q=%E7%A6%B1%E5%91%8A" "/index.html" "/book/105876" "/book.php?id=105876" "/person.php?id=16856" "/publisher.php?id=2259"; do
+for u in "/" "/?q=%E7%A6%B1%E5%91%8A" "/index.html" "/book/105876" "/book.php?id=105876" "/person/16856" "/publisher/2259"; do
   c=$(csp "$u"); s=$(code "$u"); [ "$s" = 200 ] && relaxed "$c" && ok "$u（$s）放寬版" || ng "$u（$s）不是 200 或不是放寬版：${c:0:80}"
 done
 for u in "/login.php" "/me.php" "/about.html" "/api.html" "/changelog.php" "/api/version" "/admin/" "/sso_callback.php" "/assets/ads.js?v=1" "/no-such-page"; do
   c=$(csp "$u"); s=$(code "$u"); [ "${s:0:1}" != 5 ] && [ -n "$c" ] && strict "$c" && ok "$u（$s）嚴格版" || ng "$u（$s）5xx 或不是嚴格版：${c:0:80}"
 done
+# 2026-12-29（Asana 1221869054782067）：作者／出版社頁直接打 .php 會 301 到短網址
+for u in "/person.php?id=16856" "/publisher.php?id=2259"; do s=$(code "$u"); [ "$s" = 301 ] && ok "$u 301" || ng "$u 不是 301（$s）"; done
 n=$(curl -s -o /dev/null -D - -H "Host: books.zh.church" "http://127.0.0.1:$PORT/book/105876" | grep -ci '^content-security-policy:'); [ "$n" = 1 ] && ok "書頁只有一條 CSP 標頭" || ng "書頁 CSP 標頭 $n 條"
 "${NGX[@]}" -s stop 2>/dev/null; kill "$(cat "$T/fpm.pid" 2>/dev/null)" 2>/dev/null; sleep 0.3
 grep -E "PHP (Fatal|Warning)" "$T/logs/"*.log 2>/dev/null | head -3

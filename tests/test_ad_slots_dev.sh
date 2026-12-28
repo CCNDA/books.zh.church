@@ -8,7 +8,7 @@ q(){ sudo mariadb -N books_dev -e "$1" 2>/dev/null; }
 CFG_COPIED=0
 if [ ! -f config/app.local.php ]; then cp /srv/dev/books.zh.church/config/app.local.php config/app.local.php; CFG_COPIED=1; fi
 pass=0; fail=0; ok(){ echo "  PASS $1"; pass=$((pass+1)); }; ng(){ echo "  FAIL $1"; fail=$((fail+1)); }
-php -S 127.0.0.1:$PORT -t public > /tmp/adslot_$PORT.log 2>&1 & SRV=$!; sleep 1
+php -S 127.0.0.1:$PORT -t public tests/pp_router.php > /tmp/adslot_$PORT.log 2>&1 & SRV=$!; sleep 1
 B=/tmp/adslot_body_$PORT
 get(){ curl -s -o $B -w '%{http_code}' "http://127.0.0.1:$PORT$1"; }
 # 有廣告：剛好一個 data-ads，位置在最後一個 </main> 之後、<footer> 之前
@@ -27,7 +27,7 @@ PID=$(q "select bp.person_id from book_persons bp join books b on b.book_id=bp.b
 VID=$(q "select e.publisher_id from editions e join books b on b.book_id=e.book_id and b.is_published=1 group by e.publisher_id order by count(*) desc limit 1")
 echo "書 $BID／作者 $PID／出版社 $VID"
 
-for u in "/book.php?id=$BID" "/person.php?id=$PID" "/publisher.php?id=$VID" "/" "/index.html?q=%E7%A6%B1%E5%91%8A"; do
+for u in "/book.php?id=$BID" "/person/$PID" "/publisher/$VID" "/" "/index.html?q=%E7%A6%B1%E5%91%8A"; do
   c=$(get "$u"); r=$(placed)
   [ "$c" = 200 ] && [ "$r" = ok ] && ok "$u 有一個廣告、在 </main> 後 <footer> 前" || ng "$u（$c，$r）"
 done
