@@ -671,9 +671,28 @@ function ext_review_create(PDO $pdo, int $bookId, array $input, ?int $ts = null)
     ];
 }
 
+/** 公開輸出前再次檢查連結與影片嵌入安全（縱深防禦，防資料庫殘留不安全網址）。 */
+function ext_review_is_safe_public_item(array $item): bool
+{
+    $type = (string) ($item['type'] ?? '');
+    $url = (string) ($item['url'] ?? '');
+    if ($url === '' || ext_review_has_control_chars($url) || preg_match('#^https?://[^\s<>"\'\\\\]+$#i', $url) !== 1) {
+        return false;
+    }
+    if ($type === 'video') {
+        $embed = $item['embed_url'] ?? null;
+        if (!is_string($embed) || !str_starts_with($embed, EXT_REVIEW_EMBED_PREFIX)) {
+            return false;
+        }
+        $vid = substr($embed, strlen(EXT_REVIEW_EMBED_PREFIX));
+        return preg_match(EXT_REVIEW_YOUTUBE_ID_RE, $vid) === 1;
+    }
+    return $type === 'article';
+}
+
 /**
  * 前台查詢：取得指定上架書目「已核准」的各地心得與影片列表（只回傳公開安全欄位）。
- * 書不存在或未上架回傳 null。
+ * 書不存在或未上架回傳 null；book_external_reviews 表尚未建立時優雅降級回空陣列。
  */
 function ext_review_list_approved_for_book(
     PDO $pdo,
@@ -692,6 +711,17 @@ function ext_review_list_approved_for_book(
 
     $page = max(1, $page);
     $perPage = min(50, max(1, $perPage));
+    if (!ext_review_table_exists($pdo)) {
+        return [
+            'book_id'     => $bookId,
+            'total'       => 0,
+            'page'        => $page,
+            'per_page'    => $perPage,
+            'total_pages' => 1,
+            'items'       => [],
+        ];
+    }
+
     $offset = ($page - 1) * $perPage;
 
     $stCnt = $pdo->prepare("SELECT COUNT(*) FROM book_external_reviews WHERE book_id = ? AND status = 'approved'");
@@ -710,10 +740,13 @@ function ext_review_list_approved_for_book(
     $st->bindValue(':off', $offset, PDO::PARAM_INT);
     $st->execute();
 
-    $items = array_map(
-        static fn (array $r): array => ext_review_format_row($r, true),
-        $st->fetchAll(PDO::FETCH_ASSOC)
-    );
+    $items = array_values(array_filter(
+        array_map(
+            static fn (array $r): array => ext_review_format_row($r, true),
+            $st->fetchAll(PDO::FETCH_ASSOC)
+        ),
+        'ext_review_is_safe_public_item'
+    ));
 
     return [
         'book_id'     => $bookId,

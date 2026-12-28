@@ -25,6 +25,7 @@ require_once dirname(__DIR__, 2) . '/app/lib/member.php';       // M2-1 會員�
 require_once dirname(__DIR__, 2) . '/app/lib/shelves.php';      // M2-2 我的書庫
 require_once dirname(__DIR__, 2) . '/app/lib/reviews.php';      // M2-3 評分與短評
 require_once dirname(__DIR__, 2) . '/app/lib/review_reports.php'; // M2-4 短評檢舉與自動隱藏
+require_once dirname(__DIR__, 2) . '/app/lib/external_reviews.php'; // M3 各地讀書心得與影片
 
 /**
  * 購書平台顯示名與排序(新增來源時在此擴充即可;platform 代碼由匯入器寫入
@@ -103,6 +104,9 @@ try {
     }
     if ($method === 'GET' && preg_match('#^/books/(\d+)/reviews$#', $path, $m)) {
         get_book_reviews((int) $m[1]);
+    }
+    if ($method === 'GET' && preg_match('#^/books/(\d+)/external-reviews$#', $path, $m)) {
+        get_book_external_reviews((int) $m[1]);
     }
     if ($method === 'POST' && preg_match('#^/books/(\d+)/reviews$#', $path, $m)) {
         post_book_review((int) $m[1]);
@@ -1099,4 +1103,37 @@ function get_member_books(int $memberId): never
         json_shelf_error('not_found', '找不到這個書庫', 404);
     }
     json_data($view);
+}
+
+// ── M3-2 各地讀書心得與影片唯讀公開端點（Asana 1221845261779889）────────────
+
+/**
+ * GET /api/books/{id}/external-reviews?page=N&per_page=N
+ * 純公開唯讀端點：不讀會員 cookie、不啟 session、不發 Set-Cookie，保留公開 GET CORS 與匿名短快取。
+ * book_external_reviews 表尚未建立時優雅降級回空陣列；不外露任何內部審核欄位。
+ */
+function get_book_external_reviews(int $bookId): never
+{
+    header('Cache-Control: public, max-age=60');
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    $perPage = min(50, max(1, (int) ($_GET['per_page'] ?? EXT_REVIEW_PER_PAGE)));
+    try {
+        $res = ext_review_list_approved_for_book(db(), $bookId, $page, $perPage);
+    } catch (PDOException $e) {
+        if ((string) $e->getCode() === '42S02') {
+            json_data([
+                'book_id'     => $bookId,
+                'total'       => 0,
+                'page'        => $page,
+                'per_page'    => $perPage,
+                'total_pages' => 1,
+                'items'       => [],
+            ]);
+        }
+        throw $e;
+    }
+    if ($res === null) {
+        json_error('找不到此書', 404);
+    }
+    json_data($res);
 }

@@ -378,5 +378,94 @@ check(str_contains($migSql, 'UNIQUE KEY uq_ber_url_hash (url_hash)'), 'migration
 check(str_contains($migSql, 'FOREIGN KEY (book_id) REFERENCES books(book_id)'), 'migration defines FK to books without cascade delete');
 check(str_contains($migSql, 'INSERT INTO schema_migrations') && str_contains($migSql, 'ON DUPLICATE KEY UPDATE'), 'migration registers schema_migrations idempotently');
 
+// ── 10. M3-2 唯讀 API 優雅降級、欄位過濾、輸出防禦、匿名快取與 CSP 契約 ───
+// 10a. 表未建時：上架書優雅降級回空陣列，下架／不存在書仍回 null（404）
+$noExtPdo = new PDO('sqlite::memory:');
+$noExtPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$noExtPdo->exec('CREATE TABLE books (book_id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_published INTEGER NOT NULL DEFAULT 1)');
+$noExtPdo->exec("INSERT INTO books (book_id, title, is_published) VALUES (101, '認識神', 1), (103, '下架書', 0)");
+$degraded = ext_review_list_approved_for_book($noExtPdo, 101, 2, 10);
+check(
+    is_array($degraded)
+    && $degraded['book_id'] === 101
+    && $degraded['total'] === 0
+    && $degraded['page'] === 2
+    && $degraded['per_page'] === 10
+    && $degraded['total_pages'] === 1
+    && $degraded['items'] === [],
+    'M3-2: missing table gracefully degrades to empty items array for published book'
+);
+check(ext_review_list_approved_for_book($noExtPdo, 103) === null, 'M3-2: missing table still returns null for unpublished book');
+check(ext_review_list_approved_for_book($noExtPdo, 999) === null, 'M3-2: missing table still returns null for nonexistent book');
+
+// 10b. 縱深防禦：資料庫若遭手動寫入不安全 URL 或非法 video_id，公開清單仍自動濾除
+$pdo->exec("INSERT INTO book_external_reviews
+    (book_id, type, title, source_name, url, url_hash, video_id, summary, submitted_by, status, reviewed_by, reviewed_at, created_at, approved_at)
+    VALUES
+    (101, 'article', '惡意文章', '測試', 'javascript:alert(1)', 'bad_hash_1', NULL, 'bad', 'u1', 'approved', 'admin', '2026-12-29 00:00:00', '2026-12-29 00:00:00', '2026-12-29 00:00:00'),
+    (101, 'video', '惡意影片', '測試', 'https://www.youtube.com/watch?v=bad', 'bad_hash_2', '../evil1234', 'bad', 'u1', 'approved', 'admin', '2026-12-29 00:00:00', '2026-12-29 00:00:00', '2026-12-29 00:00:00')");
+$pubSafe = ext_review_list_approved_for_book($pdo, 101);
+check(
+    $pubSafe !== null
+    && count($pubSafe['items']) === 1
+    && $pubSafe['items'][0]['id'] === $vidId,
+    'M3-2: public list filters out manually injected unsafe URLs and invalid video IDs'
+);
+$allowedPublicKeys = ['id', 'book_id', 'type', 'title', 'source_name', 'url', 'video_id', 'embed_url', 'summary', 'approved_at'];
+$actualKeys = array_keys($pubSafe['items'][0]);
+sort($allowedPublicKeys);
+sort($actualKeys);
+check($actualKeys === $allowedPublicKeys, 'M3-2: public list exposes strictly whitelisted public keys only');
+
+// 10c. public/api/index.php 端點、匿名快取契約（無 session／cookie）與 public/book.php 區塊位置
+$apiSrc = (string) file_get_contents(dirname(__DIR__) . '/public/api/index.php');
+$posExtRoute = strpos($apiSrc, "#^/books/(\\d+)/external-reviews\$#");
+$posBookRoute = strpos($apiSrc, "#^/books/(\\d+)\$#");
+check(
+    str_contains($apiSrc, "/app/lib/external_reviews.php'")
+    && $posExtRoute !== false
+    && $posBookRoute !== false
+    && $posExtRoute < $posBookRoute,
+    'M3-2: API registers GET /books/{id}/external-reviews before /books/{id}'
+);
+$fnStart = strpos($apiSrc, 'function get_book_external_reviews(');
+$fnBody = $fnStart !== false ? substr($apiSrc, $fnStart) : '';
+check(
+    $fnBody !== ''
+    && str_contains($fnBody, 'Cache-Control: public')
+    && !str_contains($fnBody, 'member_current')
+    && !str_contains($fnBody, '$_COOKIE')
+    && !str_contains($fnBody, '$_SESSION')
+    && !str_contains($fnBody, 'session_start'),
+    'M3-2: GET /books/{id}/external-reviews is anonymous-cacheable with zero session/cookie usage'
+);
+
+$bookSrc = (string) file_get_contents(dirname(__DIR__) . '/public/book.php');
+$posReviewsSec = strpos($bookSrc, 'id="secReviews"');
+$posExtSec = strpos($bookSrc, 'id="secExternalReviews"');
+check(
+    $posReviewsSec !== false
+    && $posExtSec !== false
+    && $posExtSec > $posReviewsSec
+    && str_contains($bookSrc, "asset_url('/assets/external-reviews.js')"),
+    'M3-2: book.php places secExternalReviews below secReviews and loads external-reviews.js via asset_url()'
+);
+check(
+    !str_contains($bookSrc, 'session_start') && !str_contains($bookSrc, 'member_current'),
+    'M3-2: book.php preserves anonymous HTML caching contract (no PHP session)'
+);
+
+// 10d. deploy/nginx-books.conf CSP frame-src 允許書目頁嵌入 youtube-nocookie.com，預設／後台維持嚴格
+$nginxConf = (string) file_get_contents(dirname(__DIR__) . '/deploy/nginx-books.conf');
+check(
+    (bool) preg_match('/~\^\/\(book\\\.php\|book\/\[0-9\]\+[^"]+"\s*([^;]*;)*[^"]*frame-src\s+https:/', $nginxConf)
+    || (str_contains($nginxConf, 'book\\.php|book/[0-9]+') && str_contains($nginxConf, 'frame-src https:')),
+    'M3-2: nginx CSP allows https: frame-src on book.php / /book/{id} for youtube-nocookie.com embed'
+);
+check(
+    str_contains($nginxConf, "default \"default-src 'self';") && str_contains($nginxConf, "frame-src 'none'"),
+    'M3-2: nginx CSP default keeps frame-src none on non-public/admin pages'
+);
+
 echo "PASS {$pass} / FAIL {$fail}\n";
 exit($fail > 0 ? 1 : 0);
