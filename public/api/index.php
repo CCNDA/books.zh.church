@@ -21,7 +21,7 @@ require dirname(__DIR__, 2) . '/app/lib/release.php';
 require dirname(__DIR__, 2) . '/app/lib/book_detail.php';
 require dirname(__DIR__, 2) . '/app/lib/entity_detail.php'; // 作者頁／出版社頁資料
 require dirname(__DIR__, 2) . '/app/lib/lang_group.php';   // LANG_GROUPS（語言篩選）
-require dirname(__DIR__, 2) . '/app/lib/popular_books.php'; // 本月熱門兩段式查詢與短快取
+require dirname(__DIR__, 2) . '/app/lib/popular_books.php'; // 本月熱門三段式查詢與短快取
 require_once dirname(__DIR__, 2) . '/app/lib/member.php';       // M2-1 會員登入與 CSRF
 require_once dirname(__DIR__, 2) . '/app/lib/shelves.php';      // M2-2 我的書庫
 require_once dirname(__DIR__, 2) . '/app/lib/reviews.php';      // M2-3 評分與短評

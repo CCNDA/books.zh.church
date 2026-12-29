@@ -65,7 +65,7 @@ jobs:
           python3 tools/test_source_list.py
       - name: 匯入器不得寫 persons.name_en（不連資料庫）
         run: python3 tools/test_no_name_en_write.py
-      - name: 本月熱門 API 兩段式查詢與短快取規則（不連資料庫）
+      - name: 本月熱門 API 三段式查詢與短快取規則（不連資料庫）
         run: php tools/test_popular_books.php
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
