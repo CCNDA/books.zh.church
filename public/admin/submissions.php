@@ -111,6 +111,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $res = submission_review($pdo, $sid, $decision, $me, $note, $createDraft);
     } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         error_log('admin/submissions review failed (id=' . $sid . '): ' . $e->getMessage());
         $res = ['ok' => false, 'message' => '審核處理時發生資料庫錯誤，請確認欄位內容或稍後再試'];
     }
