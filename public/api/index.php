@@ -1131,6 +1131,7 @@ function api_same_origin_ok(): bool
 /** GET /api/books/{id}/category-suggestion —— 會員分類建議狀態（Asana 1219954691392791） */
 function get_book_category_suggestion(int $bookId): never
 {
+    header_remove('Access-Control-Allow-Origin');
     header('Cache-Control: no-store');
     header('Vary: Cookie');
     require_once dirname(__DIR__, 2) . '/app/lib/member.php';
@@ -1170,6 +1171,7 @@ function get_book_category_suggestion(int $bookId): never
 /** POST /api/books/{id}/category-suggestions —— 登入會員送出分類修改建議（Asana 1219954691392791） */
 function post_book_category_suggestion(int $bookId): never
 {
+    header_remove('Access-Control-Allow-Origin');
     header('Cache-Control: no-store');
     header('Vary: Cookie');
     if (!api_same_origin_ok()) {
