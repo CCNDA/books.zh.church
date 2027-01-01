@@ -278,6 +278,9 @@ h1{margin:0 0 4px;font-size:1.7rem;line-height:1.4}
 .shelf-menu .danger{color:#b42318}
 .shelf-menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .shelf-msg{font-size:.85rem;color:var(--ink-soft)}
+.book-report{margin-top:10px;font-size:.84rem;color:var(--ink-soft)}
+.book-report a{display:inline-flex;align-items:center;min-height:24px;color:var(--ink-soft);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:rgba(92,116,130,.5)}
+.book-report a:hover{color:var(--gold);text-decoration-color:rgba(14,109,148,.6)}
 
 .sec{max-width:1080px;margin:34px auto 0;padding:0 20px}
 .sec h2{font-size:1.15rem;margin:0 0 12px;border-left:4px solid var(--gold);padding-left:10px;letter-spacing:.08em}
@@ -412,6 +415,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
           echo '<a class="btn primary' . ($st === 'out_of_stock' ? ' oos' : '') . '" href="' . e($url) . '"' . ($note !== '' ? ' title="' . e($note) . '"' : '') . ' target="_blank" rel="noopener nofollow">🛒 ' . e($label) . ($st === 'out_of_stock' ? '（缺貨）' : '') . '</a>';
       }
     ?><button class="btn" id="copyBtn">🔗 複製本頁連結</button></div>
+    <div class="book-report" id="bReport"><a href="/submit.php?type=book_issue&amp;book_id=<?= (int) $b['book_id'] ?>">⚑ 回報書目異常／資料錯誤</a></div>
   </div>
 </article>
 <section class="sec" id="secSummary"<?= $b['summary'] ? '' : ' hidden' ?>><h2 class="serif">內容簡介</h2><div class="body summary" id="bSummary"><?= e($b['summary']) ?></div></section>
@@ -448,6 +452,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
     <dl class="meta" id="bMeta"></dl>
     <div class="tagrow" id="bTags"></div>
     <div class="btns" id="bBtns"></div>
+    <div class="book-report" id="bReport" hidden></div>
   </div>
 </div>
 <div class="sec" id="secSummary" hidden><h2 class="serif">內容簡介</h2><div class="body summary" id="bSummary"></div></div>
@@ -580,6 +585,10 @@ function render(b){
     try { await navigator.clipboard.writeText(document.querySelector('link[rel="canonical"]').href);
           $("copyBtn").textContent = "✓ 已複製"; } catch(_){}
   });
+  if ($("bReport")) {
+    $("bReport").innerHTML = `<a${attr("href", "/submit.php?type=book_issue&book_id=" + Number(b.book_id))}>⚑ 回報書目異常／資料錯誤</a>`;
+    show("bReport", true);
+  }
   show("wrap", true);
 
   if (b.summary){ $("bSummary").textContent = b.summary; show("secSummary", true); }
