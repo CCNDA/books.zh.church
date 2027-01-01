@@ -360,6 +360,20 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
 .rv-report-form select,.rv-report-form input[type=text]{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
 .rv-report-form input[type=text]{flex:1 1 200px;min-width:160px}
 .rv-pager{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:16px}
+/* 會員建議分類修改（Asana 1219954691392791） */
+.cat-suggest{margin-top:10px;font-size:.86rem;color:var(--ink-soft)}
+.cat-suggest-guest{margin:0}
+.cat-suggest-login{color:var(--gold);margin-left:4px;text-decoration:underline;text-underline-offset:3px}
+.cat-suggest-status{margin:0;padding:6px 10px;background:rgba(14,109,148,.07);border:1px solid rgba(14,109,148,.25);border-radius:8px;color:var(--ink)}
+.cat-suggest-toggle{font:inherit;font-size:.84rem;padding:4px 12px;border-radius:999px;border:1px dashed var(--gold);color:var(--gold);background:transparent;cursor:pointer;min-height:36px}
+.cat-suggest-toggle:hover{background:rgba(240,192,74,.1)}
+.cat-suggest-form{margin-top:10px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:10px;max-width:460px}
+.cat-suggest-row{display:flex;flex-direction:column;gap:4px}
+.cat-suggest-row label{font-size:.84rem;color:var(--ink)}
+.cat-suggest-row select,.cat-suggest-row textarea{font:inherit;font-size:.9rem;padding:6px 10px;border:1px solid var(--ink-soft);border-radius:6px;background:var(--card);color:var(--ink)}
+.cat-suggest-actions{display:flex;gap:8px;flex-wrap:wrap}
+.cat-suggest-actions .btn{padding:6px 16px;min-height:44px}
+.cat-suggest-msg{font-size:.84rem;color:#b42318;min-height:1.2em}
 </style>
 <?php if ($book): ?>
 <?php if (($ld = ssr_jsonld($book, $ogUrl)) !== ''): ?><script type="application/ld+json"><?= $ld ?></script><?php endif; ?>
@@ -400,6 +414,7 @@ header nav a,footer a,.crumb a{display:inline-block;min-height:24px;line-height:
       if ($b['category_name']) { echo '<a class="tag" href="/category/' . (int) $b['category_id'] . '">' . e($b['category_name']) . '</a>'; }
       foreach ($b['subjects'] ?? [] as $su) { echo '<span class="tag">' . e($su['label'] ?: $su['code']) . '</span>'; }
     ?></div>
+    <div id="catSuggestBox" class="cat-suggest" hidden></div>
     <div class="btns" id="bBtns"><?php
       foreach ($b['buy_links'] ?? [] as $l) {
           $url = is_string($l) ? $l : (string) ($l['url'] ?? '');
@@ -766,5 +781,6 @@ function initShelf(bid){
 }
 main().then(() => { if (bookId && !$("msg").dataset.notfound) initShelf(bookId); });
 </script>
+<script src="<?= asset_url('/assets/category_suggest.js') ?>"></script>
 </body>
 </html>
