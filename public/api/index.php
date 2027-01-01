@@ -1000,7 +1000,7 @@ function get_me_book(int $bookId): never
 {
     header_remove('Access-Control-Allow-Origin');
     header('Cache-Control: no-store');
-    if (!isset($_COOKIE['books_member'])) {
+    if (!isset($_COOKIE[MEMBER_SESSION_NAME])) {
         json_data(['login' => false, 'state' => null]);
     }
     $m = member_current();

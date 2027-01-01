@@ -136,6 +136,24 @@ $bid = (int) db()->query('SELECT book_id FROM books ORDER BY book_id LIMIT 1')->
 t('新 cookie 名稱：/api/books/{id}/reviews 的 me 是登入者（對照）', $c === 200 && str_contains($b, '"member_id"'), "{$bid} {$c}");
 [$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid, 'books_member');
 t('舊 cookie 名稱：/api/books/{id}/reviews 的 me 不是登入者', $c === 200 && !str_contains($b, '"member_id"'), "{$bid} {$c}");
+// 9a-2 我的書庫（M2-2）：真的登入、真的加書。1.33.2 改 cookie 名時書庫端點還寫死舊名，登入的人一直被當成沒登入
+$shelf = function (string $method, string $cookie, ?array $json = null, string $csrf = '') use ($port, $sid, $bid): array {
+    $h = "Cookie: {$cookie}={$sid}\r\nContent-Type: application/json\r\n" . ($csrf !== '' ? "X-CSRF-Token: {$csrf}\r\n" : '');
+    $ctx = stream_context_create(['http' => ['method' => $method, 'header' => $h, 'content' => $json === null ? '' : json_encode($json), 'ignore_errors' => true]]);
+    $r = json_decode((string) file_get_contents("http://127.0.0.1:{$port}/api/me/books/{$bid}", false, $ctx), true);
+    return is_array($r) ? $r : [];
+};
+$r = $shelf('GET', MEMBER_SESSION_NAME); $tok9 = (string) ($r['data']['csrf'] ?? '');
+t('書庫：登入的人問狀態 → login=true、有 CSRF、還沒加', ($r['data']['login'] ?? null) === true && strlen($tok9) === 64 && $r['data']['state'] === null);
+$r = $shelf('GET', 'books_member');
+t('書庫：舊 cookie 名稱 → login=false', ($r['data']['login'] ?? null) === false);
+$r = $shelf('PUT', MEMBER_SESSION_NAME, ['state' => 'want']);
+t('書庫：沒帶 CSRF 不能加', ($r['error']['code'] ?? '') === 'csrf_invalid', json_encode($r));
+$r = $shelf('PUT', MEMBER_SESSION_NAME, ['state' => 'want'], $tok9);
+t('書庫：標成想讀 → 存進去', ($r['data']['state'] ?? '') === 'want' && ($shelf('GET', MEMBER_SESSION_NAME)['data']['state'] ?? '') === 'want', json_encode($r));
+$shelf('DELETE', MEMBER_SESSION_NAME, null, $tok9);
+$r = $shelf('GET', MEMBER_SESSION_NAME);
+t('書庫：移出 → 回到沒加', ($r['data']['login'] ?? null) === true && array_key_exists('state', $r['data']) && $r['data']['state'] === null);
 // 9b 知道自己舊 sid 的人改用新 cookie 名：舊世代的 session 檔（沒有 _epoch）要被作廢，不是登入狀態（小秘 12/26 自動審查【高】）
 $oldSid = 'old' . bin2hex(random_bytes(8));
 file_put_contents("{$sessDir}/sess_{$oldSid}", 'member_id|i:' . (int) $id . ';csrf|s:64:"' . str_repeat('a', 64) . '";');
