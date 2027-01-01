@@ -31,6 +31,8 @@ jobs:
         run: php tools/test_ad_slots.php
       - name: /assets/ js、css 網址帶 ?v=版號
         run: php tools/test_asset_version.php
+      - name: 會員頭像 fallback 與過濾規則（不連資料庫）
+        run: php tools/test_avatar_fallback.php
       - name: 前台 HTML 的 href／src 不夾樣板變數（不連資料庫）
         run: php tools/test_template_href.php
       - name: 首頁 canonical／robots 規則（seoSync）
