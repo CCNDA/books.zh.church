@@ -11,7 +11,34 @@
 
 ---
 
-## [未發布]
+## [1.34.0] - 2027-01-02
+
+會員功能三項＋搜尋引擎索引修正，熊叔叔 1/1 同意一起上線。
+
+### 新功能：我的書庫（M2-2；PR #90）
+
+- 登入後可以把書標成「想讀」「在讀」「已讀」，在 `/shelf.php` 看自己的書庫。預設不公開；會員可以自己打開公開，也可以選擇不讓搜尋引擎收錄。
+- 書庫的登入判斷改用 `MEMBER_SESSION_NAME`（1.33.2 改過 cookie 名，原本寫死舊名，登入的人按「加入書庫」會一直被叫去登入）；tests/test_member_dev.php 加 5 項，真的登入、加書、移出。
+- 資料庫：`2026-12-24_member_books.sql`（新表 member_books、members 加兩欄），要先跑再換程式。
+
+### 新功能：後台書目編修（M2-4；PR #74）
+
+- 管理者在 `/admin/books.php` 修改書目資料；評論審核沿用現有的後台頁。
+
+### 修正：登入後頭像沒有顯示（PR #93）
+
+- 會員頭像破圖防護（M2-1；Asana 1221829411305081）：`/me.php` 與 `/login_confirm.php` 的頭像 `<img>` 改以同源外掛腳本 `/assets/avatar-fallback.js`（經 `asset_url()` 帶版號；CSP 維持嚴格 `script-src 'self'` 不開 `unsafe-inline`）監聽載入錯誤與已失敗狀態，圖片 404 時改顯示首字圓形佔位 `.ph`、不再破圖；`/login_confirm.php` 無頭像時亦補齊 `.ph` 佔位；新增離線測試 `tools/test_avatar_fallback.php`（掛進 CI）與 `tests/test_member_dev.php` 重登覆寫 `avatar_url` 驗證。
+
+### 修正（PR #107，原編 1.33.3）：Search Console 索引錯誤（作者／出版社頁的標準網址、舊網址、空作者頁）
+
+小秘 12/29 盤點 GSC（Asana 母票 1221869054782067、原票 1221826631776389）：「Google 選擇的標準網頁不同」1,716 頁、404 186 頁。
+
+- 作者／出版社／分類頁直接打 `person.php?id=N`（`publisher.php`、`category.php` 同）→ 301 到短網址 `/person/N`（第 2 頁起帶 `?page=N`；出版社變體轉到正規社）。不存在、分頁超界、頁碼不是數字的照舊 404，不轉。nginx 的短網址 rewrite 不會觸發（REQUEST_URI 仍是 `/person/N`），nginx 設定不用改。
+- 首頁只篩一位作者／一家出版社時，canonical 原本指 `person.php?id=N`，跟作者頁自己的 canonical `/person/N` 不同，Google 因此另選標準網頁 → 改指 `/person/N`、`/publisher/N`。首頁「看作者頁」連結同步改短網址。
+- 首頁作者／出版社再加其他篩選（分類、換頁、另一位作者…），例如 `/?publisher=7043&category=37` → `noindex,follow`（組合太多）。
+- 沒有上架書的作者／出版社／分類頁：照常 200 給人看，加 `noindex,follow`（sitemap 本來就只列有書的）。
+- 不做：`/?person=N`、`/?publisher=N` 不 301 —— 作者頁「在搜尋頁篩選全部」按鈕就是這個網址，轉走會回不到篩選頁；改靠 canonical。`login.php?r=` 的 noindex 是刻意的（另票 1221849802838842）。被併掉的書號（book_redirects）本來就不在 sitemap（只列存在且上架的書）。
+- 測試：tools/test_home_seo.js 13 項（舊版 index.html 7 項不過）；tests/test_pp_pages_dev.sh 45 項（舊版 entity_page.php 5 項不過），新增 tests/pp_router.php 讓 php -S 走跟 nginx 一樣的短網址；test_ad_slots_dev.sh、test_nginx_csp_dev.sh 改走短網址並驗 .php 會 301。
 
 ### 修正：以利「2014/4/1」這類月日不補 0 的出版日期解析錯
 
@@ -19,6 +46,17 @@
 - 現在「四碼西元年＋分隔字＋月＋（分隔字＋日）」先照分隔字拆、補 0，再走原本的佔位值、年份當天數防呆。月份不合法只留年、日不合法只留年月，不硬湊；這兩種會記警告，import.php 匯入時印 `[出版日期]` 一行。民國寫法照舊。
 - 所有來源（以利、天恩、浸宣、天道、logos…）都經過同一個 parse_date()，一起受益。
 - tests/test_pubdate.php 加 18 項（舊版跑會失敗 12 項）。
+
+## [1.33.2] - 2026-12-27
+
+### 安全：換台灣聖經網 SSO 驗章公鑰，會員全部重新登入
+
+- 台灣聖經網 SSO 換了新的簽章金鑰，`twsso` 驗章改用新公鑰（新指紋 2481c7c5b3190554）。
+- 會員 session 名稱從 `books_member` 改成 `books_member_r2`（`MEMBER_SESSION_NAME` 常數）：舊 cookie 一律對不到 session，部署後所有會員要重新登入一次。
+- 本版只含換金鑰的兩個修改（cherry-pick 自 PR #98），不含尚未上線的「我的書庫」（M2-2）。
+- session 另記世代標記 `_epoch`（`MEMBER_SESSION_EPOCH`＝2）：沒有或不同的 session 整包清空並換新 id。只改名的話，知道自己舊 session id 的人改用新 cookie 名帶同一個 id 仍是登入狀態（小秘 12/26 每晚自動審查）。
+- tools/sso_rotate_verify.php：換鑰驗收工具，`sig` 改白名單判（只有簽章之後才會出現的 why 才算 pass，壞檔與沒列到的印 unknown），結束碼 0／1／3 跟 sig 一致。
+- tests/test_member_dev.php 9a：新名 cookie 是登入狀態、舊名不是；9b：舊世代 session 檔改帶新 cookie 名也不是登入狀態，舊檔會被刪掉。
 
 ## [1.33.1] - 2026-12-26
 

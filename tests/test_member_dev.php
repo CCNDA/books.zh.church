@@ -75,6 +75,13 @@ $row = db()->query('SELECT COUNT(*) c, MAX(name) n, MAX(avatar_url) a FROM membe
 t('同一人不重複建、暱稱更新', $id4 === $id && (int) $row['c'] === 1 && $row['n'] === '改名了', json_encode($row, JSON_UNESCAPED_UNICODE));
 t('頭像不是 https 不存', $row['a'] === null);
 
+// 5b 同一人再登入帶新 https 頭像：覆寫原本存的 avatar_url（SSO 修好後重登即更新；Asana 1221829411305081）
+$_SESSION['sso_pending_until'] = $now + 600;
+member_handle_callback($mk($claims(['Name' => '改名了', 'Avatar' => 'https://imgr2.taiwanbible.com/avatar/s150-demo.png', 'n' => 31])), 7, $now, $why, $pub);
+$id4b = member_confirm_login((string) ($_SESSION['sso_confirm']['nonce'] ?? ''), $now);
+$row = db()->query('SELECT COUNT(*) c, MAX(avatar_url) a FROM members WHERE sso_id = 900000001')->fetch();
+t('再登入帶新 https 頭像時覆寫 avatar_url', $id4b === $id && (int) $row['c'] === 1 && $row['a'] === 'https://imgr2.taiwanbible.com/avatar/s150-demo.png', json_encode($row, JSON_UNESCAPED_UNICODE));
+
 // 6 登入進行中過期 → 擋
 $_SESSION['sso_pending_until'] = $now - 1;
 $id5 = member_handle_callback($mk($claims(['ID' => 900000002, 'n' => 4])), 7, $now, $why, $pub);
@@ -102,10 +109,10 @@ session_write_close();   // php -S 要讀同一個 session 檔，先放開鎖
 $port = 20000 + random_int(0, 9999);
 $srv = proc_open([PHP_BINARY, '-d', 'session.save_path=' . $sessDir, '-S', "127.0.0.1:{$port}", '-t', dirname(__DIR__) . '/public'],
     [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-$http = function (string $method, string $path, array $post = [], string $cookie = '') use ($port): array {
+$http = function (string $method, string $path, array $post = [], string $cookie = '', string $cookieName = MEMBER_SESSION_NAME) use ($port): array {
     $body = http_build_query($post);
     $req = "{$method} {$path} HTTP/1.0\r\nHost: 127.0.0.1:{$port}\r\nConnection: close\r\n"
-         . ($cookie !== '' ? "Cookie: books_member={$cookie}\r\n" : '')
+         . ($cookie !== '' ? "Cookie: {$cookieName}={$cookie}\r\n" : '')
          . ($method === 'POST' ? "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\n" : '')
          . "\r\n" . ($method === 'POST' ? $body : '');
     $fp = @fsockopen('127.0.0.1', $port, $en, $es, 5);
@@ -117,6 +124,46 @@ $http = function (string $method, string $path, array $post = [], string $cookie
     return [preg_match('#^HTTP/\S+ (\d+)#', $head, $m) ? (int) $m[1] : 0, $head, $b];
 };
 for ($i = 0; $i < 50; $i++) { $fp = @fsockopen('127.0.0.1', $port); if ($fp) { fclose($fp); break; } usleep(100000); }
+// 9a 換金鑰後 session 改名（12/27）：帶舊名 books_member 的 cookie 不是登入狀態，新名才是
+t('session 名稱已改成 books_member_r2', MEMBER_SESSION_NAME === 'books_member_r2');
+[$c, , $b] = $http('GET', '/me.php', [], $sid);
+t('新 cookie 名稱：/me.php 是登入狀態（看得到暱稱「改名了」）', $c === 200 && str_contains($b, '改名了'), (string) $c);
+[$c, , $b] = $http('GET', '/me.php', [], $sid, 'books_member');
+t('舊 cookie 名稱 books_member：/me.php 不是登入狀態（302 去登入）', $c === 302 && !str_contains($b, '改名了'), (string) $c);
+// release/1.33.2-sso 從正式站 8dee757 開，沒有 M2-2 的 /api/me/books；改用短評端點驗 cookie 判斷（api/index.php get_book_reviews）
+$bid = (int) db()->query('SELECT book_id FROM books ORDER BY book_id LIMIT 1')->fetchColumn();
+[$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid);
+t('新 cookie 名稱：/api/books/{id}/reviews 的 me 是登入者（對照）', $c === 200 && str_contains($b, '"member_id"'), "{$bid} {$c}");
+[$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid, 'books_member');
+t('舊 cookie 名稱：/api/books/{id}/reviews 的 me 不是登入者', $c === 200 && !str_contains($b, '"member_id"'), "{$bid} {$c}");
+// 9a-2 我的書庫（M2-2）：真的登入、真的加書。1.33.2 改 cookie 名時書庫端點還寫死舊名，登入的人一直被當成沒登入
+$shelf = function (string $method, string $cookie, ?array $json = null, string $csrf = '') use ($port, $sid, $bid): array {
+    $h = "Cookie: {$cookie}={$sid}\r\nContent-Type: application/json\r\n" . ($csrf !== '' ? "X-CSRF-Token: {$csrf}\r\n" : '');
+    $ctx = stream_context_create(['http' => ['method' => $method, 'header' => $h, 'content' => $json === null ? '' : json_encode($json), 'ignore_errors' => true]]);
+    $r = json_decode((string) file_get_contents("http://127.0.0.1:{$port}/api/me/books/{$bid}", false, $ctx), true);
+    return is_array($r) ? $r : [];
+};
+$r = $shelf('GET', MEMBER_SESSION_NAME); $tok9 = (string) ($r['data']['csrf'] ?? '');
+t('書庫：登入的人問狀態 → login=true、有 CSRF、還沒加', ($r['data']['login'] ?? null) === true && strlen($tok9) === 64 && $r['data']['state'] === null);
+$r = $shelf('GET', 'books_member');
+t('書庫：舊 cookie 名稱 → login=false', ($r['data']['login'] ?? null) === false);
+$r = $shelf('PUT', MEMBER_SESSION_NAME, ['state' => 'want']);
+t('書庫：沒帶 CSRF 不能加', ($r['error']['code'] ?? '') === 'csrf_invalid', json_encode($r));
+$r = $shelf('PUT', MEMBER_SESSION_NAME, ['state' => 'want'], $tok9);
+t('書庫：標成想讀 → 存進去', ($r['data']['state'] ?? '') === 'want' && ($shelf('GET', MEMBER_SESSION_NAME)['data']['state'] ?? '') === 'want', json_encode($r));
+$shelf('DELETE', MEMBER_SESSION_NAME, null, $tok9);
+$r = $shelf('GET', MEMBER_SESSION_NAME);
+t('書庫：移出 → 回到沒加', ($r['data']['login'] ?? null) === true && array_key_exists('state', $r['data']) && $r['data']['state'] === null);
+// 9b 知道自己舊 sid 的人改用新 cookie 名：舊世代的 session 檔（沒有 _epoch）要被作廢，不是登入狀態（小秘 12/26 自動審查【高】）
+$oldSid = 'old' . bin2hex(random_bytes(8));
+file_put_contents("{$sessDir}/sess_{$oldSid}", 'member_id|i:' . (int) $id . ';csrf|s:64:"' . str_repeat('a', 64) . '";');
+[$c, , $b] = $http('GET', '/me.php', [], $oldSid);
+t('舊世代 session 檔＋新 cookie 名：/me.php 不是登入狀態（302 去登入）', $c === 302 && !str_contains($b, '改名了'), (string) $c);
+t('舊世代 session 檔被刪掉（換新 id）', !is_file("{$sessDir}/sess_{$oldSid}"));
+$oldSid2 = 'old' . bin2hex(random_bytes(8));
+file_put_contents("{$sessDir}/sess_{$oldSid2}", 'member_id|i:' . (int) $id . ';');
+[$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $oldSid2);
+t('舊世代 session 檔＋新 cookie 名：/api/books/{id}/reviews 的 me 不是登入者', $c === 200 && !str_contains($b, '"member_id"'), "{$bid} {$c}");
 [$c, $h] = $http('GET', '/login_confirm.php');
 t("確認頁自己送 CSP frame-ancestors 'none'（不靠 nginx）", (bool) preg_match("#^Content-Security-Policy:.*frame-ancestors 'none'#mi", $h), "{$c} {$h}");
 t('確認頁自己送 X-Frame-Options: DENY', (bool) preg_match('#^X-Frame-Options:\s*DENY\s*$#mi', $h), "{$c}");

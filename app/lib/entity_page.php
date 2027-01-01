@@ -89,6 +89,18 @@ function render_entity_page(string $type): void
     $nextUrl = ($ok && $pg['next_page'] !== null) ? entity_list_url($self, $canonId, $pg['next_page']) : null;
     $listUrl = '/?' . $self . '=' . $canonId;
 
+    // 2026-12-29 小芯（Asana 1221869054782067，GSC「Google 選擇的標準網頁不同」1,716 頁、person.php 404 186 頁）：
+    // 直接打 person.php 帶 id（舊網址、外部連結）→ 301 到短網址 /person/N（第 2 頁起帶 ?page=N）。
+    // nginx 把 /person/N rewrite 成 person.php，REQUEST_URI 仍是 /person/N，所以只有直接打 .php 的會轉。
+    // 找不到、分頁超界、頁碼不是數字的照舊 404（不轉，免得把不存在的網址轉成 200）。
+    $reqPath = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+    if ($ok && str_ends_with($reqPath, '.php')) {
+        header('Location: ' . $url, true, 301);
+        return;
+    }
+    // 沒有上架書的作者／出版社／分類頁：內容只有名字，Google 判成重複頁；照常回 200 給人看，但不要收錄（sitemap 本來就不列）
+    $thin = $ok && (int) $d['book_count'] === 0;
+
     if ($d) {
         $name = (string) $d['name'];
     } elseif ($dbError) {
@@ -157,6 +169,8 @@ function render_entity_page(string $type): void
 <meta name="twitter:card" content="summary">
 <?php if ($ok): ?>
 <link rel="canonical" href="<?= ent_e($url) ?>">
+<?php if ($thin): ?><meta name="robots" content="noindex,follow">
+<?php endif; ?>
 <?php if ($prevUrl !== null): ?><link rel="prev" href="<?= ent_e($prevUrl) ?>"><?php endif; ?>
 <?php if ($nextUrl !== null): ?><link rel="next" href="<?= ent_e($nextUrl) ?>"><?php endif; ?>
 <?php else: ?>

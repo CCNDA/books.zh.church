@@ -803,7 +803,7 @@ function get_book_reviews(int $bookId): never
 
     // 僅在已有會員 session cookie 時讀取登入狀態，避免匿名訪客被動產生 session cookie
     $me = null;
-    if (isset($_COOKIE['books_member'])) {
+    if (isset($_COOKIE[MEMBER_SESSION_NAME])) {
         $m = member_current();
         if ($m) {
             $me = [
@@ -1000,7 +1000,7 @@ function get_me_book(int $bookId): never
 {
     header_remove('Access-Control-Allow-Origin');
     header('Cache-Control: no-store');
-    if (!isset($_COOKIE['books_member'])) {
+    if (!isset($_COOKIE[MEMBER_SESSION_NAME])) {
         json_data(['login' => false, 'state' => null]);
     }
     $m = member_current();
