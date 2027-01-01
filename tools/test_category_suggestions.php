@@ -186,6 +186,76 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         }
     }
     check($hitLimit, '超過每小時上限（' . CAT_SUGGEST_HOURLY_LIMIT . ' 筆）觸發 rate_limited');
+
+    // 合併重複書搬移測試（含同會員雙 pending 衝突、單方 pending、既有歷史列、刪副檔外鍵通過）
+    $pdo->exec("
+        INSERT INTO books (book_id, title, author, category_id, is_published) VALUES
+          (300, '合併主檔書', '作者丁', 1, 1),
+          (301, '合併副檔書', '作者丁', 1, 1);
+        INSERT INTO members (member_id, sso_id, name) VALUES
+          (12, 1003, '會員丙'),
+          (13, 1004, '會員丁');
+    ");
+    // 會員丙：主檔 #300 與副檔 #301 皆有待審（合併時副檔應先結案成 rejected + pending_flag=NULL 再搬）
+    $mPrim = cat_suggest_submit($pdo, 300, 12, 2, '主檔建議職場');
+    $mDup  = cat_suggest_submit($pdo, 301, 12, 3, '副檔建議靈修');
+    // 會員丁：只有副檔 #301 有待審（合併後應維持 pending 並搬到主檔 #300）
+    $mOnlyDup = cat_suggest_submit($pdo, 301, 13, 2, '僅副檔待審');
+    // 會員丙：副檔 #301 另有一筆已結案歷史紀錄（pending_flag=NULL，應直接隨搬移保留）
+    $pdo->exec(
+        "INSERT INTO category_suggestions
+            (book_id, member_id, current_category_id, suggested_category_id, reason, status, pending_flag, reviewed_by, reviewed_at, review_note, created_at)
+         VALUES (301, 12, 1, 2, '先前歷史建議', 'rejected', NULL, 'admin@ccnda.org', datetime('now', '+8 hours'), '先前已駁回', datetime('now', '+8 hours'))"
+    );
+    $histId = (int) $pdo->lastInsertId();
+    check($mPrim['ok'] && $mDup['ok'] && $mOnlyDup['ok'], '重複書合併測試前置建議建立成功');
+
+    // 陰性對照：搬移前直接刪副檔書應撞外鍵失敗
+    $fkBlocked = false;
+    try {
+        $pdo->exec('DELETE FROM books WHERE book_id = 301');
+    } catch (PDOException $e) {
+        $fkBlocked = true;
+    }
+    check($fkBlocked, '未搬移前刪除副檔書會被 fk_cs_book 攔截');
+
+    // 執行合併搬移並刪除副檔書
+    $movedCnt = cat_suggest_merge_book($pdo, 300, 301);
+    check($movedCnt === 3, 'cat_suggest_merge_book 回傳搬移筆數為 3');
+
+    $delOk = false;
+    try {
+        $pdo->exec('DELETE FROM books WHERE book_id = 301');
+        $delOk = true;
+    } catch (PDOException $e) {
+        $delOk = false;
+    }
+    check($delOk, '搬移後刪除副檔書 #301 成功通過外鍵檢查');
+
+    $leftDup = (int) $pdo->query('SELECT COUNT(*) FROM category_suggestions WHERE book_id = 301')->fetchColumn();
+    check($leftDup === 0, '副檔書 #301 已無殘留分類建議列');
+
+    $rowPrim = $pdo->query('SELECT book_id, status, pending_flag FROM category_suggestions WHERE suggestion_id = ' . (int) $mPrim['suggestion_id'])->fetch(PDO::FETCH_ASSOC);
+    check((int) $rowPrim['book_id'] === 300 && $rowPrim['status'] === 'pending' && (int) $rowPrim['pending_flag'] === 1, '主檔原待審建議維持 pending');
+
+    $rowDupClosed = $pdo->query('SELECT book_id, status, pending_flag, reviewed_by, review_note FROM category_suggestions WHERE suggestion_id = ' . (int) $mDup['suggestion_id'])->fetch(PDO::FETCH_ASSOC);
+    check(
+        (int) $rowDupClosed['book_id'] === 300
+        && $rowDupClosed['status'] === 'rejected'
+        && $rowDupClosed['pending_flag'] === null
+        && $rowDupClosed['reviewed_by'] === 'system:merge'
+        && str_contains((string) $rowDupClosed['review_note'], '重複書合併'),
+        '同會員衝突的副檔待審已先結案為 rejected、清空 pending_flag 並標註重複書合併後搬至主檔'
+    );
+
+    $rowOnlyDup = $pdo->query('SELECT book_id, status, pending_flag FROM category_suggestions WHERE suggestion_id = ' . (int) $mOnlyDup['suggestion_id'])->fetch(PDO::FETCH_ASSOC);
+    check((int) $rowOnlyDup['book_id'] === 300 && $rowOnlyDup['status'] === 'pending' && (int) $rowOnlyDup['pending_flag'] === 1, '僅副檔有待審的會員建議維持 pending 並搬至主檔');
+
+    $rowHist = $pdo->query('SELECT book_id, status, pending_flag, review_note FROM category_suggestions WHERE suggestion_id = ' . $histId)->fetch(PDO::FETCH_ASSOC);
+    check((int) $rowHist['book_id'] === 300 && $rowHist['status'] === 'rejected' && $rowHist['pending_flag'] === null && $rowHist['review_note'] === '先前已駁回', '副檔歷史已結案紀錄完整搬至主檔且不改動原審核備註');
+
+    // 邊界：同書號或無效書號不動作
+    check(cat_suggest_merge_book($pdo, 300, 300) === 0 && cat_suggest_merge_book($pdo, 0, 300) === 0, '同書號或無效書號呼叫 cat_suggest_merge_book 安全回傳 0');
 }
 
 echo "3. 靜態安全守衛檢查\n";
@@ -205,6 +275,12 @@ check(str_contains($apiSrc, 'category-suggestion') && str_contains($apiSrc, 'cat
 
 $bookSrc = (string) file_get_contents($root . '/public/book.php');
 check(str_contains($bookSrc, "asset_url('/assets/category_suggest.js')"), 'book.php 以 asset_url() 載入 category_suggest.js');
+
+$mergeSrc = (string) file_get_contents($root . '/tools/merge_duplicate_books.php');
+check(
+    str_contains($mergeSrc, 'cat_suggest_table_exists(') && str_contains($mergeSrc, 'cat_suggest_merge_book('),
+    'tools/merge_duplicate_books.php 具表存在檢查並於刪副檔前呼叫 cat_suggest_merge_book()'
+);
 
 echo "\n通過 {$pass}、失敗 {$fail}\n";
 exit($fail === 0 ? 0 : 1);

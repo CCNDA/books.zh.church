@@ -382,3 +382,59 @@ function cat_suggest_admin_action(
         throw $e;
     }
 }
+
+/**
+ * 合併重複書時搬移副檔的分類修改建議到主檔（供 tools/merge_duplicate_books.php 在刪副檔前呼叫）。
+ * 同一會員兩本皆有待審（pending_flag IS NOT NULL）時，先把副檔那筆結案成 rejected、pending_flag = NULL、
+ * 備註「重複書合併」，避免撞 uq_cs_book_member_pending 唯一鍵，再整批改指主檔 book_id，避免刪副檔撞 fk_cs_book。
+ * 不自行開交易（由呼叫端 merge_duplicate_books.php 的交易包住）。
+ *
+ * @return int 搬移至主檔的建議筆數（含已先結案的衝突列）
+ */
+function cat_suggest_merge_book(PDO $pdo, int $primaryBookId, int $dupBookId): int
+{
+    if ($primaryBookId <= 0 || $dupBookId <= 0 || $primaryBookId === $dupBookId) {
+        return 0;
+    }
+
+    $stDup = $pdo->prepare(
+        'SELECT suggestion_id, member_id FROM category_suggestions WHERE book_id = ? AND pending_flag IS NOT NULL'
+    );
+    $stDup->execute([$dupBookId]);
+    $dupPending = $stDup->fetchAll(PDO::FETCH_ASSOC);
+
+    if ($dupPending !== []) {
+        $stPrim = $pdo->prepare(
+            'SELECT DISTINCT member_id FROM category_suggestions WHERE book_id = ? AND pending_flag IS NOT NULL'
+        );
+        $stPrim->execute([$primaryBookId]);
+        $primMembers = array_map('intval', $stPrim->fetchAll(PDO::FETCH_COLUMN));
+
+        if ($primMembers !== []) {
+            $primSet = array_fill_keys($primMembers, true);
+            $conflictIds = [];
+            foreach ($dupPending as $row) {
+                if (isset($primSet[(int) $row['member_id']])) {
+                    $conflictIds[] = (int) $row['suggestion_id'];
+                }
+            }
+            if ($conflictIds !== []) {
+                cat_suggest_tz($pdo);
+                $nowSql = cat_suggest_now_sql($pdo);
+                $mergeNote = mb_substr("重複書合併（併入 #{$primaryBookId}，主檔已有待審建議）", 0, CAT_SUGGEST_NOTE_MAX, 'UTF-8');
+                $stClose = $pdo->prepare(
+                    "UPDATE category_suggestions
+                        SET status = 'rejected', pending_flag = NULL, reviewed_by = 'system:merge', reviewed_at = {$nowSql}, review_note = ?
+                      WHERE suggestion_id = ? AND pending_flag IS NOT NULL"
+                );
+                foreach ($conflictIds as $cid) {
+                    $stClose->execute([$mergeNote, $cid]);
+                }
+            }
+        }
+    }
+
+    $stMove = $pdo->prepare('UPDATE category_suggestions SET book_id = ? WHERE book_id = ?');
+    $stMove->execute([$primaryBookId, $dupBookId]);
+    return $stMove->rowCount();
+}

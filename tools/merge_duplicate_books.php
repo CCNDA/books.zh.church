@@ -202,6 +202,9 @@ if ($hasCatLocks) {
 // 會員書庫（M2-2；Asana 1218125899197458）：合併重複書時把 member_books 搬到主檔（同一會員兩本都有時留 updated_at 較新者）；表未建時略過
 require_once dirname(__DIR__) . '/app/lib/shelves.php';
 $hasMemberBooks = shelf_table_exists($pdo, 'member_books');
+// 會員建議分類修改（Asana 1219954691392791）：合併重複書時把 category_suggestions 搬到主檔（同一會員兩本皆待審時先結案副檔再搬），避免刪副檔撞 fk_cs_book；表未建時略過
+require_once dirname(__DIR__) . '/app/lib/category_suggestions.php';
+$hasCatSuggestions = cat_suggest_table_exists($pdo, 'category_suggestions');
 // 轉址表不在就不合併:併了卻沒記轉址,舊網址會變 404(先跑 database/migrations/2026-10-20_book_redirects.sql)
 if (!$pdo->query("SHOW TABLES LIKE 'book_redirects'")->fetchColumn()) {
     fwrite(STDERR, "找不到 book_redirects 表,先跑 database/migrations/2026-10-20_book_redirects.sql 再合併\n"); exit(1);
@@ -270,6 +273,9 @@ foreach ($plans as [$p, $dups]) {
         }
         if ($hasMemberBooks) {
             shelf_merge_book($pdo, (int) $p['book_id'], $d);
+        }
+        if ($hasCatSuggestions) {
+            cat_suggest_merge_book($pdo, (int) $p['book_id'], $d);
         }
         $stDelBook->execute([':id' => $d]);   // 殘餘撞鍵列由 FK CASCADE 清掉
         $stRedirFlat->execute([':p' => (int) $p['book_id'], ':d' => $d]);
