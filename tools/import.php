@@ -470,10 +470,12 @@ foreach ($pdo->query("SELECT source_url FROM editions WHERE source_url IS NOT NU
     $doneUrls[$r['source_url']] = true;
 }
 // 同一家店同一本書兩個網址的來源（DEDUP_EDITION_SOURCES）：已有的貨號、已有的「ISBN＋紙本電子＋繁簡」
+// 電子書看購書鈕的名稱，不能只看價格：沒標價的商品不會有價格列（小鹿 2027-01-02）
 $edStores = $edKeys = [];
 if (in_array($source, DEDUP_EDITION_SOURCES, true)) {
     $st = $pdo->prepare("SELECT i.edition_id, i.id_type, i.id_value,
-               EXISTS(SELECT 1 FROM formats_prices f WHERE f.edition_id = e.edition_id AND f.media_type = 'ebook') eb,
+               (EXISTS(SELECT 1 FROM links l WHERE l.edition_id = e.edition_id AND l.platform LIKE '%(電子書)%')
+                OR EXISTS(SELECT 1 FROM formats_prices f WHERE f.edition_id = e.edition_id AND f.media_type = 'ebook')) eb,
                EXISTS(SELECT 1 FROM links l WHERE l.edition_id = e.edition_id AND l.platform LIKE '%(簡體)%') hs
           FROM editions e JOIN identifiers i ON i.edition_id = e.edition_id
          WHERE e.source = :s AND i.id_type IN ('STORE', 'ISBN13')");
