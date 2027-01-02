@@ -37,6 +37,8 @@ jobs:
         run: php tools/test_template_href.php
       - name: 手機版書卡不撐出橫向捲動
         run: php tools/test_card_overflow.php
+      - name: 重複書合併工具參數守門（沒帶 --dry-run／--commit 就拒絕）
+        run: php tools/test_merge_tool_args.php
       - name: 首頁 canonical／robots 規則（seoSync）
         run: node tools/test_home_seo.js
       - name: 書目頁前端購書鈕、延伸連結只出 http／https 網址（safeUrl）

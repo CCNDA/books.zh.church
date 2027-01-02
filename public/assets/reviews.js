@@ -370,6 +370,13 @@
             btn.setAttribute("aria-pressed", rd.helpful ? "true" : "false");
             btn.textContent = "👍 實用（" + rd.helpful_cnt + "）";
             if (im) im.textContent = "";
+            // 也寫回 state：之後打開檢舉表單會用 state 重畫卡片，沒寫回就會變回按之前的數字
+            (state.data.items || []).forEach(function (it) {
+              if (String(it.review_id) === String(rid)) {
+                it.helpful_by_me = !!rd.helpful;
+                it.helpful_cnt = rd.helpful_cnt;
+              }
+            });
           }
         }).catch(function () {
           btn.disabled = false;

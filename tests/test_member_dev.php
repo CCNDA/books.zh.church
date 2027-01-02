@@ -131,7 +131,7 @@ t('新 cookie 名稱：/me.php 是登入狀態（看得到暱稱「改名了」�
 [$c, , $b] = $http('GET', '/me.php', [], $sid, 'books_member');
 t('舊 cookie 名稱 books_member：/me.php 不是登入狀態（302 去登入）', $c === 302 && !str_contains($b, '改名了'), (string) $c);
 // release/1.33.2-sso 從正式站 8dee757 開，沒有 M2-2 的 /api/me/books；改用短評端點驗 cookie 判斷（api/index.php get_book_reviews）
-$bid = (int) db()->query('SELECT book_id FROM books ORDER BY book_id LIMIT 1')->fetchColumn();
+$bid = (int) db()->query('SELECT book_id FROM books WHERE is_published = 1 ORDER BY book_id LIMIT 1')->fetchColumn();
 [$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid);
 t('新 cookie 名稱：/api/books/{id}/reviews 的 me 是登入者（對照）', $c === 200 && str_contains($b, '"member_id"'), "{$bid} {$c}");
 [$c, , $b] = $http('GET', "/api/books/{$bid}/reviews", [], $sid, 'books_member');
