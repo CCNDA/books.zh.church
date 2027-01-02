@@ -16,7 +16,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'      # 正式站是 8.3，語法以它為準
-          extensions: mbstring, pdo_mysql, intl   # intl：test_lib_person 重算簡體姓氏表比對
+          extensions: mbstring, pdo_mysql, pdo_sqlite, intl   # intl：test_lib_person 重算簡體姓氏表比對；pdo_sqlite：test_popular_books 離線單測
           coverage: none
       - name: PHP 語法（php -l）
         run: git ls-files -z '*.php' | xargs -0 -r -n1 php -l > /dev/null
@@ -67,8 +67,59 @@ jobs:
           python3 tools/test_source_list.py
       - name: 匯入器不得寫 persons.name_en（不連資料庫）
         run: python3 tools/test_no_name_en_write.py
+      - name: 本月熱門 API 三段式查詢與短快取規則（不連資料庫）
+        run: php tools/test_popular_books.php
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
         # 不用 gitleaks-action：組織 repo 要授權碼；直接跑官方映像，掃目前的檔案。誤報寫在 .gitleaksignore
         run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.21.2 dir /repo --redact --no-banner
+
+  mariadb-tests:
+    name: 隔離 MariaDB 10.11 實跑（本月熱門新舊 SQL 逐欄比對／跨月／下架／防誤連）
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_ephemeral_test_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, pdo_sqlite
+          coverage: none
+      - name: 本月熱門隔離 MariaDB 10.11 實跑（正式庫 v_book_list＋book_clicks 定義、新舊查詢逐欄比對、EXPLAIN）
+        env:
+          POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL: '1'
+          POPULAR_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;charset=utf8mb4'
+          POPULAR_TEST_MYSQL_USER: 'root'
+          POPULAR_TEST_MYSQL_PASS: 'ci_ephemeral_test_only'
+        run: php tools/test_popular_books.php
+      - name: CLI 端對端防誤連反證（缺授權旗標、帶 dbname、連遠端主機一律拒跑）
+        run: |
+          set +e
+          POPULAR_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=3306;charset=utf8mb4' \
+            php tools/test_popular_books.php >/dev/null 2>&1
+          RC_NO_FLAG=$?
+          POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL='1' \
+            POPULAR_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=3306;dbname=books;charset=utf8mb4' \
+            php tools/test_popular_books.php >/dev/null 2>&1
+          RC_DBNAME=$?
+          POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL='1' \
+            POPULAR_TEST_MYSQL_DSN='mysql:host=10.0.0.5;port=3306;charset=utf8mb4' \
+            php tools/test_popular_books.php >/dev/null 2>&1
+          RC_REMOTE=$?
+          set -e
+          echo "RC_NO_FLAG=$RC_NO_FLAG RC_DBNAME=$RC_DBNAME RC_REMOTE=$RC_REMOTE"
+          test "$RC_NO_FLAG" -ne 0
+          test "$RC_DBNAME" -ne 0
+          test "$RC_REMOTE" -ne 0

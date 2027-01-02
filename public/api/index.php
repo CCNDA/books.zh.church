@@ -21,6 +21,7 @@ require dirname(__DIR__, 2) . '/app/lib/release.php';
 require dirname(__DIR__, 2) . '/app/lib/book_detail.php';
 require dirname(__DIR__, 2) . '/app/lib/entity_detail.php'; // 作者頁／出版社頁資料
 require dirname(__DIR__, 2) . '/app/lib/lang_group.php';   // LANG_GROUPS（語言篩選）
+require dirname(__DIR__, 2) . '/app/lib/popular_books.php'; // 本月熱門三段式查詢與短快取
 require_once dirname(__DIR__, 2) . '/app/lib/member.php';       // M2-1 會員登入與 CSRF
 require_once dirname(__DIR__, 2) . '/app/lib/shelves.php';      // M2-2 我的書庫
 require_once dirname(__DIR__, 2) . '/app/lib/reviews.php';      // M2-3 評分與短評
@@ -713,23 +714,25 @@ function get_books_latest(): never
 /** 本月熱門:當月(本月 1 日起)點擊數排序;無資料回空陣列,前端自行隱藏區塊 */
 function get_books_popular(): never
 {
-    $limit = min(20, max(1, (int) ($_GET['limit'] ?? 6)));
-    $stmt = db()->prepare(
-        "SELECT v.book_id, v.title, v.subtitle, v.author, v.translator, v.publisher,
-                v.publish_date, v.cover_url, v.summary_short, v.summary, v.category_id,
-                c.name AS category_name, COUNT(k.click_id) AS click_count
-         FROM book_clicks k
-         JOIN v_book_list v ON v.book_id = k.book_id AND v.is_published = 1
-         LEFT JOIN categories c ON c.category_id = v.category_id
-         WHERE k.clicked_at >= DATE_FORMAT(NOW(), '%Y-%m-01')
-         GROUP BY v.book_id, v.title, v.subtitle, v.author, v.translator, v.publisher,
-                  v.publish_date, v.cover_url, v.summary_short, v.summary, v.category_id, c.name
-         ORDER BY click_count DESC, v.book_id DESC
-         LIMIT :limit"
+    $limit = popular_books_clamp_limit((int) ($_GET['limit'] ?? 6));
+    $pdo = db();
+    // 查詢月界與快取 ym／now 統一取自同一筆資料庫 NOW()，避免 PHP 與 DB 時區不同造成跨月殘留舊榜
+    $clock = popular_books_db_clock($pdo);
+    $fp = popular_books_db_fingerprint(app_config()['db'] ?? []);
+    $cachePath = popular_books_cache_path($limit, $fp);
+    $items = popular_books_cached(
+        $limit,
+        static fn(int $n): array => finish_cards(popular_books_query($pdo, $n, $clock['month_start'])),
+        [
+            'cache_path' => $cachePath,
+            'now'        => $clock['now'],
+            'ym'         => $clock['ym'],
+            'ttl'        => POPULAR_CACHE_TTL,
+        ]
     );
-    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
-    $stmt->execute();
-    json_data(finish_cards($stmt->fetchAll()));
+    // 僅保留伺服器端 5 分鐘快取，關閉瀏覽器／共用快取避免疊加成 10 分鐘或跨月殘留舊榜
+    header('Cache-Control: no-store');
+    json_data($items);
 }
 
 /** 點擊回報(sendBeacon 友善:body 為 JSON 字串;失敗一律靜默) */
