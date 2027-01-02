@@ -22,17 +22,22 @@ declare(strict_types=1);
  *   (同來源鍵以主檔為準,重複來源的副檔原始紀錄存為「{source}_dup{id}」,
  *   不丟任何資料);最後刪副檔書列。
  *
- * 用法(主機 CLI):
+ * 用法(主機 CLI;--dry-run 與 --commit 一定要擇一,2026-12-27 起):
  *   php tools/merge_duplicate_books.php --dry-run          # 只列清單與統計
  *   php tools/merge_duplicate_books.php --dry-run --full   # dry-run 並列出每一組
- *   php tools/merge_duplicate_books.php                    # 寫入
- *   php tools/merge_duplicate_books.php --limit=50         # 只處理前 50 組
+ *   php tools/merge_duplicate_books.php --commit           # 寫入
+ *   php tools/merge_duplicate_books.php --commit --limit=50  # 只處理前 50 組
+ *
+ * ★ 2026-12-27 修(Asana 1221359930458792 事故):原本沒帶 --dry-run 就直接寫入,
+ *   未知參數也照跑 —— 有人在正式機打 --help 想看用法,結果整庫自動合併 68 組。
+ *   現在:參數在連資料庫之前檢查;沒帶 --dry-run／--commit、兩個都帶、
+ *   或出現任何不認得的參數(含 --help、-h)→ 印用法、exit 2,不連資料庫。
  *
  * 2026-09-14 新增 --pairs 模式(依人工複核過的配對清單合併):
  *   php tools/find_akow_duplicates.php                     # 產 review TSV
  *   (熊哥在 TSV 第一欄填「併入」或「不併」)
  *   php tools/merge_duplicate_books.php --pairs=crawler/data/akow_dup_review.tsv --dry-run
- *   php tools/merge_duplicate_books.php --pairs=crawler/data/akow_dup_review.tsv
+ *   php tools/merge_duplicate_books.php --pairs=crawler/data/akow_dup_review.tsv --commit
  *   併的方向固定「新書 → 既有書」;只認明確填「併入」的列,空白與「不併」一律跳過。
  */
 
@@ -40,13 +45,42 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit("CLI only\n");
 }
+
+/** 解析參數(2026-12-27):只認下列寫法,其餘一律拒絕。回傳 [選項, 錯誤訊息|null]。
+ *  刻意不用 getopt():getopt 會默默忽略不認得的參數(--help 就是這樣被吃掉的)。 */
+function merge_parse_args(array $args): array
+{
+    $o = ['dry' => false, 'commit' => false, 'full' => false, 'limit' => 0, 'pairs' => ''];
+    foreach ($args as $a) {
+        if ($a === '--dry-run')     { $o['dry'] = true; continue; }
+        if ($a === '--commit')      { $o['commit'] = true; continue; }
+        if ($a === '--full')        { $o['full'] = true; continue; }
+        if (preg_match('/^--limit=([0-9]+)$/', $a, $m)) { $o['limit'] = (int) $m[1]; continue; }
+        if (preg_match('/^--pairs=(.+)$/s', $a, $m))    { $o['pairs'] = $m[1]; continue; }
+        return [$o, "不認得的參數:{$a}"];
+    }
+    if ($o['dry'] && $o['commit']) return [$o, '--dry-run 和 --commit 不能同時給'];
+    if (!$o['dry'] && !$o['commit']) return [$o, '一定要明確給 --dry-run(只看)或 --commit(寫入)'];
+    return [$o, null];
+}
+
+[$o, $argErr] = merge_parse_args(array_slice($argv, 1));
+if ($argErr !== null) {
+    fwrite(STDERR, $argErr . "\n\n"
+        . "用法:\n"
+        . "  php tools/merge_duplicate_books.php --dry-run [--full] [--limit=N]   只列清單,不寫入\n"
+        . "  php tools/merge_duplicate_books.php --commit [--limit=N]             寫入正式合併\n"
+        . "  php tools/merge_duplicate_books.php --pairs=FILE --dry-run|--commit   依人工複核清單\n"
+        . "沒帶 --dry-run／--commit、或有不認得的參數(含 --help)都會拒絕,不連資料庫。\n");
+    exit(2);
+}
+
 require dirname(__DIR__) . '/app/lib/db.php';
 
-$opt   = getopt('', ['dry-run', 'full', 'limit::', 'pairs::']);
-$dry   = array_key_exists('dry-run', $opt);
-$full  = array_key_exists('full', $opt);
-$limit = (int) ($opt['limit'] ?? 0);
-$pairs = (string) ($opt['pairs'] ?? '');   // 人工複核過的配對清單(見下)
+$dry   = $o['dry'];        // 與 --commit 互斥且必擇一,所以 !$dry 就是明確給了 --commit
+$full  = $o['full'];
+$limit = $o['limit'];
+$pairs = $o['pairs'];      // 人工複核過的配對清單(見下)
 
 /** 正規化:去空白+標點符號、轉小寫(2026-08-03 修:「某確類：…」與「某確類--…」
  *  等標點變體視為同名;誤合風險由「作者相同+多 ISBN 不合併」規則守住) */
@@ -112,7 +146,7 @@ if ($pairs !== '') {
                . ($p['isbn13'] ? ',isbn ' . $p['isbn13'] : ',無 isbn') . ")"
                . " ← 併入 {$d[0]['book_id']}「{$d[0]['title']}」({$d[0]['source']})\n";
         }
-        echo "[dry-run 未寫入] 確認方向正確後拿掉 --dry-run 執行。\n";
+        echo "[dry-run 未寫入] 確認方向正確後把 --dry-run 換成 --commit 執行。\n";
         exit;
     }
     // ★ 2026-09-14 修:goto 會跳過自動分組區塊裡的 $stats 初始化,
@@ -171,7 +205,7 @@ if ($dry) {
               . implode(',', array_column($dups, 'book_id')) . " [$srcs]";
         if ($full || $stats['groups'] <= 60) echo $line . "\n";
     }
-    echo "[dry-run 未寫入] 確認清單合理後拿掉 --dry-run 執行;完整逐組清單加 --full。\n";
+    echo "[dry-run 未寫入] 確認清單合理後把 --dry-run 換成 --commit 執行;完整逐組清單加 --full。\n";
     exit;
 }
 

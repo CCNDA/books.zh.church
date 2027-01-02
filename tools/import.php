@@ -30,6 +30,7 @@ declare(strict_types=1);
  *
  * cciusa(休士頓證主,美國,2026-12-24):WooCommerce Store API,爬蟲依 pid 去重(一個商品一列),
  * 簡體書已在爬蟲端轉繁、原文存 hans;購書連結標「休士頓證主」,簡體書標「休士頓證主(簡體)」(HANS_TAG_SOURCES)。
+ *   官網分類「電子書」的記 ebook、標「(電子書)」;同一家店同一本書兩個網址不重複開版本(DEDUP_EDITION_SOURCES,2027-01-02)。
  * 第一次正式匯入加 --isbn-only:無 ISBN 的先不匯(小霏 12/24;202 本只能模糊比對)。
  * 每日排程先不加(同 tecman):正式庫第一次全量匯入、數字核過之後,再決定要不要進 crawler/daily_new.sh。
  *
@@ -135,10 +136,12 @@ const NO_BUY_SOURCES = ['btproduct'];
  */
 const ISBN_NOT_UNIQUE_SOURCES = ['akow'];
 
-$opt    = getopt('', ['file:', 'source:', 'limit::', 'dry-run', 'fuzzy-all', 'isbn-only']);
+$opt    = getopt('', ['file:', 'source:', 'limit::', 'dry-run', 'fuzzy-all', 'isbn-only', 'allow-same-isbn:']);
 // --isbn-only：沒有 ISBN 的紀錄整筆不匯（記「無 ISBN 不匯」）。2026-12-24 小霏：cciusa 第一次正式匯入
 //   無 ISBN 的 202 本只能靠模糊比對、誤判風險最高，先只匯有 ISBN 的；之後要匯再拿掉這個選項重跑。
 $isbnOnly = array_key_exists('isbn-only', $opt);
+// --allow-same-isbn=貨號,貨號：人看過、確定跟站上同 ISBN 的版本不是同一本（DEDUP_EDITION_SOURCES 用）
+$allowSameIsbn = array_values(array_filter(array_map('trim', explode(',', (string) ($opt['allow-same-isbn'] ?? '')))));
 // --fuzzy-all：dry-run 時列出「全部」模糊比對命中（預設只列 30 筆樣本）。
 //   2026-10-12 海天書樓：沒有 ISBN、熊哥選「寬鬆比對，比到的先給我看過再合併」→ 要完整清單給人核對，不能只看樣本。
 $fuzzyCap = array_key_exists('fuzzy-all', $opt) ? PHP_INT_MAX : 30;
@@ -466,6 +469,22 @@ $doneUrls = [];
 foreach ($pdo->query("SELECT source_url FROM editions WHERE source_url IS NOT NULL") as $r) {
     $doneUrls[$r['source_url']] = true;
 }
+// 同一家店同一本書兩個網址的來源（DEDUP_EDITION_SOURCES）：已有的貨號、已有的「ISBN＋紙本電子＋繁簡」
+// 電子書看購書鈕的名稱，不能只看價格：沒標價的商品不會有價格列（小鹿 2027-01-02）
+$edStores = $edKeys = [];
+if (in_array($source, DEDUP_EDITION_SOURCES, true)) {
+    $st = $pdo->prepare("SELECT i.edition_id, i.id_type, i.id_value,
+               (EXISTS(SELECT 1 FROM links l WHERE l.edition_id = e.edition_id AND l.platform LIKE '%(電子書)%')
+                OR EXISTS(SELECT 1 FROM formats_prices f WHERE f.edition_id = e.edition_id AND f.media_type = 'ebook')) eb,
+               EXISTS(SELECT 1 FROM links l WHERE l.edition_id = e.edition_id AND l.platform LIKE '%(簡體)%') hs
+          FROM editions e JOIN identifiers i ON i.edition_id = e.edition_id
+         WHERE e.source = :s AND i.id_type IN ('STORE', 'ISBN13')");
+    $st->execute([':s' => $source]);
+    foreach ($st as $r) {
+        if ($r['id_type'] === 'STORE') $edStores[$r['id_value']] = (int) $r['edition_id'];
+        else $edKeys[imp_edition_key($r['id_value'], (bool) $r['eb'], (bool) $r['hs'])] = (int) $r['edition_id'];
+    }
+}
 $isbnMap = [];
 foreach ($pdo->query("SELECT book_id, isbn13 FROM books WHERE isbn13 IS NOT NULL") as $r) {
     $isbnMap[$r['isbn13']] = (int) $r['book_id'];
@@ -569,7 +588,10 @@ $stats = ['read' => 0, 'skip_done' => 0, 'restock' => 0, 'skip_bad' => 0, 'skip_
           // 小布 12/24:needs_zh_title 併進中文書時,署名／出版社站上沒有同名的就不建不掛
           'nozh_person_skip' => 0, 'nozh_pub_skip' => 0,
           // 1221842905370390:同書同角色已掛同一人(只差括號原文名／間隔號)→ 不建不掛
-          'dup_on_book_skip' => 0];
+          'dup_on_book_skip' => 0,
+          // 1221842255831721:同一家店同一本書兩個網址 → 貨號已有就略過;同 ISBN 同類型先不匯、列出來給人看
+          'dup_store_skip' => 0, 'dup_isbn_hold' => 0];
+$dupSamples = [];     // [書名, 貨號, ISBN, 網址, 站上版本編號]
 $holdSamples = [];    // [書名, 人名, 角色]
 $nozhSamples = [];    // [商品名(拼音), ISBN, 網址]
 $pubCutSamples = [];  // [原值, 剝完]
@@ -601,7 +623,7 @@ foreach (imp_lines($fh, $source) as $line) {
             $stRestock->execute([':u' => $m['source_url']]);
             $fmts = [];
             foreach ($stRestock->fetchAll() as $f) $fmts[(int) $f['format_id']] = $f;
-            $ebook = in_array($source, ['grace', 'wdbook'], true) && !empty($raw['is_ebook']);
+            $ebook = imp_is_ebook($source, $raw);
             foreach (restock_ops($source, $m['stock'], $m['stock_hold'], $ebook, $fmts) as $op) {
                 if ($dry) {
                     $stats['restock']++;
@@ -618,10 +640,21 @@ foreach (imp_lines($fh, $source) as $line) {
         continue;
     }
 
+    if (in_array($source, DEDUP_EDITION_SOURCES, true)) {
+        $edKey = imp_edition_key($m['isbn13'], imp_is_ebook($source, $raw), !empty($raw['is_hans']));
+        $dup = imp_dup_edition($edStores, $edKeys, $m['store_code'], $edKey, $allowSameIsbn);
+        if ($dup === 'store') { $stats['dup_store_skip']++; continue; }
+        if ($dup === 'isbn') {
+            $stats['dup_isbn_hold']++;
+            $dupSamples[] = [(string) $m['title'], (string) $m['store_code'], (string) $m['isbn13'], $m['source_url'], $edKeys[$edKey]];
+            continue;
+        }
+    }
+
     // 電子書(8/6 天恩決議;8/9 微讀沿用):價格記 ebook、放寬同名合併。
     // 購書連結:天恩電子書標「(電子書)」;微讀全站皆電子書故不加尾綴,
     // 惟簡體書標「(簡體)」,與繁體版本並列時可辨。
-    $isEbook     = in_array($source, ['grace', 'wdbook'], true) && !empty($raw['is_ebook']);
+    $isEbook     = imp_is_ebook($source, $raw);
     $platformName = SOURCE_PLATFORM[$source] ?? null;   // 登記表在 lib_import.php
     // 漏登名稱會讓購書鈕變成空標題,寧可當場中止也不要產出無名連結
     if ($platformName === null) {
@@ -774,6 +807,10 @@ foreach (imp_lines($fh, $source) as $line) {
         }
         $stats['edition']++;
         $doneUrls[$m['source_url']] = true;
+        if (in_array($source, DEDUP_EDITION_SOURCES, true)) {
+            if ($m['store_code']) $edStores[$m['store_code']] = -1;
+            if ($edKey !== null && !isset($edKeys[$edKey])) $edKeys[$edKey] = -1;
+        }
         if ($m['isbn13'] && !$bookId) $isbnMap[$m['isbn13']] = -1;
         continue;
     }
@@ -928,6 +965,10 @@ foreach (imp_lines($fh, $source) as $line) {
     $editionId = (int) $pdo->lastInsertId();
     $doneUrls[$m['source_url']] = true;
     $stats['edition']++;
+    if (in_array($source, DEDUP_EDITION_SOURCES, true)) {
+        if ($m['store_code']) $edStores[$m['store_code']] = $editionId;
+        if ($edKey !== null && !isset($edKeys[$edKey])) $edKeys[$edKey] = $editionId;
+    }
 
     // 5. identifiers
     $idRows = [];
@@ -1007,7 +1048,8 @@ echo ($dry ? "[dry-run 模擬] " : "") . "完成:讀 {$stats['read']}、新書 {
    . ($isbnOnly ? "、無 ISBN 不匯 {$stats['skip_noisbn']}(--isbn-only)" : '') . "\n";
 echo "  規則 hold 不建人 {$stats['hold_skip']}、沒有中文書名又沒 ISBN 命中不匯 {$stats['skip_nozh']}、"
    . "出版社欄剝掉書目尾巴 {$stats['pub_cut']}、沒中文書名的署名／出版社站上沒有不掛 "
-   . "{$stats['nozh_person_skip']}／{$stats['nozh_pub_skip']}、同書已掛同一人不再掛 {$stats['dup_on_book_skip']}\n";
+   . "{$stats['nozh_person_skip']}／{$stats['nozh_pub_skip']}、同書已掛同一人不再掛 {$stats['dup_on_book_skip']}\n"
+   . "  同店同貨號已有略過 {$stats['dup_store_skip']}、同 ISBN 已有版本先不匯 {$stats['dup_isbn_hold']}\n";
 if ($holdSamples) {
     echo "  hold 不建人(共 {$stats['hold_skip']} 筆,列前 " . count($holdSamples) . " 筆;原值仍在 books.author／extra,"
        . "解除 hold 後 fix_person_names.php 可從 extra 補建):\n";
@@ -1020,6 +1062,10 @@ if ($nozhSamples) {
 if ($pubCutSamples) {
     echo "  出版社欄剝掉書目尾巴(前 " . count($pubCutSamples) . " 筆):\n";
     foreach ($pubCutSamples as [$o, $c]) echo "    「{$o}」→「{$c}」\n";
+}
+if ($dupSamples) {
+    echo "  ★ 同 ISBN 已有版本,沒有匯入(" . count($dupSamples) . " 筆,請人看是不是同一本;確定要另開版本就加 --allow-same-isbn=貨號,貨號):\n";
+    foreach ($dupSamples as [$t, $c, $i, $u, $e]) echo "    {$i} {$c}「{$t}」{$u} ↔ " . ($e > 0 ? "站上版本 {$e}" : '同一個檔案前面那筆') . "\n";
 }
 if ($restockSamples) {
     echo "  庫存狀態更新明細（前 " . count($restockSamples) . " 筆）:\n" . implode("\n", $restockSamples) . "\n";
