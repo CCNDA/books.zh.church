@@ -14,7 +14,11 @@ declare(strict_types=1);
  *
  * 寫入
  *   - 先鎖住會動到的書和標籤，再算差別；全部在同一個交易，任何一筆不如預期就整批退回。
- *   - --backup 一定要給：每一本原本的、改完的分類、標籤（編號、權重）、上下架都存進去，存好才 COMMIT，存不成就整批退回。
+ *   - --backup 一定要給：每一本原本的、改完的分類、標籤（編號、權重）、上下架都存進去。
+ *     順序是「鎖住 → 改 → 讀回核對 → 存備份檔並 sync → 等第二台也存好、雜湊一樣 → 才 COMMIT」，中間任何一步不成就整批退回。
+ *     所以從讀到存都沒有空檔：這些書鎖著，匯入和後台要等（通常幾秒），備份的內容就是改之前最後的樣子。
+ *   - 第二台怎麼回：存好備份檔會印一行「BACKUP <sha256> <路徑>」，然後等標準輸入一行「COPIED <sha256>」，
+ *     等 CCIUSA_COPY_WAIT 秒（預設 120）沒來、或雜湊不同就退回。平常不用自己打，由 tools/apply_cciusa_remote.sh 做。
  *   - --undo 用那份檔還原：先逐欄核對現在的資料還是套用後的樣子（連標籤編號），有一本被別人動過、或後來有人定了分類，就整批停；還原後再逐欄核對一次。
  *
  * 用法（主機 CLI）
@@ -23,6 +27,7 @@ declare(strict_types=1);
  *   php tools/apply_cciusa_categories.php --undo=/path/x.json [--dry-run]
  *   php tools/apply_cciusa_categories.php --check=/path/x.json   只查不改：現在的資料是改之前、還是改之後的樣子（結果不明時用）
  * 可重跑：沒有差別的書不會寫。結束碼 0＝成功，1＝停下、沒有寫入，2＝COMMIT 時斷線、結果不明（用 --check 查）。
+ * 其他結束碼（例如 255：PHP 自己出錯、ssh 斷線）一律當成結果不明：停下，先用 --check 查。
  * --check：0＝每一本都是改之後的樣子，3＝每一本都是改之前的樣子，4＝混在一起或有別的樣子（停下來問），1＝查不了。
  */
 
@@ -37,12 +42,12 @@ require_once dirname(__DIR__) . '/app/lib/category_locks.php'; // 人工分類
 const TOOL = 'apply_cciusa_categories';
 
 foreach (array_slice($argv, 1) as $arg) {
-    if (!preg_match('/^--(dry-run|(backup|undo|check|report)=.+)$/', $arg)) {
+    if (!preg_match('/^--(dry-run|one-copy|(backup|undo|check|report)=.+)$/', $arg)) {
         fwrite(STDERR, "不認得的參數：{$arg}\n");
         exit(1);
     }
 }
-$opt    = getopt('', ['dry-run', 'backup:', 'undo:', 'check:', 'report:']);
+$opt    = getopt('', ['dry-run', 'one-copy', 'backup:', 'undo:', 'check:', 'report:']);
 $dry    = array_key_exists('dry-run', $opt);
 $backup = (string) ($opt['backup'] ?? '');
 $undo   = (string) ($opt['undo'] ?? '');
@@ -81,6 +86,27 @@ function write_file(string $file, string $body, bool $overwrite): void
     $ok = fwrite($fh, $body) === strlen($body) && fflush($fh) && fsync($fh);
     $ok = fclose($fh) && $ok;
     if (!$ok || file_get_contents($file) !== $body) throw new RuntimeException("{$file} 沒有寫完整");
+}
+
+/** 檔案、所在的資料夾、上一層資料夾都要真的寫進硬碟；少一層，斷電時檔案可能整個不見 */
+function sync_to_disk(string $file): void
+{
+    $dir = dirname((string) realpath($file));
+    exec('sync ' . implode(' ', array_map('escapeshellarg', [$file, $dir, dirname($dir)])) . ' 2>&1', $out, $rc);
+    if ($rc !== 0) throw new RuntimeException("{$file} 沒有確定寫進硬碟：" . implode(' ', $out));
+}
+
+/** 等第二台說「我也存好了，雜湊是這個」；沒等到、不一樣都丟例外，讓整批退回 */
+function wait_second_copy(string $file): void
+{
+    $sha = hash_file('sha256', $file);
+    echo "BACKUP {$sha} {$file}\n";
+    flush();
+    $sec = (int) (getenv('CCIUSA_COPY_WAIT') ?: 120);
+    $r = [STDIN]; $w = $e = null;
+    if (!@stream_select($r, $w, $e, $sec)) throw new RuntimeException("等了 {$sec} 秒，第二台沒有回");
+    $line = trim((string) fgets(STDIN));
+    if ($line !== "COPIED {$sha}") throw new RuntimeException('第二台回的雜湊不一樣，或中途斷了');
 }
 
 /** 先把會動到、會看到的列全部鎖好（書、標籤、版本、人工分類表），之後才開始讀；邊鎖邊讀的話，後面讀到的可能是舊資料 */
@@ -203,11 +229,21 @@ function commit_or_unknown(PDO $pdo, string $file): void
     if (!$done) throw new OutcomeUnknown($file);
 }
 
-$pdo = db();
-$pdo->exec('SET NAMES utf8mb4');
-$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-$dbName = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
-$write  = !$dry;
+$write = !$dry;
+try {
+    $pdo = db();
+    $pdo->exec('SET NAMES utf8mb4');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $dbName = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+} catch (Throwable $e) {
+    fwrite(STDERR, '停下，沒有寫入：連不上資料庫（' . get_class($e) . ' ' . $e->getCode() . "）\n"); // 訊息裡可能有帳號，不印
+    exit(1);
+}
+$oneCopy = array_key_exists('one-copy', $opt);
+if ($oneCopy && !str_starts_with($dbName, 'books_cctest')) { // 少存一台的開關只給測試庫
+    fwrite(STDERR, "--one-copy 只能用在測試庫\n");
+    exit(1);
+}
 
 try {
     // category_locks() 在表不存在時會回空陣列，這裡不能當成沒有人定過
@@ -374,7 +410,7 @@ try {
     }
     if (!$plan) {
         $pdo->rollBack();
-        echo "\n沒有要改的\n";
+        echo "\n沒有要改的（沒有存備份檔）\n";
         exit(0);
     }
 
@@ -383,6 +419,8 @@ try {
     foreach ($plan as $bid => $p) $n += apply_change($pdo, $bid, $state[$bid], $p['after']);
     foreach (verify($pdo, $plan, 'after', 'same_state') as $bid => $now) $plan[$bid]['after'] = ['cat' => $now['cat'], 'pub' => $now['pub'], 'tags' => $now['tags']];
     write_file($backup, json_encode(['tool' => TOOL, 'db' => $dbName, 'at' => date('c'), 'books' => $plan], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n", false);
+    sync_to_disk($backup);
+    if (!$oneCopy) wait_second_copy($backup);
     commit_or_unknown($pdo, "備份檔：{$backup}");
     echo "\n完成寫入：" . count($plan) . " 本、{$n} 個改動\n原本的資料：{$backup}\n還原：php tools/apply_cciusa_categories.php --undo={$backup}\n";
 } catch (OutcomeUnknown $e) {

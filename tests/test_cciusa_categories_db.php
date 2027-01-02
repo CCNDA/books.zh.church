@@ -70,12 +70,28 @@ $cat = fn(int $id): string => (string) array_search((int) $p->query("SELECT cate
 $pub = fn(int $id): int => (int) $p->query("SELECT is_published FROM books WHERE book_id = $id")->fetchColumn();
 $tags = fn(int $id): array => array_map('intval', $p->query("SELECT s.label, bs.weight FROM book_subjects bs JOIN subjects s ON s.subject_id = bs.subject_id AND s.scheme = 'cat' WHERE bs.book_id = $id ORDER BY bs.weight DESC, s.label")->fetchAll(PDO::FETCH_KEY_PAIR));
 $env = 'DB_NAME=' . escapeshellarg($db);
-$run = function (string $args) use ($tool, $env): array { exec("$env php " . escapeshellarg($tool) . " $args 2>&1", $l, $rc); return [$rc, implode("\n", $l)]; };
+$run = function (string $args) use ($tool, $env): array { if (str_contains($args, '--backup=')) $args .= ' --one-copy'; exec("$env php " . escapeshellarg($tool) . " $args 2>&1", $l, $rc); return [$rc, implode("\n", $l)]; };
 $n = 0;
 $bk = function () use ($tmp, &$n): string { return "$tmp/b" . ++$n . '.json'; };
 $stop = function (string $name, string $args, string $say) use ($run, $dump): void {
     $a = $dump(); [$rc, $o] = $run($args);
     t("{$name}：停下、沒有寫入", $rc === 1 && $dump() === $a && str_contains($o, $say), "rc=$rc " . mb_substr($o, -200));
+};
+
+// 真的走「等第二台」：$say 拿到工具印的雜湊，回傳要寫給它的那一行（null＝不回、直接關掉）；$during 在等的時候做
+$second = function (string $args, callable $say, ?callable $during = null, int $wait = 20) use ($tool, $env): array {
+    $h = proc_open("CCIUSA_COPY_WAIT=$wait $env php " . escapeshellarg($tool) . " $args 2>&1", [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $io);
+    $o = ''; $seen = '';
+    while (($l = fgets($io[1])) !== false) {
+        $o .= $l;
+        if (preg_match('/^BACKUP ([0-9a-f]{64}) (.+)$/', rtrim($l), $m)) {
+            $seen = $m[1];
+            if ($during) $during($m[2]);
+            $x = $say($m[1], $m[2]);
+            if ($x !== false) { if ($x !== null) fwrite($io[0], $x . "\n"); fclose($io[0]); }
+        }
+    }
+    return [proc_close($h), $o, $seen];
 };
 
 echo "不該動的時候\n";
@@ -232,7 +248,7 @@ $q->beginTransaction();
 $q->exec("UPDATE books SET category_id = {$C['文學']} WHERE book_id = 1");
 $q->exec('INSERT INTO book_category_locks VALUES (1)');
 $b = $bk();
-$h = proc_open("$env php " . escapeshellarg($tool) . " --backup=$b 2>&1", [1 => ['pipe', 'w']], $pipes);
+$h = proc_open("$env php " . escapeshellarg($tool) . " --backup=$b --one-copy 2>&1", [1 => ['pipe', 'w']], $pipes);
 usleep(1500000);
 $wait = proc_get_status($h)['running'];
 $q->commit();
@@ -240,13 +256,65 @@ $o = stream_get_contents($pipes[1]);
 $st = proc_close($h);
 t('別人正在定分類：工具會等，等到以後照最新的算、尊重他定的，正常結束', $wait && $st === 0 && $cat(1) === '文學', "wait=" . json_encode($wait) . ' ' . $cat(1) . " rc=$st $o");
 
+echo "第二台存好才 COMMIT\n";
+$p->exec('DELETE FROM book_category_locks WHERE book_id = 1');
+$a = $dump();
+foreach (['雜湊不一樣' => fn($h) => 'COPIED ' . str_repeat('0', 64), '說不行' => fn($h) => 'NO', '沒說話就斷了' => fn($h) => null] as $name => $say) {
+    [$rc, $o, $h] = $second('--backup=' . $bk(), $say);
+    t("第二台{$name}：停下、沒有寫入", $h !== '' && $rc === 1 && $dump() === $a && str_contains($o, '沒有寫入'), "rc=$rc $o");
+}
+[$rc, $o, $h] = $second('--backup=' . $bk(), fn($h) => false, null, 1);
+t('第二台一直沒回：時間到就停下、沒有寫入', $h !== '' && $rc === 1 && $dump() === $a && str_contains($o, '第二台沒有回'), "rc=$rc $o");
+$f = $bk(); $mid = null; $blocked = false; $same = false;
+[$rc, $o, $h] = $second("--backup=$f", fn($h) => "COPIED $h", function (string $path) use ($conn, $db, $C, $dump, $a, &$mid, &$blocked, &$same) {
+    $mid = $dump() === $a;   // 別的連線看到的還是原本的
+    $same = is_array(json_decode((string) file_get_contents($path), true)['books'] ?? null);
+    $x = $conn(); $x->exec("USE `$db`"); $x->exec('SET innodb_lock_wait_timeout = 1');
+    try { $x->exec("UPDATE books SET category_id = {$C['文學']} WHERE book_id = 1"); } catch (PDOException $e) { $blocked = str_contains($e->getMessage(), '1205'); }
+});
+t('等第二台的時候：還沒有寫入、備份檔已經完整', $mid && $same);
+t('等第二台的時候：別人改不了這些書（從讀到寫沒有空檔）', $blocked);
+t('第二台說好了才寫入', $rc === 0 && $dump() !== $a && str_contains($o, '完成寫入'), "rc=$rc $o");
+t('回的雜湊就是備份檔的', $h === hash_file('sha256', $f));
+[$rc] = $run("--undo=$f");
+t('　用這份還原得回去', $rc === 0 && $dump() === $a);
+exec("$env DB_USER=nobody_cctest php " . escapeshellarg($tool) . ' --dry-run 2>&1', $l1, $rc); $o = implode("\n", $l1);
+t('連不上資料庫：結束碼 1、說沒有寫入、不印帳號', $rc === 1 && str_contains($o, '連不上資料庫') && !preg_match('/@|nobody/', $o), "rc=$rc $o");
+
+$p->exec("CREATE DATABASE `x_$db`");
+exec('DB_NAME=' . escapeshellarg("x_$db") . ' php ' . escapeshellarg($tool) . " --backup=$tmp/x.json --one-copy 2>&1", $l2, $rc);
+$p->exec("DROP DATABASE `x_$db`");
+t('少存一台的開關只給測試庫', $rc === 1 && str_contains(implode($l2), '只能用在測試庫'), implode($l2));
+mkdir("$tmp/bin"); file_put_contents("$tmp/bin/sync", "#!/bin/sh\nexit 1\n"); chmod("$tmp/bin/sync", 0755);
+exec('PATH=' . escapeshellarg("$tmp/bin") . ":\"\$PATH\" $env php " . escapeshellarg($tool) . ' --one-copy --backup=' . $bk() . ' 2>&1', $l3, $rc);
+t('備份檔沒有確定寫進硬碟：停下、沒有寫入', $rc === 1 && $dump() === $a && str_contains(implode($l3), '寫進硬碟'), implode($l3));
+unlink("$tmp/bin/sync");
+
+echo "整條走一次（apply_cciusa_remote.sh，主機用本機代替）\n";
+$remote = function (string $mode, string $extra = '') use ($root, $tool, $env, $tmp): array {
+    $b = dirname($tool, 2);
+    exec("$env $extra VIA=" . escapeshellarg('bash -c') . " BOOKS=" . escapeshellarg($b) . " RBAK=" . escapeshellarg("$tmp/r") . " COPY=" . escapeshellarg("$tmp/c") . " bash " . escapeshellarg("$root/tools/apply_cciusa_remote.sh") . " $mode 2>&1", $l, $rc);
+    return [$rc, implode("\n", $l)];
+};
+[$rc, $o] = $remote('--dry-run');
+t('試跑：沒有寫入', $rc === 0 && $dump() === $a && str_contains($o, 'dry-run'), "rc=$rc $o");
+file_put_contents("$tmp/bin/sha256sum", "#!/bin/sh\ncat >/dev/null; echo bad\n"); chmod("$tmp/bin/sha256sum", 0755);
+[$rc, $o] = $remote('--apply', 'PATH=' . escapeshellarg("$tmp/bin") . ':"$PATH"');
+t('抄到第二台的那份壞了：主機退回、沒有寫入', $rc === 1 && $dump() === $a && str_contains($o, '第二台沒有存好'), "rc=$rc $o");
+sleep(1);
+[$rc, $o] = $remote('--apply');
+$c = glob("$tmp/c/*/apply.json"); $c = end($c);
+t('套用：寫入、核對過、第二台有一份一樣的', $rc === 0 && $dump() !== $a && str_contains($o, '每一本都核對過') && $c && hash_file('sha256', $c) === hash_file('sha256', str_replace("$tmp/c", "$tmp/r", $c)), "rc=$rc $o");
+t('　只有一台的備份檔也還原得回去', $run("--undo=$c")[0] === 0 && $dump() === $a);
+exec('rm -rf ' . escapeshellarg("$tmp/r") . ' ' . escapeshellarg("$tmp/c") . ' ' . escapeshellarg("$tmp/bin"));
+
 echo "送出 COMMIT 時斷線\n";
 // 另一條連線先擋住 COMMIT（BACKUP STAGE），等工具卡在 COMMIT 再砍它的連線。只擋這一下，擋住時別的庫的 COMMIT 也會等
 $cut = function (string $args, string $state) use ($conn, $env, $tool, $db): array {
     $b = $conn(); $k = $conn();
     foreach (['START', 'FLUSH', 'BLOCK_DDL', 'BLOCK_COMMIT'] as $x) $b->exec("BACKUP STAGE $x");
     try {
-        $h = proc_open("$env php " . escapeshellarg($tool) . " $args 2>&1", [1 => ['pipe', 'w']], $pipes);
+        $h = proc_open("$env php " . escapeshellarg($tool) . " $args" . (str_contains($args, "--backup=") ? " --one-copy" : "") . " 2>&1", [1 => ['pipe', 'w']], $pipes);
         $id = 0;
         for ($i = 0; $i < 100 && !$id; $i++) { usleep(50000); $id = (int) $k->query("SELECT id FROM information_schema.processlist WHERE db = '$db' AND info = '$state' AND id NOT IN (CONNECTION_ID())")->fetchColumn(); }
         if ($id) $k->exec("KILL CONNECTION $id");
