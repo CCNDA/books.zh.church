@@ -250,6 +250,8 @@ $cut = function (string $args, string $state) use ($conn, $env, $tool, $db): arr
         $id = 0;
         for ($i = 0; $i < 100 && !$id; $i++) { usleep(50000); $id = (int) $k->query("SELECT id FROM information_schema.processlist WHERE db = '$db' AND info = '$state' AND id NOT IN (CONNECTION_ID())")->fetchColumn(); }
         if ($id) $k->exec("KILL CONNECTION $id");
+        // 等那條連線真的不見了才放開，不然 COMMIT 有時會搶先成功，測到的就不是「沒有寫進去」
+        for ($i = 0; $id && $i < 100 && $k->query("SELECT COUNT(*) FROM information_schema.processlist WHERE id = $id")->fetchColumn(); $i++) usleep(50000);
     } finally { $b->exec('BACKUP STAGE END'); }
     $o = stream_get_contents($pipes[1]);
     return [proc_close($h), $o, $id];
