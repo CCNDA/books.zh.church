@@ -7,7 +7,7 @@ declare(strict_types=1);
  * 起因：同工把 778 本手動搬到「職場工作」，其中 562 本是某家書房的單源書，
  *   隔天 apply_<書房>_categories.php 會照該書房的分類整組取代（$replace），把人工分類改回去。
  * 做法：book_category_locks 表（database/migrations/2026-12-21_book_category_locks.sql）列出人工決定分類的書；
- *   17 支 apply_*_categories.php 遇到表上的書，整段瀏覽分類（刪 cat 標籤、加 cat 標籤、改 books.category_id）都跳過，
+ *   18 支 apply_*_categories.php 遇到表上的書，整段瀏覽分類（刪 cat 標籤、加 cat 標籤、改 books.category_id）都跳過，
  *   各書房原生存證標籤（scheme=logos 等）與下架判斷照舊；classify_categories.php 選書時也排除。
  * ★ 新增會改分類的工具時，也要接這個，否則人工分類會被它蓋掉。
  * ★ 表還不存在（migration 還沒跑）時回空陣列，舊流程照常（同 publish_lock.php）。
