@@ -715,12 +715,20 @@ function get_books_latest(): never
 function get_books_popular(): never
 {
     $limit = popular_books_clamp_limit((int) ($_GET['limit'] ?? 6));
+    $pdo = db();
+    // 查詢月界與快取 ym／now 統一取自同一筆資料庫 NOW()，避免 PHP 與 DB 時區不同造成跨月殘留舊榜
+    $clock = popular_books_db_clock($pdo);
     $fp = popular_books_db_fingerprint(app_config()['db'] ?? []);
     $cachePath = popular_books_cache_path($limit, $fp);
     $items = popular_books_cached(
         $limit,
-        static fn(int $n): array => finish_cards(popular_books_query(db(), $n)),
-        ['cache_path' => $cachePath, 'ttl' => POPULAR_CACHE_TTL]
+        static fn(int $n): array => finish_cards(popular_books_query($pdo, $n, $clock['month_start'])),
+        [
+            'cache_path' => $cachePath,
+            'now'        => $clock['now'],
+            'ym'         => $clock['ym'],
+            'ttl'        => POPULAR_CACHE_TTL,
+        ]
     );
     // 僅保留伺服器端 5 分鐘快取，關閉瀏覽器／共用快取避免疊加成 10 分鐘或跨月殘留舊榜
     header('Cache-Control: no-store');

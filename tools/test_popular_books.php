@@ -40,7 +40,7 @@ $innerT = $m[1] ?? '';
 $midTop = $m[2] ?? '';
 $outer = preg_replace('/FROM\s*\(\s*SELECT\s+t\.book_id,\s*t\.click_count\s+FROM\s*\(.+?\)\s*t\s+.+?\)\s*top/is', 'FROM () top', $sql) ?? '';
 
-t_assert('最內層 t 僅在 book_clicks 走 idx_month_book 聚合', str_contains($innerT, 'FROM book_clicks k') && str_contains($innerT, "k.clicked_at >= DATE_FORMAT(NOW(), '%Y-%m-01 00:00:00')") && str_contains($innerT, 'GROUP BY k.book_id'));
+t_assert('最內層 t 僅在 book_clicks 走 idx_month_book 聚合並以 :month_start 篩月界', str_contains($innerT, 'FROM book_clicks k') && str_contains($innerT, 'k.clicked_at >= :month_start') && str_contains($innerT, 'GROUP BY k.book_id'));
 t_assert('最內層 t 絕不 JOIN books 也不碰 v_book_list（避免 2.7 萬筆點擊先讀大列）', !preg_match('/\bJOIN\b/i', $innerT) && !str_contains($innerT, 'v_book_list'));
 t_assert('中層 top 聚合後才 JOIN books 篩 is_published = 1 並先 LIMIT :limit', str_contains($midTop, 'JOIN books b ON b.book_id = t.book_id AND b.is_published = 1') && str_contains($midTop, 'ORDER BY t.click_count DESC, t.book_id DESC') && str_contains($midTop, 'LIMIT :limit'));
 t_assert('中層 top 絕不碰重量級檢視表 v_book_list', !str_contains($midTop, 'v_book_list'));
@@ -54,15 +54,24 @@ $pdo = new PDO('sqlite::memory:', null, null, [
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
 $fakeNow = '2026-12-31 23:59:50';
+$fakeTzOffsetSec = 8 * 3600; // 模擬資料庫時區 UTC+8（台北時間）
 $pdo->sqliteCreateFunction('NOW', static function () use (&$fakeNow): string {
     return $fakeNow;
 }, 0);
+$pdo->sqliteCreateFunction('UNIX_TIMESTAMP', static function (?string $dt) use (&$fakeTzOffsetSec): int {
+    if ($dt === null || $dt === '') {
+        return 0;
+    }
+    $utcTs = strtotime($dt . ' UTC');
+    return is_int($utcTs) ? ($utcTs - $fakeTzOffsetSec) : 0;
+}, 1);
 $pdo->sqliteCreateFunction('DATE_FORMAT', static function (?string $dt, ?string $fmt): ?string {
     if ($dt === null || $fmt === null) {
         return null;
     }
     $ym = substr($dt, 0, 7);
     return match ($fmt) {
+        '%Y-%m' => $ym,
         '%Y-%m-01' => $ym . '-01',
         '%Y-%m-01 00:00:00' => $ym . '-01 00:00:00',
         default => $dt,
@@ -328,20 +337,80 @@ $noPosixRes = popular_books_cached(6, static function (int $n) use (&$noPosixCal
 t_assert('無 POSIX 時 popular_books_cached 忽略快取檔並直查 loader', $noPosixCalls === 1 && $noPosixRes[0]['book_id'] === 501);
 @unlink($noPosixPath);
 
-// 4-2 目錄安全選擇（storage/cache vs 私有 per-UID 子目錄 vs 遭他帳號搶建）
+// 4-2 目錄安全選擇（storage/cache vs 私有 per-UID 子目錄 vs 建立失敗／搶建符號連結／無 chmod）
+$libSrc = (string) file_get_contents(dirname(__DIR__) . '/app/lib/popular_books.php');
+$dirFnSrc = preg_match('/^function popular_books_default_cache_dir\(.*?^}/ms', $libSrc, $dm) ? $dm[0] : '';
+t_assert('popular_books_default_cache_dir 不對暫存目錄路徑執行事後 chmod', $dirFnSrc !== '' && !str_contains($dirFnSrc, 'chmod('));
+
 t_assert('專案內安全 storage/cache 存在時優先採用', popular_books_default_cache_dir($tmpRoot, $safeOpts) === $appCacheDir);
 $privTmpBase = $tmpRoot . DIRECTORY_SEPARATOR . 'priv_tmp';
 mkdir($privTmpBase, 0700, true);
 $chosenPriv = popular_books_default_cache_dir($tmpRoot . '_missing', $safeOpts + ['tmp_base' => $privTmpBase]);
-t_assert('無 storage/cache 時建立並採用專屬 per-UID 私有子目錄', $chosenPriv === $privTmpBase . DIRECTORY_SEPARATOR . 'books_popular_cache_' . $myUid && is_dir($chosenPriv));
+t_assert('無 storage/cache 時獨占建立並採用專屬 per-UID 私有子目錄', $chosenPriv === $privTmpBase . DIRECTORY_SEPARATOR . 'books_popular_cache_' . $myUid && is_dir($chosenPriv));
 $hijackedOpts = $safeOpts;
 $hijackedOpts['lstat_fn'] = static fn(string $p): array => ['dev' => 1, 'ino' => 1, 'uid' => $myUid + 1, 'mode' => 0040700];
 t_assert('若目錄屬其他 UID（搶先建目錄）則停用檔案快取回空字串', popular_books_default_cache_dir($tmpRoot . '_missing', $hijackedOpts + ['tmp_base' => $privTmpBase]) === '');
 
+// 建立失敗（例如他帳號競態搶建）必須直接停用快取、不重用也不 chmod
+$mkdirFailTmp = $tmpRoot . DIRECTORY_SEPARATOR . 'mkdir_fail_tmp';
+mkdir($mkdirFailTmp, 0700, true);
+$mkdirFailCalled = 0;
+$mkdirFailRes = popular_books_default_cache_dir(
+    $tmpRoot . '_missing',
+    $safeOpts + [
+        'tmp_base' => $mkdirFailTmp,
+        'mkdir_fn' => static function (string $dir, int $mode) use (&$mkdirFailCalled): bool {
+            $mkdirFailCalled++;
+            return false;
+        },
+    ]
+);
+t_assert('mkdir 建立失敗時立即回空字串停用快取', $mkdirFailCalled === 1 && $mkdirFailRes === '');
+
+// 預先存在同名一般檔（模擬被搶佔路徑）：不呼叫 mkdir、直接停用快取
+$fileCollisionTmp = $tmpRoot . DIRECTORY_SEPARATOR . 'file_collision_tmp';
+mkdir($fileCollisionTmp, 0700, true);
+$collisionTarget = $fileCollisionTmp . DIRECTORY_SEPARATOR . 'books_popular_cache_' . $myUid;
+file_put_contents($collisionTarget, 'occupied');
+$collisionMkdirCalled = 0;
+$collisionRes = popular_books_default_cache_dir(
+    $tmpRoot . '_missing',
+    $safeOpts + [
+        'tmp_base' => $fileCollisionTmp,
+        'mkdir_fn' => static function () use (&$collisionMkdirCalled): bool {
+            $collisionMkdirCalled++;
+            return true;
+        },
+    ]
+);
+t_assert('暫存路徑已被一般檔佔用時不呼叫 mkdir 並直接停用快取', $collisionMkdirCalled === 0 && $collisionRes === '' && file_get_contents($collisionTarget) === 'occupied');
+
+// 模擬競態：mkdir 失敗瞬間路徑已被置換成符號連結，不得改動目標檔案權限
+$raceLinkTmp = $tmpRoot . DIRECTORY_SEPARATOR . 'race_link_tmp';
+mkdir($raceLinkTmp, 0700, true);
+$victimFile = $raceLinkTmp . DIRECTORY_SEPARATOR . 'victim.txt';
+file_put_contents($victimFile, 'keep-perms');
+@chmod($victimFile, 0644);
+$raceLinkPath = $raceLinkTmp . DIRECTORY_SEPARATOR . 'books_popular_cache_' . $myUid;
+$raceLinkRes = popular_books_default_cache_dir(
+    $tmpRoot . '_missing',
+    $safeOpts + [
+        'tmp_base' => $raceLinkTmp,
+        'mkdir_fn' => static function (string $dir, int $mode) use ($victimFile): bool {
+            @symlink($victimFile, $dir);
+            return false; // 模擬競態下 mkdir 因 EEXIST 失敗
+        },
+    ]
+);
+t_assert(
+    'mkdir 競態遭搶建符號連結時直接停用快取且不更動目標檔',
+    $raceLinkRes === '' && (!function_exists('posix_geteuid') || (fileperms($victimFile) & 0777) === 0644)
+);
+
 $dirtyPath = popular_books_cache_path(999, '../evil/../../abc', $appCacheDir, $safeOpts);
 t_assert('異常指紋與超界 limit 仍鎖在指定目錄內', dirname($dirtyPath) === $appCacheDir && str_ends_with($dirtyPath, '_20.json'));
 
-echo "== 5. 伺服器端短檔快取命中／接近逾期／跨月／下架後 TTL 失效／壞檔降級／安全拒絕 ==\n";
+echo "== 5. 伺服器端短檔快取命中／接近逾期／真實月底跨月＋時區不一致／下架＋快取串測／安全拒絕 ==\n";
 $cachePath = popular_books_cache_path(6, $fpProd, $appCacheDir, $safeOpts);
 $calls = 0;
 $loader = static function (int $n) use (&$calls): array {
@@ -349,25 +418,81 @@ $loader = static function (int $n) use (&$calls): array {
     return [['book_id' => 100 + $calls, 'limit_seen' => $n, 'click_count' => 42]];
 };
 
-$t0 = 1767225590; // 2026-12-31 23:59:50 UTC
+// 5-0 月中 TTL 邊界（2026-12-15 12:00:00 UTC，確保 +299s 與 +300s 皆仍在同月 2026-12）
+$t0 = 1765800000; // 2026-12-15 12:00:00 UTC
 $r1 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0, 'ym' => '2026-12', 'ttl' => 300] + $safeOpts);
 t_assert('首次 miss 呼叫 loader 並寫入快取', $calls === 1 && $r1[0]['book_id'] === 101 && popular_books_is_owned_by_self($cachePath, $safeOpts));
 
 $r2 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 299, 'ym' => '2026-12', 'ttl' => 300] + $safeOpts);
-t_assert('接近逾期（299s）仍命中伺服器快取不重查 DB', $calls === 1 && $r2 === $r1);
+t_assert('接近逾期（299s，同月）仍命中伺服器快取不重查 DB', $calls === 1 && $r2 === $r1);
 
 $r3 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 300, 'ym' => '2026-12', 'ttl' => 300] + $safeOpts);
-t_assert('滿 TTL（300s）自動重查並刷新（無瀏覽器快取可再延 300s）', $calls === 2 && $r3[0]['book_id'] === 102);
-
-$r4 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 310, 'ym' => '2027-01', 'ttl' => 300] + $safeOpts);
-t_assert('月末跨月（2026-12→2027-01）即使在 TTL 內亦立即失效重查', $calls === 3 && $r4[0]['book_id'] === 103);
+t_assert('滿 TTL（300s，同月）自動重查並刷新（無瀏覽器快取可再延 300s）', $calls === 2 && $r3[0]['book_id'] === 102);
 
 file_put_contents($cachePath, '{broken json');
-$r5 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 320, 'ym' => '2027-01', 'ttl' => 300] + $safeOpts);
-t_assert('壞 JSON 快取靜默降級重查 DB 並覆寫修復', $calls === 4 && $r5[0]['book_id'] === 104);
+$r5 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 320, 'ym' => '2026-12', 'ttl' => 300] + $safeOpts);
+t_assert('壞 JSON 快取靜默降級重查 DB 並覆寫修復', $calls === 3 && $r5[0]['book_id'] === 103);
 
-$r6 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 325, 'ym' => '2027-01', 'ttl' => 300] + $safeOpts);
-t_assert('修復後再次命中快取', $calls === 4 && $r6[0]['book_id'] === 104);
+$r6 = popular_books_cached(6, $loader, ['cache_path' => $cachePath, 'now' => $t0 + 325, 'ym' => '2026-12', 'ttl' => 300] + $safeOpts);
+t_assert('修復後再次命中快取', $calls === 3 && $r6[0]['book_id'] === 103);
+
+// 5-0b 真實月底跨月＋PHP／DB 時區不一致測試（全程以 popular_books_db_clock($pdo) 單一時鐘驅動快取與 SQL，不手塞 ym）
+$pdo->exec('UPDATE books SET is_published = 1 WHERE book_id = 105'); // 還原書 105 以利跨月與下架串測
+$origPhpTz = date_default_timezone_get();
+date_default_timezone_set('UTC'); // 刻意將 PHP 設為 UTC，與模擬 DB（UTC+8）差 8 小時
+$rolloverPath = popular_books_cache_path(6, $fpDev, $appCacheDir, $safeOpts);
+@unlink($rolloverPath);
+$dbQueryCount = 0;
+$runPopularWithDbClock = static function () use ($pdo, $rolloverPath, $safeOpts, &$dbQueryCount): array {
+    $clk = popular_books_db_clock($pdo);
+    return popular_books_cached(
+        6,
+        static function (int $n) use ($pdo, $clk, &$dbQueryCount): array {
+            $dbQueryCount++;
+            return popular_books_query($pdo, $n, $clk['month_start']);
+        },
+        ['cache_path' => $rolloverPath, 'now' => $clk['now'], 'ym' => $clk['ym'], 'ttl' => 300] + $safeOpts
+    );
+};
+
+// (a) DB 2026-12-31 23:59:50 (UTC+8) = 2026-12-31 15:59:50 UTC：首查寫入 2026-12 榜
+$fakeNow = '2026-12-31 23:59:50';
+$clkBefore = popular_books_db_clock($pdo);
+$decCached = $runPopularWithDbClock();
+t_assert(
+    '月底前 10 秒（DB 2026-12-31 23:59:50）快取寫入 12 月榜',
+    $dbQueryCount === 1 && $clkBefore['ym'] === '2026-12' && array_map(fn($r) => (int) $r['book_id'], $decCached) === [105, 101, 103, 102, 107]
+);
+
+// (b) DB 2026-12-31 23:59:59 (+9s，尚未跨月)：應命中 12 月快取，不重查 DB
+$fakeNow = '2026-12-31 23:59:59';
+$decHit = $runPopularWithDbClock();
+t_assert('月底最後 1 秒（+9s 未跨月）命中伺服器快取不重查 DB', $dbQueryCount === 1 && $decHit === $decCached);
+
+// (c) DB 2027-01-01 00:00:00 (+10s，DB 已跨月，但 PHP 對應時間為 2026-12-31 16:00:00 UTC 仍是 12 月！)
+$fakeNow = '2027-01-01 00:00:00';
+$clkCross = popular_books_db_clock($pdo);
+$phpYmAtCross = date('Y-m', $clkCross['now']); // UTC 下仍是 2026-12
+$janCross = $runPopularWithDbClock();
+t_assert(
+    '真正月底跨月且 PHP(UTC=2026-12)與 DB(UTC+8=2027-01) 時區不同時，單一 DB 時鐘使快取立即失效並回傳 1 月榜',
+    $phpYmAtCross === '2026-12'
+    && $clkCross['ym'] === '2027-01'
+    && $dbQueryCount === 2
+    && array_map(fn($r) => (int) $r['book_id'], $janCross) === [105, 107]
+    && array_map(fn($r) => (int) $r['click_count'], $janCross) === [3, 1]
+);
+
+// (d) 下架與真實快取 TTL 串測：跨月後書 105 下架 → TTL 內暫留快取 → 滿 300 秒自動重查移除
+$pdo->exec('UPDATE books SET is_published = 0 WHERE book_id = 105');
+$fakeNow = '2027-01-01 00:01:40'; // +100s（TTL 300s 內）
+$stillCached = $runPopularWithDbClock();
+t_assert('書籍下架後在 TTL（300 秒）內暫由伺服器快取回傳（最多延遲 5 分鐘）', $dbQueryCount === 2 && array_map(fn($r) => (int) $r['book_id'], $stillCached) === [105, 107]);
+$fakeNow = '2027-01-01 00:05:00'; // +300s（滿 TTL）
+$afterTtl = $runPopularWithDbClock();
+t_assert('滿 300 秒 TTL 後自動重查 DB，下架書 105 自熱門榜移除', $dbQueryCount === 3 && array_map(fn($r) => (int) $r['book_id'], $afterTtl) === [107]);
+date_default_timezone_set($origPhpTz);
+@unlink($rolloverPath);
 
 // 5-1 其他 UID、寬鬆權限、符號連結、inode 競態、寫入失敗測試
 $otherUidOpts = $safeOpts;
@@ -394,11 +519,11 @@ t_assert('符號連結路徑（lstat S_IFLNK）：read_cache 與 write_cache 均
 
 // 寫入失敗（不存在之目錄）：靜默退回直查 loader，不影響回傳結果
 $badDirPath = $tmpRoot . DIRECTORY_SEPARATOR . 'nonexistent_dir' . DIRECTORY_SEPARATOR . 'books_popular_test_6.json';
-t_assert('目標目錄不存在時 write_cache 回 false', popular_books_write_cache($badDirPath, [['book_id' => 1]], $t0 + 330, '2027-01', $safeOpts) === false);
-$rFailWrite = popular_books_cached(6, $loader, ['cache_path' => $badDirPath, 'now' => $t0 + 330, 'ym' => '2027-01', 'ttl' => 300] + $safeOpts);
-t_assert('寫入快取失敗時 popular_books_cached 仍正常回傳 loader 結果', $calls === 5 && $rFailWrite[0]['book_id'] === 105);
+t_assert('目標目錄不存在時 write_cache 回 false', popular_books_write_cache($badDirPath, [['book_id' => 1]], $t0 + 330, '2026-12', $safeOpts) === false);
+$rFailWrite = popular_books_cached(6, $loader, ['cache_path' => $badDirPath, 'now' => $t0 + 330, 'ym' => '2026-12', 'ttl' => 300] + $safeOpts);
+t_assert('寫入快取失敗時 popular_books_cached 仍正常回傳 loader 結果', $calls === 4 && $rFailWrite[0]['book_id'] === 104);
 
-// Linux POSIX 真實檔案檢查（若本機具備 posix_geteuid 則不帶 mock 直接驗真實 lstat/fstat/symlink）
+// Linux POSIX 真實檔案檢查（若本機具備 posix_geteuid 則不帶 mock 直接驗真實 lstat/fstat/symlink 與目錄搶建）
 if (function_exists('posix_geteuid')) {
     $realPath = popular_books_cache_path(6, $fpDev, $appCacheDir);
     $realCalls = 0;
@@ -414,6 +539,23 @@ if (function_exists('posix_geteuid')) {
     t_assert('Linux 真實符號連結：read/write 均拒絕', is_link($symPath) && popular_books_read_cache($symPath, $t0 + 10, '2026-12', 300) === null && popular_books_write_cache($symPath, [['book_id' => 1]], $t0 + 10, '2026-12') === false);
     @unlink($symPath);
     @unlink($realPath);
+
+    // Linux 真實符號連結預先佔據 books_popular_cache_<uid>：不觸發 chmod、目標檔權限不變、停用快取
+    $realSymTmp = $tmpRoot . DIRECTORY_SEPARATOR . 'real_sym_dir_tmp';
+    mkdir($realSymTmp, 0700, true);
+    $realVictim = $realSymTmp . DIRECTORY_SEPARATOR . 'victim_0644.txt';
+    file_put_contents($realVictim, 'untouched');
+    chmod($realVictim, 0644);
+    $realHijackLink = $realSymTmp . DIRECTORY_SEPARATOR . 'books_popular_cache_' . posix_geteuid();
+    symlink($realVictim, $realHijackLink);
+    $realSymDirRes = popular_books_default_cache_dir($tmpRoot . '_missing', ['tmp_base' => $realSymTmp]);
+    t_assert(
+        'Linux 真實符號連結搶建暫存目錄名：回空字串且目標檔權限維持 0644',
+        $realSymDirRes === '' && (fileperms($realVictim) & 0777) === 0644
+    );
+    @unlink($realHijackLink);
+    @unlink($realVictim);
+    @rmdir($realSymTmp);
 }
 
 t_assert('不存在的路徑擁有者檢查回 false', popular_books_is_owned_by_self($cachePath . '.missing', $safeOpts) === false);
@@ -422,12 +564,13 @@ echo "== 6. public/api/index.php 接線與快取標頭守衛 ==\n";
 $apiSrc = (string) file_get_contents(dirname(__DIR__) . '/public/api/index.php');
 $popularFn = preg_match('/^function get_books_popular\(.*?^}/ms', $apiSrc, $pm) ? $pm[0] : '';
 t_assert('api/index.php 載入 app/lib/popular_books.php', str_contains($apiSrc, "/app/lib/popular_books.php'"));
-t_assert('get_books_popular 呼叫 popular_books_cached 與 popular_books_query', str_contains($popularFn, 'popular_books_cached(') && str_contains($popularFn, 'popular_books_query('));
+t_assert('get_books_popular 呼叫 popular_books_db_clock、popular_books_cached 與 popular_books_query', str_contains($popularFn, 'popular_books_db_clock(') && str_contains($popularFn, 'popular_books_cached(') && str_contains($popularFn, 'popular_books_query('));
+t_assert('get_books_popular 將 DB 時鐘傳入快取與查詢（不混用 PHP date()）', str_contains($popularFn, "\$clock['ym']") && str_contains($popularFn, "\$clock['now']") && str_contains($popularFn, "\$clock['month_start']"));
 t_assert('get_books_popular 移除瀏覽器快取、僅保留伺服器端快取（輸出 Cache-Control: no-store）', str_contains($popularFn, "header('Cache-Control: no-store');") && !str_contains($popularFn, 'max-age'));
 t_assert('api/index.php 不再有舊版 book_clicks 直接 JOIN v_book_list', !preg_match('/FROM\s+book_clicks\s+k\s+JOIN\s+v_book_list/i', $apiSrc));
 
 // 清理本測試建立之暫存目錄
-foreach ([$appCacheDir, $chosenPriv, $privTmpBase] as $d) {
+foreach ([$appCacheDir, $chosenPriv, $privTmpBase, $mkdirFailTmp, $fileCollisionTmp, $raceLinkTmp] as $d) {
     if ($d !== '' && is_dir($d)) {
         foreach (glob($d . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
             @unlink($f);

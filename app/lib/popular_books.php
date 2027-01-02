@@ -18,10 +18,12 @@ declare(strict_types=1);
  *   2. book_clicks.click_id 為 NOT NULL PRIMARY KEY，COUNT(*) 與 COUNT(k.click_id) 嚴格等價。
  * - 快取層級（僅保留伺服器端 5 分鐘／300 秒檔案快取，HTTP 回應明確下達 Cache-Control: no-store，避免瀏覽器／共用快取把過期或跨月資料再延 5 分鐘）：
  *   - 僅於可驗證本行程 POSIX UID（posix_geteuid）時啟用檔案快取；查不出擁有者時直接停用檔案快取、退回直查 DB。
- *   - 優先使用專案內已建立之私有 storage/cache，否則於系統暫存目錄建立專屬 0700 目錄（books_popular_cache_<uid>），
- *     且目錄與檔案均驗證非符號連結、屬於目前 UID 且非群組／其他人可寫；讀取時先開檔再對 fd 執行 fstat 與 lstat inode 比對以防路徑競態。
- *   - 寫入一律透過同目錄 tempnam + chmod 0600 + 原子 rename；任何異常皆靜默退回直查資料庫（0.14 秒）。
- * - 下架與跨月失效口徑：書籍下架後最多延遲一個伺服器快取 TTL（300 秒）自熱門榜移除；跨月時伺服器快取鍵含 ym（Y-m）即刻失效。
+ *   - 優先使用專案內已建立之私有 storage/cache，否則於系統暫存目錄獨占建立 0700 私有子目錄（books_popular_cache_<uid>），
+ *     不對路徑執行事後 chmod；建立失敗或遭他帳號搶建／置換為符號連結即直接停用快取。
+ *   - 讀取時先開檔再對 fd 執行 fstat 與 lstat inode 比對以防路徑競態；寫入一律透過同目錄 tempnam + chmod 0600 + 原子 rename；任何異常皆靜默退回直查資料庫（0.14 秒）。
+ * - 單一時鐘來源與下架／跨月失效口徑：
+ *   - 查詢月界（:month_start）與伺服器快取 ym／now 統一取自同一筆資料庫 NOW()（popular_books_db_clock），與 book_clicks.clicked_at（DB DEFAULT CURRENT_TIMESTAMP）嚴格同源，即使 PHP 與 MariaDB 時區不同，跨月仍立即失效。
+ *   - 書籍下架後最多延遲一個伺服器快取 TTL（300 秒／5 分鐘）自熱門榜移除（已獲小秘確認可接受並明載於 PR 說明）。
  */
 
 const POPULAR_CACHE_TTL = 300;
@@ -44,7 +46,7 @@ FROM (
     FROM (
         SELECT k.book_id, COUNT(*) AS click_count
         FROM book_clicks k
-        WHERE k.clicked_at >= DATE_FORMAT(NOW(), '%Y-%m-01 00:00:00')
+        WHERE k.clicked_at >= :month_start
         GROUP BY k.book_id
     ) t
     JOIN books b ON b.book_id = t.book_id AND b.is_published = 1
@@ -55,6 +57,32 @@ JOIN v_book_list v ON v.book_id = top.book_id AND v.is_published = 1
 LEFT JOIN categories c ON c.category_id = v.category_id
 ORDER BY top.click_count DESC, v.book_id DESC
 SQL;
+}
+
+/**
+ * 單一時鐘來源（以資料庫 NOW() 為準）：
+ * book_clicks.clicked_at 使用資料庫 DEFAULT CURRENT_TIMESTAMP，因此查詢月界（month_start）
+ * 與伺服器快取 ym／now 統一取自同一筆資料庫 NOW()，避免 PHP 與資料庫時區不同造成跨月不一致。
+ *
+ * @return array{ym: string, month_start: string, now: int}
+ */
+function popular_books_db_clock(PDO $pdo): array
+{
+    $stmt = $pdo->query(
+        "SELECT DATE_FORMAT(NOW(), '%Y-%m') AS ym, DATE_FORMAT(NOW(), '%Y-%m-01 00:00:00') AS month_start, UNIX_TIMESTAMP(NOW()) AS now_ts"
+    );
+    $row = $stmt !== false ? $stmt->fetch(PDO::FETCH_ASSOC) : false;
+    $ym = is_array($row) && isset($row['ym']) ? (string) $row['ym'] : '';
+    $monthStart = is_array($row) && isset($row['month_start']) ? (string) $row['month_start'] : '';
+    $nowTs = is_array($row) && isset($row['now_ts']) ? (int) $row['now_ts'] : 0;
+    if (!preg_match('/^\d{4}-\d{2}$/', $ym) || !preg_match('/^\d{4}-\d{2}-01 00:00:00$/', $monthStart) || $nowTs <= 0) {
+        throw new RuntimeException('無法從資料庫取得有效的當月時鐘（NOW()）');
+    }
+    return [
+        'ym'          => $ym,
+        'month_start' => $monthStart,
+        'now'         => $nowTs,
+    ];
 }
 
 /** 依 DB 連線設定產出短指紋，避免同主機不同庫（正式／測試／隔離站）共用快取檔 */
@@ -109,8 +137,8 @@ function popular_books_dir_safe(string $dir, ?int $selfUid, ?callable $lstatFn =
  * 預設快取目錄：
  * - 無可驗證 POSIX UID 時回空字串（停用檔案快取）。
  * - 優先使用專案內已建立且權限安全之 storage/cache；
- * - 否則於系統暫存目錄建立僅限本 UID 存取的 0700 私有子目錄（books_popular_cache_<uid>）；
- * - 若皆不可用或遭他帳號搶建，回空字串（停用檔案快取，退回直查 DB）。
+ * - 否則於系統暫存目錄檢查或獨占建立僅限本 UID 存取的 0700 私有子目錄（books_popular_cache_<uid>）；
+ * - 絕不對路徑執行事後 chmod；若目錄建立失敗、已是符號連結或遭他帳號搶建，立即回空字串（停用檔案快取，退回直查 DB）。
  */
 function popular_books_default_cache_dir(?string $appRoot = null, array $opts = []): string
 {
@@ -130,9 +158,16 @@ function popular_books_default_cache_dir(?string $appRoot = null, array $opts = 
         return '';
     }
     $privDir = $tmpBase . DIRECTORY_SEPARATOR . 'books_popular_cache_' . $selfUid;
-    if (!file_exists($privDir) && !is_link($privDir)) {
-        @mkdir($privDir, 0700, false);
-        @chmod($privDir, 0700);
+    if (popular_books_dir_safe($privDir, $selfUid, $lstatFn)) {
+        return $privDir;
+    }
+    if (is_link($privDir) || file_exists($privDir)) {
+        return '';
+    }
+    $mkdirFn = $opts['mkdir_fn'] ?? null;
+    $created = $mkdirFn !== null ? (bool) $mkdirFn($privDir, 0700) : @mkdir($privDir, 0700, false);
+    if (!$created) {
+        return '';
     }
     if (popular_books_dir_safe($privDir, $selfUid, $lstatFn)) {
         return $privDir;
@@ -285,10 +320,14 @@ function popular_books_write_cache(string $path, array $items, int $now, string 
     return true;
 }
 
-function popular_books_query(PDO $pdo, int $limit): array
+function popular_books_query(PDO $pdo, int $limit, ?string $monthStart = null): array
 {
     $limit = popular_books_clamp_limit($limit);
+    if ($monthStart === null || $monthStart === '') {
+        $monthStart = popular_books_db_clock($pdo)['month_start'];
+    }
     $stmt = $pdo->prepare(popular_books_sql());
+    $stmt->bindValue(':month_start', $monthStart, PDO::PARAM_STR);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
     $stmt->execute();
     return $stmt->fetchAll();
@@ -296,6 +335,7 @@ function popular_books_query(PDO $pdo, int $limit): array
 
 /**
  * 帶伺服器端短檔快取取得熱門書目；快取命中時不呼叫 $loader，無 POSIX UID 或讀寫失敗時自動靜默退回 $loader。
+ * 實際線上應由 popular_books_db_clock($pdo) 提供 now 與 ym，確保快取與 SQL 共用同一資料庫時鐘。
  *
  * @param callable(int): array $loader 接收正規化後的 $limit，回傳已 finish_cards() 處理之陣列
  * @param array{cache_path?: string, now?: int, ym?: string, ttl?: int, uid_provider?: callable, lstat_fn?: callable, fstat_fn?: callable} $opts
