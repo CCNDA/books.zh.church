@@ -199,7 +199,9 @@ check(str_contains($apiSrc, "'/me/books'") && str_contains($apiSrc, "'/me/shelf'
     'api/index.php exposes all 6 M2-2 endpoints');
 check(str_contains($apiSrc, "header_remove('Access-Control-Allow-Origin')") && str_contains($apiSrc, "header('Cache-Control: no-store')"),
     'api/index.php removes CORS wildcard and sets no-store on private endpoints');
-check(str_contains($apiSrc, "isset(\$_COOKIE[MEMBER_SESSION_NAME])") && !str_contains($apiSrc, "_COOKIE['books_member"),
+// 只看 get_me_book() 這一支：整份檔案裡別的端點也有同一句，光看整份會誤判成有改到
+$meBookFn = preg_match('/^function get_me_book\(.*?^}/ms', $apiSrc, $mm) ? $mm[0] : '';
+check(str_contains($meBookFn, "isset(\$_COOKIE[MEMBER_SESSION_NAME])") && !str_contains($apiSrc, "_COOKIE['books_member"),
     'GET /api/me/books/{id} checks MEMBER_SESSION_NAME cookie before starting session');
 check(str_contains($shelfSrc, 'rel="canonical"') && str_contains($shelfSrc, 'noindex') && str_contains($shelfSrc, 'member_check_csrf()') && !str_contains($shelfSrc, 'sso_id'),
     'shelf.php handles canonical/noindex/CSRF and never exposes sso_id');

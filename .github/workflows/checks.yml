@@ -35,10 +35,16 @@ jobs:
         run: php tools/test_avatar_fallback.php
       - name: 前台 HTML 的 href／src 不夾樣板變數（不連資料庫）
         run: php tools/test_template_href.php
+      - name: 手機版書卡不撐出橫向捲動
+        run: php tools/test_card_overflow.php
+      - name: 重複書合併工具參數守門（沒帶 --dry-run／--commit 就拒絕）
+        run: php tools/test_merge_tool_args.php
       - name: 首頁 canonical／robots 規則（seoSync）
         run: node tools/test_home_seo.js
       - name: 書目頁前端購書鈕、延伸連結只出 http／https 網址（safeUrl）
         run: node tools/test_book_link_safeurl.js
+      - name: 短評實用數（回應慢時開關檢舉）
+        run: node tools/test_reviews_helpful.js
       - name: 語言分組規則（lang_group）
         run: php tools/test_lang_group.php
       - name: 找重複／書名鍵規則（lib_dupmatch）
@@ -55,6 +61,8 @@ jobs:
         run: python3 tools/test_bappress_daily.py
       - name: 重匯更新庫存狀態規則（不連資料庫）
         run: php tools/test_restock.php
+      - name: Tecman 爬蟲：簡轉繁、增量重抓、state 合併與 utf-8（不連網路）
+        run: python3 tests/test_tecman_parse.py
       - name: Tecman 購書連結 SQL 產生器（不連資料庫）
         run: php tools/test_tecman_links.php
       - name: 匯入器小規則：登記表、hold 人名不建、同商品取最新、沒中文書名只准 ISBN 合併、出版社欄去尾巴（不連資料庫）
