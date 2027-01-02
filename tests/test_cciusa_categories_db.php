@@ -1,0 +1,176 @@
+<?php
+declare(strict_types=1);
+/**
+ * apply_cciusa_categories.php 的資料庫測試：建一個自己的小資料庫，真的寫入再核對，跑完刪掉。Asana 1221840698953596
+ * 用法：CCIUSA_TEST_DB=books_cctest DB_HOST=… DB_USER=… DB_PASS=… php tests/test_cciusa_categories_db.php [工具路徑]
+ * 庫名一定要是 books_cctest 開頭，而且不能已經存在，所以不會碰到別的庫。需要能建庫的帳號。
+ */
+$db = getenv('CCIUSA_TEST_DB') ?: '';
+if (!preg_match('/^books_cctest\w*$/', $db)) { echo "CCIUSA_TEST_DB 要是 books_cctest 開頭\n"; exit(2); }
+$root = dirname(__DIR__);
+if (is_file("$root/config/app.local.php")) { echo "這個資料夾有 config/app.local.php，工具會連到那個庫，停\n"; exit(2); }
+$tool = realpath($argv[1] ?? "$root/tools/apply_cciusa_categories.php");
+$ok = $bad = 0;
+function t(string $n, bool $c, string $i = ''): void { global $ok, $bad; if ($c) { $ok++; echo "  ✓ {$n}\n"; } else { $bad++; echo "  ✗ {$n} {$i}\n"; } }
+
+$conn = fn() => new PDO('mysql:host=' . (getenv('DB_HOST') ?: '127.0.0.1') . ';charset=utf8mb4', getenv('DB_USER') ?: 'root', getenv('DB_PASS') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$p = $conn();
+$p->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); // 已經存在會直接失敗
+$tmp = sys_get_temp_dir() . '/' . $db . '_' . getmypid();
+mkdir($tmp, 0700);
+register_shutdown_function(function () use ($conn, $db, $tmp) {
+    $conn()->exec("DROP DATABASE `$db`");
+    foreach (glob("$tmp/*") as $f) unlink($f);
+    rmdir($tmp);
+});
+$p->exec("USE `$db`");
+foreach ([
+    'CREATE TABLE categories (category_id INT UNSIGNED PRIMARY KEY, code VARCHAR(40), name VARCHAR(50))',
+    'CREATE TABLE books (book_id INT UNSIGNED PRIMARY KEY, title VARCHAR(255), source VARCHAR(50), category_id INT UNSIGNED NULL, is_published TINYINT)',
+    'CREATE TABLE subjects (subject_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, scheme VARCHAR(20), code VARCHAR(40), label VARCHAR(150), UNIQUE (scheme, code, label))',
+    'CREATE TABLE book_subjects (book_subject_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, book_id INT UNSIGNED, subject_id INT UNSIGNED, weight INT NOT NULL DEFAULT 0, UNIQUE (book_id, subject_id), FOREIGN KEY (subject_id) REFERENCES subjects (subject_id))',
+    'CREATE TABLE editions (edition_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, book_id INT UNSIGNED, source VARCHAR(50), KEY (book_id))',
+    'CREATE TABLE book_category_locks (book_id INT UNSIGNED PRIMARY KEY)',
+    'CREATE TABLE nonbook_guard_log (id INT AUTO_INCREMENT PRIMARY KEY, book_id INT UNSIGNED, action VARCHAR(20), reviewed_at DATETIME)',
+] as $sql) $p->exec($sql . ' ENGINE=InnoDB');
+
+$C = [];
+foreach (['聖經', '青少年家庭', '職場工作', '見證', '聖經研究', '神學', '心理', '教會復興', '福音', '靈修', '文學', '門徒造就', '詩本樂譜', '綜合其他'] as $i => $n) {
+    $C[$n] = $i + 1;
+    $p->prepare('INSERT INTO categories VALUES (?, ?, ?)')->execute([$i + 1, "c$i", $n]);
+    if ($n !== '心理') $p->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cat', ?, ?)")->execute(["c$i", $n]); // 故意少一個，看工具會不會自己補
+}
+foreach ([72 => '聖經', 306 => '小本書門徒生活', 60 => '見證/傳記', 70 => '身心關懷', 91 => '金句卡/紅包/文具', 92 => '電子書', 52 => '註釋解經', 9999 => '新分類'] as $c => $l)
+    $p->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cciusa', ?, ?)")->execute([(string) $c, $l]);
+$sid = fn(string $s, string $l): int => (int) $p->query("SELECT subject_id FROM subjects WHERE scheme = " . $p->quote($s) . " AND label = " . $p->quote($l))->fetchColumn();
+$add = function (int $id, string $title, string $src, string $cat, int $pub, array $cc, array $tags, array $eds) use ($p, $C, $sid) {
+    $p->prepare('INSERT INTO books VALUES (?, ?, ?, ?, ?)')->execute([$id, $title, $src, $C[$cat], $pub]);
+    foreach ($cc as $l) $p->prepare('INSERT INTO book_subjects (book_id, subject_id, weight) VALUES (?, ?, 1)')->execute([$id, $sid('cciusa', $l)]);
+    foreach ($tags as $l => $w) $p->prepare('INSERT INTO book_subjects (book_id, subject_id, weight) VALUES (?, ?, ?)')->execute([$id, $sid('cat', $l), $w]);
+    foreach ($eds as $e) $p->prepare('INSERT INTO editions (book_id, source) VALUES (?, ?)')->execute([$id, $e]);
+};
+$add(1, '只有這家', 'cciusa', '綜合其他', 1, ['見證/傳記'], ['綜合其他' => 10, '福音' => 3], ['cciusa']);
+$add(2, '兩個官網分類', 'cciusa', '福音', 1, ['註釋解經', '見證/傳記'], ['福音' => 10], ['cciusa']);
+$add(3, '別家先有', 'campus', '福音', 1, ['見證/傳記', '註釋解經'], ['福音' => 10, '見證' => 7], ['campus', 'cciusa']);
+$add(4, '這家先有、後來別家也有', 'cciusa', '福音', 1, ['見證/傳記'], ['福音' => 10], ['cciusa', 'tecman']);
+$add(5, '人工定過', 'cciusa', '職場工作', 1, ['見證/傳記'], ['職場工作' => 10], ['cciusa']);
+$p->exec('INSERT INTO book_category_locks VALUES (5)');
+$add(6, '只有電子書分類', 'cciusa', '福音', 1, ['電子書'], ['福音' => 10], ['cciusa']);
+$add(7, '聖經盒裝附月曆', 'cciusa', '福音', 1, ['聖經', '金句卡/紅包/文具'], ['福音' => 10], ['cciusa']);
+$add(8, '要新增標籤的分類', 'cciusa', '福音', 1, ['身心關懷'], ['福音' => 10], ['cciusa']);
+$add(9, '對照表沒有的分類', 'cciusa', '福音', 1, ['新分類'], ['福音' => 10], ['cciusa']);
+$add(10, '已經放對', 'cciusa', '見證', 1, ['見證/傳記'], ['見證' => 10], ['cciusa']);
+$add(11, '別的書房', 'campus', '福音', 1, [], ['福音' => 10], ['campus']);
+$add(107477, '祈禱良伴', 'cciusa', '靈修', 1, ['小本書門徒生活'], [], ['cciusa']);
+$add(107856, '耶穌上 (漫畫)', 'cciusa', '福音', 1, ['註釋解經'], ['福音' => 10], ['cciusa']);
+$add(107966, '福音畫廊 (福音破冰卡)', 'cciusa', '福音', 1, ['金句卡/紅包/文具'], ['福音' => 10], ['cciusa']);
+
+$dump = fn(): array => [$p->query('SELECT * FROM books ORDER BY book_id')->fetchAll(), $p->query('SELECT * FROM book_subjects ORDER BY book_subject_id')->fetchAll()];
+$cat = fn(int $id): string => (string) array_search((int) $p->query("SELECT category_id FROM books WHERE book_id = $id")->fetchColumn(), $C);
+$pub = fn(int $id): int => (int) $p->query("SELECT is_published FROM books WHERE book_id = $id")->fetchColumn();
+$tags = fn(int $id): array => array_map('intval', $p->query("SELECT s.label, bs.weight FROM book_subjects bs JOIN subjects s ON s.subject_id = bs.subject_id AND s.scheme = 'cat' WHERE bs.book_id = $id ORDER BY bs.weight DESC, s.label")->fetchAll(PDO::FETCH_KEY_PAIR));
+$env = 'DB_NAME=' . escapeshellarg($db);
+$run = function (string $args) use ($tool, $env): array { exec("$env php " . escapeshellarg($tool) . " $args 2>&1", $l, $rc); return [$rc, implode("\n", $l)]; };
+$n = 0;
+$bk = function () use ($tmp, &$n): string { return "$tmp/b" . ++$n . '.json'; };
+$stop = function (string $name, string $args, string $say) use ($run, $dump): void {
+    $a = $dump(); [$rc, $o] = $run($args);
+    t("{$name}：停下、沒有寫入", $rc === 1 && $dump() === $a && str_contains($o, $say), "rc=$rc " . mb_substr($o, -200));
+};
+$orig = $dump();
+
+echo "不該動的時候\n";
+[$rc, $o] = $run("--dry-run --report=$tmp/dry.tsv");
+t('試跑：沒有寫入', $rc === 0 && $dump() === $orig, $o);
+$stop('沒給 --backup', '', '--backup');
+$stop('舊參數 --override-all', "--override-all --backup=$tmp/z.json", '不認得');
+file_put_contents("$tmp/have.json", 'x');
+$stop('備份檔已經存在', "--backup=$tmp/have.json", '寫不進');
+t('　原本那個檔沒有被蓋掉', file_get_contents("$tmp/have.json") === 'x');
+$stop('備份資料夾不存在', "--backup=$tmp/no/x.json", '寫不進');
+$stop('報表寫不進去', '--backup=' . $bk() . " --report=$tmp/no/x.tsv", '寫不進');
+if (is_writable('/dev/full')) $stop('磁碟滿了（報表）', '--backup=' . $bk() . ' --report=/dev/full', '/dev/full');
+$p->exec('RENAME TABLE book_category_locks TO x_locks');
+$stop('人工分類表不見了', '--backup=' . $bk(), 'book_category_locks');
+$stop('人工分類表不見了（試跑也要停）', '--dry-run', 'book_category_locks');
+$p->exec('RENAME TABLE x_locks TO book_category_locks');
+$p->exec("UPDATE books SET title = '改名了' WHERE book_id = 107477");
+$stop('單獨指定的書名對不上', '--backup=' . $bk(), '107477');
+$p->exec("UPDATE books SET title = '祈禱良伴' WHERE book_id = 107477");
+$p->exec("CREATE TRIGGER boom BEFORE UPDATE ON books FOR EACH ROW BEGIN IF NEW.book_id = 107856 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'boom'; END IF; END");
+$stop('寫到一半資料庫出錯', '--backup=' . $bk(), 'boom');
+$p->exec('DROP TRIGGER boom');
+$p->exec("CREATE TRIGGER twist BEFORE UPDATE ON books FOR EACH ROW SET NEW.is_published = IF(NEW.book_id = 107856, 0, NEW.is_published)");
+$stop('寫進去的跟預期不一樣', '--backup=' . $bk(), '讀回來');
+$p->exec('DROP TRIGGER twist');
+t('到這裡資料跟一開始一樣', $dump() === $orig);
+
+echo "套用\n";
+$b1 = $bk();
+[$rc, $o] = $run("--backup=$b1 --report=$tmp/r.tsv");
+t('結束碼 0', $rc === 0, $o);
+t('只有這家有：換成官網分類，舊標籤拿掉', $cat(1) === '見證' && $tags(1) === ['見證' => 10], json_encode($tags(1), JSON_UNESCAPED_UNICODE));
+t('兩個官網分類：優先序小的當主要，另一個當標籤', $cat(2) === '見證' && $tags(2) === ['見證' => 10, '聖經研究' => 5]);
+t('別家先有：主要分類、原有權重不動，只補標籤', $cat(3) === '福音' && $tags(3) === ['福音' => 10, '見證' => 7, '聖經研究' => 5], json_encode($tags(3), JSON_UNESCAPED_UNICODE));
+t('這家先有、別家也有版本：一樣不動主要分類', $cat(4) === '福音' && $tags(4) === ['福音' => 10, '見證' => 5]);
+t('人工定過：完全不動', $cat(5) === '職場工作' && $tags(5) === ['職場工作' => 10]);
+t('只有電子書分類、對照表沒有的分類：不動', $cat(6) === '福音' && $cat(9) === '福音' && $tags(6) === ['福音' => 10] && str_contains($o, '新分類'));
+t('同時在聖經和文具類：放聖經、不下架，列出來請人看', $cat(7) === '聖經' && $pub(7) === 1 && str_contains($o, "7\t聖經盒裝附月曆"));
+t('少的站內標籤會自己補', $cat(8) === '心理' && $tags(8) === ['心理' => 10]);
+t('單獨指定的照名單放', $cat(107477) === '靈修' && $tags(107477) === ['靈修' => 10] && $cat(107856) === '青少年家庭' && $tags(107856) === ['青少年家庭' => 10]);
+t('下架名單上的下架，其他都還在', $pub(107966) === 0 && (int) $p->query('SELECT COUNT(*) FROM books WHERE is_published = 0')->fetchColumn() === 1);
+t('別的書房的書不動', $cat(11) === '福音' && $tags(11) === ['福音' => 10]);
+$rep = array_map(fn($l) => (int) $l, array_slice(file("$tmp/r.tsv"), 1)); sort($rep);
+t('報表剛好列出主要分類會變或下架的 6 本', $rep === [1, 2, 7, 8, 107856, 107966], implode(',', $rep));
+t('試跑的報表跟正式的一樣', file_get_contents("$tmp/dry.tsv") === file_get_contents("$tmp/r.tsv"));
+$done = $dump();
+$b2 = $bk();
+[$rc, $o] = $run("--backup=$b2");
+t('再跑一次：沒有要改的、沒有寫入、不留空備份', $rc === 0 && $dump() === $done && str_contains($o, '沒有要改的') && !is_file($b2), $o);
+
+echo "還原\n";
+[$rc, $o] = $run("--undo=$b1 --dry-run");
+t('還原試跑：沒有寫入', $rc === 0 && $dump() === $done, $o);
+foreach (["UPDATE books SET category_id = {$C['文學']} WHERE book_id = 1" => "UPDATE books SET category_id = {$C['見證']} WHERE book_id = 1",
+          'UPDATE books SET is_published = 0 WHERE book_id = 2' => 'UPDATE books SET is_published = 1 WHERE book_id = 2',
+          'UPDATE book_subjects SET weight = 6 WHERE book_id = 3 AND weight = 5' => 'UPDATE book_subjects SET weight = 5 WHERE book_id = 3 AND weight = 6',
+          'INSERT INTO book_category_locks VALUES (1)' => 'DELETE FROM book_category_locks WHERE book_id = 1'] as $do => $back) {
+    $p->exec($do); $stop("套用後被人改過（{$do}）", "--undo=$b1", '整批不還原'); $p->exec($back);
+}
+$stop('拿別的檔當備份', "--undo=$tmp/have.json", '不是這支工具');
+$j = json_decode(file_get_contents($b1), true); $j['db'] = 'books_other'; file_put_contents("$tmp/o.json", json_encode($j));
+$stop('拿別的庫的備份', "--undo=$tmp/o.json", 'books_other');
+$p->exec("CREATE TRIGGER boom BEFORE UPDATE ON books FOR EACH ROW BEGIN IF NEW.book_id = 107856 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'boom'; END IF; END");
+$stop('還原到一半資料庫出錯', "--undo=$b1", 'boom');
+$p->exec('DROP TRIGGER boom');
+[$rc, $o] = $run("--undo=$b1");
+t('還原：每一列（含編號、權重、上下架）都跟一開始一樣', $rc === 0 && $dump() === $orig, $o);
+$stop('還原兩次', "--undo=$b1", '整批不還原');
+[$rc] = $run('--backup=' . $bk());
+$k = fn(array $d) => [$d[0], array_map(fn($r) => [$r['book_id'], $r['subject_id'], $r['weight']], $d[1])];
+$x = $k($dump()); $y = $k($done); sort($x[1]); sort($y[1]);
+t('還原後再套用：結果跟第一次一樣', $rc === 0 && $x === $y);
+
+echo "後台恢復上架過的\n";
+$p->exec('UPDATE books SET is_published = 1 WHERE book_id = 107966');
+$p->exec("INSERT INTO nonbook_guard_log (book_id, action, reviewed_at) VALUES (107966, 'restored', NOW())");
+[$rc, $o] = $run('--backup=' . $bk());
+t('不再下架，也不出錯', $rc === 0 && $pub(107966) === 1, $o);
+
+echo "同時有人在改\n";
+$p->exec("UPDATE books SET category_id = {$C['福音']} WHERE book_id = 1");
+$q = $conn(); $q->exec("USE `$db`");
+$q->beginTransaction();
+$q->exec("UPDATE books SET category_id = {$C['文學']} WHERE book_id = 1");
+$q->exec('INSERT INTO book_category_locks VALUES (1)');
+$b = $bk();
+$h = proc_open("$env php " . escapeshellarg($tool) . " --backup=$b 2>&1", [1 => ['pipe', 'w']], $pipes);
+usleep(1500000);
+$wait = proc_get_status($h)['running'];
+$q->commit();
+$o = stream_get_contents($pipes[1]);
+$st = proc_close($h);
+t('別人正在定分類：工具會等，等到以後照最新的算、尊重他定的，正常結束', $wait && $st === 0 && $cat(1) === '文學', "wait=" . json_encode($wait) . ' ' . $cat(1) . " rc=$st $o");
+
+echo "\n通過 {$ok}、失敗 {$bad}\n";
+exit($bad ? 1 : 0);
