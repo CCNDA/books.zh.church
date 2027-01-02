@@ -32,8 +32,10 @@
 -- 3. 先將備份檔還原到隔離暫存庫，依主鍵逐筆比對全部 16 欄位一致（驗證通過才准刪表）：
 --    （僅比筆數與非空數無法察覺欄位內容損壞；必須逐筆逐欄以 BINARY 與 NULL-safe <=> 比對）
 --      sha256sum -c "${BAK_FILE}.sha256"
---      # 於隔離暫存庫 tmp_ber_verify_<timestamp>（建最小 books 表滿足外鍵）匯入 "$BAK_FILE"，執行下列全欄比對查詢，
---      # 三項差異計數（missing_in_verify、extra_in_verify、diff_cols）皆必須為 0 且 src_cnt = verify_cnt：
+--      # 於同一隔離實例之暫存庫 tmp_ber_verify_<timestamp>（建最小 books 表滿足外鍵）匯入 "$BAK_FILE"，執行下列全欄比對查詢，
+--      # 三項差異計數（missing_in_verify、extra_in_verify、diff_cols）皆必須為 0 且 src_cnt = verify_cnt
+--      # （若驗證庫位於另一台獨立 MariaDB 實例而無法跨庫 JOIN，則對兩端各以主鍵排序匯出全 16 欄 HEX/NULL 規範檔並比對 sha256sum）：
+--        -- BEGIN_ROLLBACK_COMPARE_SQL
 --        SELECT
 --          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews) AS src_cnt,
 --          (SELECT COUNT(*) FROM `<verify_db>`.book_external_reviews) AS verify_cnt,
@@ -46,22 +48,23 @@
 --          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews s
 --             INNER JOIN `<verify_db>`.book_external_reviews v ON v.id = s.id
 --            WHERE NOT (
---              s.book_id            <=> v.book_id
---              AND BINARY s.type    <=> BINARY v.type
---              AND BINARY s.title   <=> BINARY v.title
---              AND BINARY s.source_name <=> BINARY v.source_name
---              AND BINARY s.url     <=> BINARY v.url
---              AND BINARY s.url_hash <=> BINARY v.url_hash
---              AND (s.video_id IS NULL AND v.video_id IS NULL OR BINARY s.video_id = BINARY v.video_id)
---              AND (s.summary IS NULL AND v.summary IS NULL OR BINARY s.summary = BINARY v.summary)
---              AND (s.submitted_by IS NULL AND v.submitted_by IS NULL OR BINARY s.submitted_by = BINARY v.submitted_by)
---              AND BINARY s.status  <=> BINARY v.status
---              AND (s.reviewed_by IS NULL AND v.reviewed_by IS NULL OR BINARY s.reviewed_by = BINARY v.reviewed_by)
---              AND s.reviewed_at    <=> v.reviewed_at
---              AND (s.reject_reason IS NULL AND v.reject_reason IS NULL OR BINARY s.reject_reason = BINARY v.reject_reason)
---              AND s.created_at     <=> v.created_at
---              AND s.approved_at    <=> v.approved_at
+--              s.book_id                  <=> v.book_id
+--              AND BINARY s.type          <=> BINARY v.type
+--              AND BINARY s.title         <=> BINARY v.title
+--              AND BINARY s.source_name   <=> BINARY v.source_name
+--              AND BINARY s.url           <=> BINARY v.url
+--              AND BINARY s.url_hash      <=> BINARY v.url_hash
+--              AND BINARY s.video_id      <=> BINARY v.video_id
+--              AND BINARY s.summary       <=> BINARY v.summary
+--              AND BINARY s.submitted_by  <=> BINARY v.submitted_by
+--              AND BINARY s.status        <=> BINARY v.status
+--              AND BINARY s.reviewed_by   <=> BINARY v.reviewed_by
+--              AND s.reviewed_at          <=> v.reviewed_at
+--              AND BINARY s.reject_reason <=> BINARY v.reject_reason
+--              AND s.created_at           <=> v.created_at
+--              AND s.approved_at          <=> v.approved_at
 --            )) AS diff_cols;
+--        -- END_ROLLBACK_COMPARE_SQL
 --      # 若任一差異 > 0，立刻停止，嚴禁執行步驟 4！確認三項差異皆為 0 後再刪除隔離暫存庫。
 --
 -- 4. 確認步驟 1～3 全部通過後，才執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
