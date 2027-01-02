@@ -38,7 +38,7 @@ $C = [];
 foreach (['聖經', '青少年家庭', '職場工作', '見證', '聖經研究', '神學', '心理', '教會復興', '福音', '靈修', '文學', '門徒造就', '詩本樂譜', '綜合其他'] as $i => $n) {
     $C[$n] = $i + 1;
     $p->prepare('INSERT INTO categories VALUES (?, ?, ?)')->execute([$i + 1, "c$i", $n]);
-    if ($n !== '心理') $p->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cat', ?, ?)")->execute(["c$i", $n]); // 故意少一個，看工具會不會自己補
+    if ($n !== '心理') $p->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cat', ?, ?)")->execute(["c$i", $n]); // 先少一個，看工具會不會停
 }
 foreach ([72 => '聖經', 306 => '小本書門徒生活', 60 => '見證/傳記', 70 => '身心關懷', 91 => '金句卡/紅包/文具', 92 => '電子書', 52 => '註釋解經', 9999 => '新分類'] as $c => $l)
     $p->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cciusa', ?, ?)")->execute([(string) $c, $l]);
@@ -65,7 +65,7 @@ $add(107477, '祈禱良伴', 'cciusa', '靈修', 1, ['小本書門徒生活'], [
 $add(107856, '耶穌上 (漫畫)', 'cciusa', '福音', 1, ['註釋解經'], ['福音' => 10], ['cciusa']);
 $add(107966, '福音畫廊 (福音破冰卡)', 'cciusa', '福音', 1, ['金句卡/紅包/文具'], ['福音' => 10], ['cciusa']);
 
-$dump = fn(): array => [$p->query('SELECT * FROM books ORDER BY book_id')->fetchAll(), $p->query('SELECT * FROM book_subjects ORDER BY book_subject_id')->fetchAll()];
+$dump = fn(): array => [$p->query('SELECT * FROM books ORDER BY book_id')->fetchAll(), $p->query('SELECT * FROM book_subjects ORDER BY book_subject_id')->fetchAll(), $p->query('SELECT * FROM subjects ORDER BY subject_id')->fetchAll()];
 $cat = fn(int $id): string => (string) array_search((int) $p->query("SELECT category_id FROM books WHERE book_id = $id")->fetchColumn(), $C);
 $pub = fn(int $id): int => (int) $p->query("SELECT is_published FROM books WHERE book_id = $id")->fetchColumn();
 $tags = fn(int $id): array => array_map('intval', $p->query("SELECT s.label, bs.weight FROM book_subjects bs JOIN subjects s ON s.subject_id = bs.subject_id AND s.scheme = 'cat' WHERE bs.book_id = $id ORDER BY bs.weight DESC, s.label")->fetchAll(PDO::FETCH_KEY_PAIR));
@@ -77,9 +77,12 @@ $stop = function (string $name, string $args, string $say) use ($run, $dump): vo
     $a = $dump(); [$rc, $o] = $run($args);
     t("{$name}：停下、沒有寫入", $rc === 1 && $dump() === $a && str_contains($o, $say), "rc=$rc " . mb_substr($o, -200));
 };
-$orig = $dump();
 
 echo "不該動的時候\n";
+$stop('少一個站內分類的標籤', '--backup=' . $bk(), '心理');
+$stop('少一個站內分類的標籤（試跑也要停）', '--dry-run', '心理');
+$p->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cat', ?, '心理')")->execute(['c' . ($C['心理'] - 1)]);
+$orig = $dump();
 [$rc, $o] = $run("--dry-run --report=$tmp/dry.tsv");
 t('試跑：沒有寫入', $rc === 0 && $dump() === $orig, $o);
 $stop('沒給 --backup', '', '--backup');
@@ -116,7 +119,7 @@ t('這家先有、別家也有版本：一樣不動主要分類', $cat(4) === '�
 t('人工定過：完全不動', $cat(5) === '職場工作' && $tags(5) === ['職場工作' => 10]);
 t('只有電子書分類、對照表沒有的分類：不動', $cat(6) === '福音' && $cat(9) === '福音' && $tags(6) === ['福音' => 10] && str_contains($o, '新分類'));
 t('同時在聖經和文具類：放聖經、不下架，列出來請人看', $cat(7) === '聖經' && $pub(7) === 1 && str_contains($o, "7\t聖經盒裝附月曆"));
-t('少的站內標籤會自己補', $cat(8) === '心理' && $tags(8) === ['心理' => 10]);
+t('原本沒有的標籤會補上', $cat(8) === '心理' && $tags(8) === ['心理' => 10]);
 t('單獨指定的照名單放', $cat(107477) === '靈修' && $tags(107477) === ['靈修' => 10] && $cat(107856) === '青少年家庭' && $tags(107856) === ['青少年家庭' => 10]);
 t('下架名單上的下架，其他都還在', $pub(107966) === 0 && (int) $p->query('SELECT COUNT(*) FROM books WHERE is_published = 0')->fetchColumn() === 1);
 t('別的書房的書不動', $cat(11) === '福音' && $tags(11) === ['福音' => 10]);
@@ -124,6 +127,12 @@ $rep = array_map(fn($l) => (int) $l, array_slice(file("$tmp/r.tsv"), 1)); sort($
 t('報表剛好列出主要分類會變或下架的 6 本', $rep === [1, 2, 7, 8, 107856, 107966], implode(',', $rep));
 t('試跑的報表跟正式的一樣', file_get_contents("$tmp/dry.tsv") === file_get_contents("$tmp/r.tsv"));
 $done = $dump();
+t('subjects 整張表沒有動', $done[2] === $orig[2]);
+$saved = [];
+foreach (json_decode(file_get_contents($b1), true)['books'] as $id => $b) foreach ($b['after']['tags'] as $s => $x) $saved[] = [$x[0], $id, $s, $x[1]];
+$real = array_map(fn($x) => array_map('intval', array_values($x)), $p->query("SELECT bs.* FROM book_subjects bs JOIN subjects s ON s.subject_id = bs.subject_id AND s.scheme = 'cat' WHERE bs.book_id IN (1,2,3,4,7,8,107477,107856,107966)")->fetchAll());
+sort($saved); sort($real);
+t('備份檔記的改完的樣子跟資料庫每一欄都一樣（含新編號）', $saved === $real, json_encode([$saved, $real]));
 $b2 = $bk();
 [$rc, $o] = $run("--backup=$b2");
 t('再跑一次：沒有要改的、沒有寫入、不留空備份', $rc === 0 && $dump() === $done && str_contains($o, '沒有要改的') && !is_file($b2), $o);
@@ -137,6 +146,12 @@ foreach (["UPDATE books SET category_id = {$C['文學']} WHERE book_id = 1" => "
           'INSERT INTO book_category_locks VALUES (1)' => 'DELETE FROM book_category_locks WHERE book_id = 1'] as $do => $back) {
     $p->exec($do); $stop("套用後被人改過（{$do}）", "--undo=$b1", '整批不還原'); $p->exec($back);
 }
+$row = $p->query("SELECT * FROM book_subjects WHERE book_id = 1 AND subject_id = " . $sid('cat', '見證'))->fetch();
+$p->exec("DELETE FROM book_subjects WHERE book_subject_id = {$row['book_subject_id']}");
+$p->exec("INSERT INTO book_subjects (book_id, subject_id, weight) VALUES ({$row['book_id']}, {$row['subject_id']}, {$row['weight']})");
+$stop('同一個標籤刪掉再加回來、權重一樣（只有編號變）', "--undo=$b1", '整批不還原');
+$p->exec("UPDATE book_subjects SET book_subject_id = {$row['book_subject_id']} WHERE book_id = 1 AND subject_id = {$row['subject_id']}");
+t('　測試自己改回來了', $dump() === $done);
 $stop('拿別的檔當備份', "--undo=$tmp/have.json", '不是這支工具');
 $j = json_decode(file_get_contents($b1), true); $j['db'] = 'books_other'; file_put_contents("$tmp/o.json", json_encode($j));
 $stop('拿別的庫的備份', "--undo=$tmp/o.json", 'books_other');
@@ -144,7 +159,7 @@ $p->exec("CREATE TRIGGER boom BEFORE UPDATE ON books FOR EACH ROW BEGIN IF NEW.b
 $stop('還原到一半資料庫出錯', "--undo=$b1", 'boom');
 $p->exec('DROP TRIGGER boom');
 [$rc, $o] = $run("--undo=$b1");
-t('還原：每一列（含編號、權重、上下架）都跟一開始一樣', $rc === 0 && $dump() === $orig, $o);
+t('還原：三張表每一列（含編號、權重、上下架）都跟一開始一樣', $rc === 0 && $dump() === $orig, $o);
 $stop('還原兩次', "--undo=$b1", '整批不還原');
 [$rc] = $run('--backup=' . $bk());
 $k = fn(array $d) => [$d[0], array_map(fn($r) => [$r['book_id'], $r['subject_id'], $r['weight']], $d[1])];
@@ -156,6 +171,16 @@ $p->exec('UPDATE books SET is_published = 1 WHERE book_id = 107966');
 $p->exec("INSERT INTO nonbook_guard_log (book_id, action, reviewed_at) VALUES (107966, 'restored', NOW())");
 [$rc, $o] = $run('--backup=' . $bk());
 t('不再下架，也不出錯', $rc === 0 && $pub(107966) === 1, $o);
+
+echo "人工定過、又在下架名單\n";
+$p->exec('DELETE FROM nonbook_guard_log');
+$p->exec('INSERT INTO book_category_locks VALUES (107966)');
+$a = $dump();
+[$rc, $o] = $run('--backup=' . $bk());
+t('整本不動、不下架，列出來請人看', $rc === 0 && $dump() === $a && $pub(107966) === 1 && str_contains($o, '沒有下架，請人看') && str_contains($o, "107966\t"), $o);
+$p->exec('DELETE FROM book_category_locks WHERE book_id = 107966');
+$run('--backup=' . $bk());
+t('　對照：沒有人定過就照名單下架', $pub(107966) === 0);
 
 echo "同時有人在改\n";
 $p->exec("UPDATE books SET category_id = {$C['福音']} WHERE book_id = 1");

@@ -7,14 +7,15 @@ declare(strict_types=1);
  * 規則
  *   - 只有這家有的書：整組換成對照後的分類（tools/cciusa_category_map.tsv，47 列，小霏 2027-01-02 定）。
  *   - 別家也有的書（books.source 是別家，或 editions 有別家的版本）：主要分類、原有標籤和權重都不動，只補標籤。
- *   - 人工定過分類的書（book_category_locks）：分類都不動。讀不到那張表就停，不當成「沒有人定過」。
+ *   - 人工定過分類的書（book_category_locks）：整本不動，在下架名單上也不下架，只列出來。讀不到那張表就停，不當成「沒有人定過」。
+ *   - 站內分類的標籤（subjects，scheme='cat'）少一個就停，不自己新增：新增了，還原時就要再判斷能不能刪。
  *   - 單獨指定的書（tools/cciusa_book_overrides.tsv）：照檔案放；下架也只看這份名單，書號和書名要對得上。
  *     官網分類是月曆、文具的書不在名單上時只提醒，不自動下架。
  *
  * 寫入
  *   - 先鎖住會動到的書和標籤，再算差別；全部在同一個交易，任何一筆不如預期就整批退回。
- *   - --backup 一定要給：動手前先把每一本原本的分類、標籤權重、上下架存進去，存不成就不寫。
- *   - --undo 用那份檔還原：先核對現在的資料還是套用後的樣子，有一本被別人改過就整批停。
+ *   - --backup 一定要給：每一本原本的、改完的分類、標籤（編號、權重）、上下架都存進去，存好才 COMMIT，存不成就整批退回。
+ *   - --undo 用那份檔還原：先逐欄核對現在的資料還是套用後的樣子（連標籤編號），有一本被別人動過就整批停；還原後再逐欄核對一次。
  *
  * 用法（主機 CLI）
  *   php tools/apply_cciusa_categories.php --dry-run [--report=/tmp/x.tsv]
@@ -111,7 +112,7 @@ function load_state(PDO $pdo, array $ids): array
     return $out;
 }
 
-/** 標籤只比 subject_id 和權重 */
+/** 標籤只比 subject_id 和權重（算差別用：要新增的標籤還沒有編號） */
 function weights(array $tags): array
 {
     $w = array_map(fn($t) => (int) $t[1], $tags);
@@ -152,13 +153,24 @@ function same_state(array $a, array $b): bool
     return $a['cat'] === $b['cat'] && $a['pub'] === $b['pub'] && weights($a['tags']) === weights($b['tags']);
 }
 
-/** 寫入後在同一個交易裡讀回，要跟預期的一樣 */
-function verify(PDO $pdo, array $books, string $want): void
+/** 每一欄都一樣，包含標籤編號：同一個標籤刪掉再加回來，編號會變，也算被動過 */
+function identical(array $a, array $b): bool
+{
+    $ids = array_map(fn($t) => (int) $t[0], $a['tags']);
+    $idsB = array_map(fn($t) => (int) $t[0], $b['tags']);
+    ksort($ids);
+    ksort($idsB);
+    return same_state($a, $b) && $ids === $idsB;
+}
+
+/** 寫入後在同一個交易裡讀回，要跟預期的一樣；回傳讀到的樣子（含新標籤的編號） */
+function verify(PDO $pdo, array $books, string $want, callable $same): array
 {
     $now = load_state($pdo, array_keys($books));
     foreach ($books as $bid => $b) {
-        if (!isset($now[$bid]) || !same_state($now[$bid], $b[$want])) throw new RuntimeException("書 {$bid}：寫入後讀回來跟預期不一樣");
+        if (!isset($now[$bid]) || !$same($now[$bid], $b[$want])) throw new RuntimeException("書 {$bid}：寫入後讀回來跟預期不一樣");
     }
+    return $now;
 }
 
 $pdo = db();
@@ -185,13 +197,13 @@ try {
         $bad = [];
         foreach ($books as $bid => $b) {
             if (!isset($now[$bid])) $bad[] = "{$bid}（書不見了）";
-            elseif (!same_state($now[$bid], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（套用後又被改過）";
+            elseif (!identical($now[$bid], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（套用後又被改過）";
             elseif (!empty($catLocked[$bid]) && ($b['before']['cat'] !== $b['after']['cat'] || weights($b['before']['tags']) !== weights($b['after']['tags']))) $bad[] = "{$bid} {$now[$bid]['title']}（後來有人定了分類）";
         }
         if ($bad) throw new RuntimeException("有 " . count($bad) . " 本跟套用後不一樣，整批不還原：\n  " . implode("\n  ", array_slice($bad, 0, 20)));
         $n = 0;
         foreach ($books as $bid => $b) $n += apply_change($pdo, (int) $bid, $now[$bid], $b['before']);
-        verify($pdo, $books, 'before');
+        verify($pdo, $books, 'before', 'identical');
         $write ? $pdo->commit() : $pdo->rollBack();
         echo ($write ? '還原完成' : '[dry-run 已退回，沒有寫入] 可以還原') . '：' . count($books) . " 本、{$n} 個改動\n";
         exit(0);
@@ -232,15 +244,11 @@ try {
     foreach ($pdo->query("SELECT subject_id, label, code FROM subjects WHERE scheme = 'cat'") as $r) {
         if (isset($cats[$r['label']]) && (string) $r['code'] === (string) $catCode[$r['label']]) $catSid[$r['label']] = (int) $r['subject_id'];
     }
-    $sid = function (string $name) use (&$catSid, $pdo, $catCode, $write, $cats): int {
-        if (isset($catSid[$name])) return $catSid[$name];
-        if (!$write) return $catSid[$name] = -$cats[$name]; // 試跑不新增標籤，用負數代表「會新增」
-        $pdo->prepare("INSERT INTO subjects (scheme, code, label) VALUES ('cat', ?, ?)")->execute([$catCode[$name], $name]);
-        return $catSid[$name] = (int) $pdo->lastInsertId();
-    };
+    $noTag = array_diff(array_filter(array_unique(array_merge(array_values($map), array_column($fixed, 'name')))), array_keys($catSid));
+    if ($noTag) throw new RuntimeException("subjects 裡沒有這個分類的標籤（scheme='cat'）：" . implode('、', $noTag));
 
     // ── 逐本算「改完要長什麼樣」 ───────────────────────────
-    $plan = []; $rows = []; $stats = []; $unmapped = []; $notice = []; $fixedUsed = 0;
+    $plan = []; $rows = []; $stats = []; $unmapped = []; $notice = []; $lockedDown = []; $fixedUsed = 0;
     $cnt = ['own' => 0, 'shared' => 0, 'locked' => 0, 'cat' => 0, 'down' => 0, 'keep' => 0, 'tagOnly' => 0];
     foreach ($state as $bid => $now) {
         $own = $now['source'] === 'cciusa' && !isset($otherStore[$bid]);
@@ -261,15 +269,19 @@ try {
             if ($fix['name'] !== '') $names = [$fix['name']];
         }
 
-        $to = $now;
-        if (isset($catLocked[$bid])) {
+        if (isset($catLocked[$bid])) { // 人工定過的整本不動
             $cnt['locked']++;
-        } elseif ($names && $own) {
+            if ($own && $now['cat'] !== null) $stats[$catName[$now['cat']]] = ($stats[$catName[$now['cat']]] ?? 0) + 1;
+            if ($own && ($fix['down'] ?? false) && $now['pub'] === 1) $lockedDown[] = "{$bid}\t{$now['title']}";
+            continue;
+        }
+        $to = $now;
+        if ($names && $own) {
             $to['cat'] = $cats[$names[0]];
             $to['tags'] = [];
-            foreach ($names as $i => $name) $to['tags'][$sid($name)] = [$now['tags'][$sid($name)][0] ?? 0, $i === 0 ? 10 : 5];
+            foreach ($names as $i => $name) $to['tags'][$catSid[$name]] = [$now['tags'][$catSid[$name]][0] ?? 0, $i === 0 ? 10 : 5];
         } elseif ($names) {
-            foreach ($names as $name) $to['tags'][$sid($name)] ??= [0, 5];
+            foreach ($names as $name) $to['tags'][$catSid[$name]] ??= [0, 5];
         }
         if ($own && ($fix['down'] ?? false) && $now['pub'] === 1) {
             if (isset($keep[$bid])) $cnt['keep']++; // 後台恢復上架過，尊重
@@ -296,6 +308,8 @@ try {
     if ($unmapped) { echo "\n== 對照表沒有的官網分類（略過）==\n"; foreach ($unmapped as $g => $n) echo "  {$g}\t{$n}\n"; }
     if ($notice) echo "\n== 官網放在月曆、文具，但不在下架名單，請人看 ==\n  " . implode("\n  ", $notice) . "\n";
 
+    if ($lockedDown) echo "\n== 在下架名單，但人工定過分類，沒有下架，請人看 ==\n  " . implode("\n  ", $lockedDown) . "\n";
+
     if ($report !== '') {
         $tsv = '';
         foreach (array_merge([['書號', '書名', '官網分類', '原本', '之後', '下架']], $rows) as $row) $tsv .= implode("\t", array_map(fn($x) => strtr((string) $x, "\t\r\n", '   '), $row)) . "\n";
@@ -313,11 +327,11 @@ try {
         exit(0);
     }
 
-    // ── 先存原本的資料，再寫 ───────────────────────────────
-    write_file($backup, json_encode(['tool' => TOOL, 'db' => $dbName, 'at' => date('c'), 'books' => $plan], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n", false);
+    // ── 寫入 → 讀回 → 存備份（含新標籤的編號）→ 才 COMMIT ──────
     $n = 0;
     foreach ($plan as $bid => $p) $n += apply_change($pdo, $bid, $state[$bid], $p['after']);
-    verify($pdo, $plan, 'after');
+    foreach (verify($pdo, $plan, 'after', 'same_state') as $bid => $now) $plan[$bid]['after'] = ['cat' => $now['cat'], 'pub' => $now['pub'], 'tags' => $now['tags']];
+    write_file($backup, json_encode(['tool' => TOOL, 'db' => $dbName, 'at' => date('c'), 'books' => $plan], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n", false);
     $pdo->commit();
     echo "\n完成寫入：" . count($plan) . " 本、{$n} 個改動\n原本的資料：{$backup}\n還原：php tools/apply_cciusa_categories.php --undo={$backup}\n";
 } catch (Throwable $e) {
