@@ -21,7 +21,9 @@ declare(strict_types=1);
  *   php tools/apply_cciusa_categories.php --dry-run [--report=/tmp/x.tsv]
  *   php tools/apply_cciusa_categories.php --backup=/path/x.json [--report=/tmp/x.tsv]
  *   php tools/apply_cciusa_categories.php --undo=/path/x.json [--dry-run]
- * 可重跑：沒有差別的書不會寫。結束碼 0＝成功，1＝停下、沒有寫入，2＝COMMIT 時斷線、結果不明（先查資料庫）。
+ *   php tools/apply_cciusa_categories.php --check=/path/x.json   只查不改：現在的資料是改之前、還是改之後的樣子（結果不明時用）
+ * 可重跑：沒有差別的書不會寫。結束碼 0＝成功，1＝停下、沒有寫入，2＝COMMIT 時斷線、結果不明（用 --check 查）。
+ * --check：0＝每一本都是改之後的樣子，3＝每一本都是改之前的樣子，4＝混在一起或有別的樣子（停下來問），1＝查不了。
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -35,17 +37,22 @@ require_once dirname(__DIR__) . '/app/lib/category_locks.php'; // 人工分類
 const TOOL = 'apply_cciusa_categories';
 
 foreach (array_slice($argv, 1) as $arg) {
-    if (!preg_match('/^--(dry-run|(backup|undo|report)=.+)$/', $arg)) {
+    if (!preg_match('/^--(dry-run|(backup|undo|check|report)=.+)$/', $arg)) {
         fwrite(STDERR, "不認得的參數：{$arg}\n");
         exit(1);
     }
 }
-$opt    = getopt('', ['dry-run', 'backup:', 'undo:', 'report:']);
+$opt    = getopt('', ['dry-run', 'backup:', 'undo:', 'check:', 'report:']);
 $dry    = array_key_exists('dry-run', $opt);
 $backup = (string) ($opt['backup'] ?? '');
 $undo   = (string) ($opt['undo'] ?? '');
+$check  = (string) ($opt['check'] ?? '');
 $report = (string) ($opt['report'] ?? '');
-if ($undo === '' && !$dry && $backup === '') {
+if (($undo !== '' && $check !== '') || ($check !== '' && $backup !== '')) {
+    fwrite(STDERR, "--check 不能跟 --undo、--backup 一起用\n");
+    exit(1);
+}
+if ($undo === '' && $check === '' && !$dry && $backup === '') {
     fwrite(STDERR, "要寫入請給 --backup=檔案（存原本的資料，還原要用）；只想看結果請加 --dry-run\n");
     exit(1);
 }
@@ -173,6 +180,16 @@ function verify(PDO $pdo, array $books, string $want, callable $same): array
     return $now;
 }
 
+/** 讀這支工具存的備份檔；不是這支存的、不是這個庫的、是空的都停 */
+function read_backup(string $file, string $dbName): array
+{
+    $raw = @file_get_contents($file);
+    $j = $raw === false ? null : json_decode($raw, true);
+    if (!is_array($j) || ($j['tool'] ?? '') !== TOOL || !is_array($j['books'] ?? null) || !$j['books']) throw new RuntimeException("{$file} 不是這支工具存的備份");
+    if ($j['db'] !== $dbName) throw new RuntimeException("備份是 {$j['db']} 的，現在連的是 {$dbName}");
+    return $j['books'];
+}
+
 /** COMMIT 送出去以後才斷線，資料庫可能已經存了、也可能沒有；這種不能說「沒有寫入」 */
 final class OutcomeUnknown extends RuntimeException {}
 
@@ -196,13 +213,31 @@ try {
     // category_locks() 在表不存在時會回空陣列，這裡不能當成沒有人定過
     if (!category_locks_table_exists($pdo)) throw new RuntimeException('找不到 book_category_locks（人工分類表），不敢動分類');
 
+    // ── 只查不改：拿備份逐本逐欄比（分類、上下架、標籤編號和權重）────────
+    if ($check !== '') {
+        $books = read_backup($check, $dbName);
+        $pdo->exec('SET TRANSACTION READ ONLY');
+        $pdo->beginTransaction();
+        $now = load_state($pdo, array_keys($books));
+        $pdo->rollBack();
+        $was = $done = 0; $other = [];
+        foreach ($books as $bid => $b) {
+            if (isset($now[$bid]) && identical($now[$bid], $b['before'])) $was++;
+            elseif (isset($now[$bid]) && identical($now[$bid], $b['after'])) $done++;
+            else $other[] = $bid . ' ' . (isset($now[$bid]) ? $now[$bid]['title'] : '（書不見了）');
+        }
+        $all = count($books);
+        echo "備份裡 {$all} 本：改之前的樣子 {$was} 本、改之後的樣子 {$done} 本、兩個都不是 " . count($other) . " 本\n";
+        if ($other) echo '  ' . implode("\n  ", array_slice($other, 0, 20)) . "\n";
+        if ($done === $all) { echo "→ 全部是改之後的樣子\n"; exit(0); }
+        if ($was === $all) { echo "→ 全部是改之前的樣子\n"; exit(3); }
+        echo "→ 不一致，停下來問，不要套用也不要還原\n";
+        exit(4);
+    }
+
     // ── 還原 ───────────────────────────────────────────────
     if ($undo !== '') {
-        $raw = @file_get_contents($undo);
-        $j = $raw === false ? null : json_decode($raw, true);
-        if (!is_array($j) || ($j['tool'] ?? '') !== TOOL || !is_array($j['books'] ?? null)) throw new RuntimeException("{$undo} 不是這支工具存的備份");
-        if ($j['db'] !== $dbName) throw new RuntimeException("備份是 {$j['db']} 的，現在連的是 {$dbName}");
-        $books = $j['books'];
+        $books = read_backup($undo, $dbName);
         $pdo->beginTransaction();
         lock_rows($pdo, array_keys($books));
         $now = load_state($pdo, array_keys($books));
@@ -351,7 +386,7 @@ try {
     commit_or_unknown($pdo, "備份檔：{$backup}");
     echo "\n完成寫入：" . count($plan) . " 本、{$n} 個改動\n原本的資料：{$backup}\n還原：php tools/apply_cciusa_categories.php --undo={$backup}\n";
 } catch (OutcomeUnknown $e) {
-    fwrite(STDERR, '結果不明：送出 COMMIT 時出錯，可能已經寫入、也可能沒有。請先查資料庫再決定，不要直接重跑；檔案都留著。' . $e->getMessage() . "\n");
+    fwrite(STDERR, '結果不明：送出 COMMIT 時出錯，可能已經寫入、也可能沒有。請先用 --check 查，不要直接重跑；檔案都留著。' . $e->getMessage() . "\n");
     exit(2);
 } catch (Throwable $e) {
     try {

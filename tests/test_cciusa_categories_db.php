@@ -142,6 +142,31 @@ $b2 = $bk();
 [$rc, $o] = $run("--backup=$b2");
 t('再跑一次：沒有要改的、沒有寫入、不留空備份', $rc === 0 && $dump() === $done && str_contains($o, '沒有要改的') && !is_file($b2), $o);
 
+echo "只查不改（--check）\n";
+$chk = function (string $name, string $file, int $want, string $say) use ($run, $dump): void {
+    $a = $dump(); [$rc, $o] = $run("--check=$file");
+    t($name, $rc === $want && str_contains($o, $say) && $dump() === $a, "rc=$rc $o");
+};
+$chk('套用完：全部是改之後', $b1, 0, '→ 全部是改之後的樣子');
+$p->exec('UPDATE books SET is_published = 1 WHERE book_id = 107966');
+$chk('只有上下架不一樣：不一致', $b1, 4, '不一致');
+$p->exec('UPDATE books SET is_published = 0 WHERE book_id = 107966');
+// 書 3 主要分類不變、只補標籤：只看「主要分類會變幾本」會看不出來
+$tagBook = $p->query('SELECT * FROM book_subjects WHERE book_id = 3 AND weight = 5')->fetch();
+$p->exec("DELETE FROM book_subjects WHERE book_subject_id = {$tagBook['book_subject_id']}");
+$chk('只少一個補上去的標籤：不一致', $b1, 4, '不一致');
+$j = json_decode(file_get_contents($b1), true); $j['books'] = [3 => $j['books'][3]]; file_put_contents("$tmp/tag.json", json_encode($j));
+$chk('　只看那一本（主要分類本來就沒有要變）：說是改之前', "$tmp/tag.json", 3, '→ 全部是改之前的樣子');
+$p->exec("INSERT INTO book_subjects VALUES ({$tagBook['book_subject_id']}, 3, {$tagBook['subject_id']}, 5)");
+$p->exec("UPDATE book_subjects SET book_subject_id = 999999 WHERE book_subject_id = {$tagBook['book_subject_id']}");
+$chk('只有標籤編號不一樣：不一致', $b1, 4, '兩個都不是 1 本');
+$p->exec("UPDATE book_subjects SET book_subject_id = {$tagBook['book_subject_id']} WHERE book_subject_id = 999999");
+$chk('　測試自己改回來了', $b1, 0, '→ 全部是改之後的樣子');
+$stop('拿別的檔來查', "--check=$tmp/have.json", '不是這支工具');
+$j = json_decode(file_get_contents($b1), true); $j['tool'] = 'apply_logos_categories'; file_put_contents("$tmp/other.json", json_encode($j));
+$stop('拿別支工具存的備份來查（格式一樣）', "--check=$tmp/other.json", '不是這支工具');
+$stop('--check 跟 --undo 一起給', "--check=$b1 --undo=$b1", '不能');
+
 echo "還原\n";
 [$rc, $o] = $run("--undo=$b1 --dry-run");
 t('還原試跑：沒有寫入', $rc === 0 && $dump() === $done, $o);
@@ -177,6 +202,7 @@ $stop('還原到一半資料庫出錯', "--undo=$b1", 'boom');
 $p->exec('DROP TRIGGER boom');
 [$rc, $o] = $run("--undo=$b1");
 t('還原：三張表每一列（含編號、權重、上下架）都跟一開始一樣', $rc === 0 && $dump() === $orig, $o);
+$chk('還原完再查：全部是改之前', $b1, 3, '→ 全部是改之前的樣子');
 $stop('還原兩次', "--undo=$b1", '整批不還原');
 [$rc] = $run('--backup=' . $bk());
 $k = fn(array $d) => [$d[0], array_map(fn($r) => [$r['book_id'], $r['subject_id'], $r['weight']], $d[1])];
@@ -232,9 +258,11 @@ $p->exec("UPDATE books SET category_id = {$C['福音']} WHERE book_id = 2");
 $f = $bk();
 [$rc, $o, $id] = $cut("--backup=$f", 'COMMIT');
 t('套用：說結果不明、結束碼 2、備份檔留著、不說沒有寫入', $id > 0 && $rc === 2 && str_contains($o, '結果不明') && str_contains($o, $f) && !str_contains($o, '沒有寫入') && is_array(json_decode((string) @file_get_contents($f), true)['books'] ?? null), "id=$id rc=$rc $o");
+$chk('　這次真的沒寫進去：--check 說是改之前', $f, 3, '→ 全部是改之前的樣子');
 $f = $bk(); $run("--backup=$f");
 [$rc, $o, $id] = $cut("--undo=$f", 'COMMIT');
 t('還原：一樣說結果不明、檔案留著', $id > 0 && $rc === 2 && str_contains($o, '結果不明') && !str_contains($o, '沒有寫入') && is_file($f), "id=$id rc=$rc $o");
+$chk('　這次還原沒有做成：--check 說是改之後', $f, 0, '→ 全部是改之後的樣子');
 
 echo "\n通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);
