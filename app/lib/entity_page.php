@@ -44,6 +44,7 @@ function render_entity_page(string $type): void
 
     $d = null;
     $dbError = false;
+    $mergedInto = null;
     $books = [];
     $pg = entity_pagination(0, 1);
     if ($id > 0) {
@@ -52,6 +53,9 @@ function render_entity_page(string $type): void
                 $d = category_detail($id);
             } elseif ($isPerson) {
                 $d = person_detail($id);
+                if (!$d && !$pageInvalid) {
+                    $mergedInto = person_redirect_target($id);
+                }
             } else {
                 $d = publisher_detail($id);
             }
@@ -69,6 +73,12 @@ function render_entity_page(string $type): void
             $d = null;
             $dbError = true;
         }
+    }
+
+    // 被併掉的作者編號 301 到保留的那位（做法同 book.php 的 book_redirects）。一律到第 1 頁：併過去之後原本的頁數對不上
+    if ($mergedInto !== null) {
+        header('Location: ' . entity_list_url('person', $mergedInto, 1), true, 301);
+        return;
     }
 
     $pageOutOfRange = ($d !== null && $pg['out_of_range']);

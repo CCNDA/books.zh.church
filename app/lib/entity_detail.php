@@ -35,6 +35,42 @@ function category_detail(int $id): ?array
     ];
 }
 
+/**
+ * 被併掉的作者編號 → 現在保留的那位（person_redirects）；沒有就回 null。
+ * 合併工具寫入時已經攤平；這裡仍往下找幾層，漏攤平時也只轉一次。走到圈子、或最後那位也不在 → null。
+ * 表還沒建（或網站帳號還讀不到）當作沒有轉址，照舊 404；其他資料庫錯誤往外丟，由頁面回 503。
+ */
+function person_redirect_target(int $id): ?int
+{
+    try {
+        $st = db()->prepare(
+            'SELECT r.new_person_id, p.person_id AS alive_id
+               FROM person_redirects r
+               LEFT JOIN persons p ON p.person_id = r.new_person_id
+              WHERE r.old_person_id = :id');
+        $cur = $id;
+        for ($hop = 0; $hop < 10; $hop++) {
+            $st->execute([':id' => $cur]);
+            $r = $st->fetch();
+            if (!$r) {
+                return null;
+            }
+            if ($r['alive_id'] !== null) {
+                return (int) $r['alive_id'];
+            }
+            $cur = (int) $r['new_person_id'];
+        }
+        return null;
+    } catch (PDOException $ex) {
+        // 1146 沒有這張表；1142 沒有讀這張表的權限
+        if (in_array((int) ($ex->errorInfo[1] ?? 0), [1146, 1142], true)) {
+            error_log('[person_redirects] ' . $ex->getMessage());
+            return null;
+        }
+        throw $ex;
+    }
+}
+
 function person_detail(int $id): ?array
 {
     $st = db()->prepare('SELECT person_id, name, name_en FROM persons WHERE person_id = :id');

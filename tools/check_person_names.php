@@ -338,6 +338,7 @@ if (!empty($opt['emit-sql'])) {
     fwrite($f, "--   仍然記成 author(它本來就是從 authors_raw 進來的)。角色正確化只對\n");
     fwrite($f, "--   **之後新匯入的書**生效(import.php 改用署名裡的角色)。既有關聯的角色\n");
     fwrite($f, "--   要不要回頭修,是另一件事,本票不處理。\n\n");
+    fwrite($f, "-- ★ B、D 段會寫 person_redirects(舊作者網址 301);先跑過 2027-01-02_person_redirects.sql,沒有這張表會直接報錯。\n\n");
     fwrite($f, "START TRANSACTION;\n\n");
 
     // (A) 刪:角色詞 / 填充詞
@@ -396,6 +397,7 @@ if (!empty($opt['emit-sql'])) {
         fwrite($f, sprintf("UPDATE IGNORE book_persons SET person_id = %d WHERE person_id = %d;\n", $b, $a));
         fwrite($f, sprintf("DELETE FROM persons WHERE person_id = %d;  -- %s → %s (%d)\n",
             $a, str_replace("\n", ' ', $p['row']['name']), $p['clean'], $b));
+        fwrite($f, pn_redirect_sql($a, $b));   // 舊網址 /person/$a 301 到 /person/$b
     }
     fwrite($f, "\n-- ═══ C. 剝乾淨但沒有既有正規列,直接改名:" . count($rename) . " 列 ═══\n");
     foreach ($rename as $p) {
@@ -419,6 +421,7 @@ if (!empty($opt['emit-sql'])) {
         fwrite($f, sprintf("-- UPDATE IGNORE book_persons SET person_id = %d WHERE person_id = %d;\n",
             (int) $keep['person_id'], (int) $drop['person_id']));
         fwrite($f, sprintf("-- DELETE FROM persons WHERE person_id = %d;\n", (int) $drop['person_id']));
+        fwrite($f, preg_replace('/^/m', '-- ', rtrim(pn_redirect_sql((int) $drop['person_id'], (int) $keep['person_id']))) . "\n");
     }
 
     // (E) 回查驗證 —— 不跑這段不算做完

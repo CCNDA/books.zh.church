@@ -2009,3 +2009,18 @@ function pn_drop_unlabeled_dupes(array $want): array
     }
     return $want;
 }
+
+/**
+ * 把作者 $drop 併進 $keep 時，要跟 DELETE FROM persons 一起跑的轉址 SQL（兩句，各一行）。
+ * 先把之前指向 $drop 的改指 $keep（不留轉址鏈），再記 $drop → $keep；表在 2027-01-02_person_redirects.sql。
+ * 只用在「一位併進一位」；拆成兩位以上、或不是人名直接刪的不寫。
+ */
+function pn_redirect_sql(int $drop, int $keep): string
+{
+    if ($drop <= 0 || $keep <= 0 || $drop === $keep) {
+        throw new InvalidArgumentException("作者轉址編號不對：{$drop} → {$keep}");
+    }
+    return "UPDATE person_redirects SET new_person_id = {$keep} WHERE new_person_id = {$drop};\n"
+         . "INSERT INTO person_redirects (old_person_id, new_person_id, reason) VALUES ({$drop}, {$keep}, 'merge')"
+         . " ON DUPLICATE KEY UPDATE new_person_id = VALUES(new_person_id), reason = VALUES(reason);\n";
+}
