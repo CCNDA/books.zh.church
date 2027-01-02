@@ -495,27 +495,69 @@ date_default_timezone_set($origPhpTz);
 @unlink($rolloverPath);
 
 // 5-1 其他 UID、寬鬆權限、符號連結、inode 競態、寫入失敗測試
-$otherUidOpts = $safeOpts;
-$otherUidOpts['fstat_fn'] = static fn($fh, string $p): array => ['dev' => 1, 'ino' => 10, 'uid' => $myUid + 99, 'mode' => 0100600];
+// 先用同一個月份（2026-12）與 TTL 內時間建立專屬快取檔並驗證「正常條件下確實讀得到」，再逐項只改單一安全條件避免假通過
+$secYm = '2026-12';
+$secWriteNow = $t0 + 320;
+$secReadNow = $secWriteNow + 10; // 距寫入僅 10 秒，遠小於 TTL 300 秒
+$secPayload = [['book_id' => 901, 'click_count' => 77]];
+$secCachePath = popular_books_cache_path(8, $fpProd, $appCacheDir, $safeOpts);
+@unlink($secCachePath);
+t_assert('安全測試前置：正常條件下 write_cache 成功寫入同月（2026-12）快取檔', popular_books_write_cache($secCachePath, $secPayload, $secWriteNow, $secYm, $safeOpts) === true);
+$secBaseSt = @lstat($secCachePath);
+$secBaseDev = is_array($secBaseSt) ? (int) $secBaseSt['dev'] : 1;
+$secBaseIno = is_array($secBaseSt) ? (int) $secBaseSt['ino'] : 10;
+$secBaselineOpts = [
+    'uid_provider' => static fn(): int => $myUid,
+    'lstat_fn' => static function (string $p) use ($myUid, $secBaseDev, $secBaseIno): array|false {
+        if (is_dir($p)) {
+            return ['dev' => $secBaseDev, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700];
+        }
+        return ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0100600];
+    },
+    'fstat_fn' => static fn($fh, string $p): array => ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0100600],
+];
+t_assert('安全測試前置（正向對照）：同一快取檔在同月（2026-12）、TTL 內、正常權限下 read_cache 必須命中', popular_books_read_cache($secCachePath, $secReadNow, $secYm, 300, $secBaselineOpts) === $secPayload);
+
+// (a) 只改 UID（其餘 dev/ino/mode/ym/ttl 全與正向對照一致）
+$otherUidOpts = $secBaselineOpts;
+$otherUidOpts['fstat_fn'] = static fn($fh, string $p): array => ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid + 99, 'mode' => 0100600];
 $otherUidOpts['lstat_fn'] = static fn(string $p): array => is_dir($p)
-    ? ['dev' => 1, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700]
-    : ['dev' => 1, 'ino' => 10, 'uid' => $myUid + 99, 'mode' => 0100600];
-t_assert('其他 UID 預建之快取檔：read_cache 拒絕讀取', popular_books_read_cache($cachePath, $t0 + 326, '2027-01', 300, $otherUidOpts) === null);
-t_assert('其他 UID 預建之快取檔：write_cache 拒絕覆寫', popular_books_write_cache($cachePath, [['book_id' => 888]], $t0 + 326, '2027-01', $otherUidOpts) === false);
+    ? ['dev' => $secBaseDev, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700]
+    : ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid + 99, 'mode' => 0100600];
+t_assert('只改 UID（其他 UID 預建之同月快取檔）：read_cache 拒絕讀取', popular_books_read_cache($secCachePath, $secReadNow, $secYm, 300, $otherUidOpts) === null);
+t_assert('只改 UID（其他 UID 預建之同月快取檔）：write_cache 拒絕覆寫', popular_books_write_cache($secCachePath, [['book_id' => 888]], $secReadNow, $secYm, $otherUidOpts) === false);
 
-$worldWriteOpts = $safeOpts;
-$worldWriteOpts['fstat_fn'] = static fn($fh, string $p): array => ['dev' => 1, 'ino' => 10, 'uid' => $myUid, 'mode' => 0100666];
-$worldWriteOpts['lstat_fn'] = static fn(string $p): array => ['dev' => 1, 'ino' => 10, 'uid' => $myUid, 'mode' => 0100666];
-t_assert('群組／其他人可寫之快取檔（0666）：read_cache 拒絕讀取', popular_books_read_cache($cachePath, $t0 + 326, '2027-01', 300, $worldWriteOpts) === null);
+// (b) 只改檔案權限（0666 與 0620；其餘 uid/dev/ino/ym/ttl 全與正向對照一致）
+$worldWriteOpts = $secBaselineOpts;
+$worldWriteOpts['fstat_fn'] = static fn($fh, string $p): array => ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0100666];
+$worldWriteOpts['lstat_fn'] = static fn(string $p): array => is_dir($p)
+    ? ['dev' => $secBaseDev, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700]
+    : ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0100666];
+t_assert('只改權限為 0666（同月、TTL 內）：read_cache 拒絕讀取', popular_books_read_cache($secCachePath, $secReadNow, $secYm, 300, $worldWriteOpts) === null);
+t_assert('只改權限為 0666（同月、TTL 內）：write_cache 拒絕覆寫', popular_books_write_cache($secCachePath, [['book_id' => 888]], $secReadNow, $secYm, $worldWriteOpts) === false);
 
-$raceOpts = $safeOpts;
-$raceOpts['fstat_fn'] = static fn($fh, string $p): array => ['dev' => 1, 'ino' => 10, 'uid' => $myUid, 'mode' => 0100600];
-$raceOpts['lstat_fn'] = static fn(string $p): array => ['dev' => 1, 'ino' => 99, 'uid' => $myUid, 'mode' => 0100600];
-t_assert('開檔後路徑被置換（fstat/lstat inode 不符）：read_cache 拒絕讀取', popular_books_read_cache($cachePath, $t0 + 326, '2027-01', 300, $raceOpts) === null);
+$groupWriteOpts = $secBaselineOpts;
+$groupWriteOpts['fstat_fn'] = static fn($fh, string $p): array => ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0100620];
+$groupWriteOpts['lstat_fn'] = static fn(string $p): array => is_dir($p)
+    ? ['dev' => $secBaseDev, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700]
+    : ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0100620];
+t_assert('只改權限為 0620 群組可寫（同月、TTL 內）：read_cache 拒絕讀取', popular_books_read_cache($secCachePath, $secReadNow, $secYm, 300, $groupWriteOpts) === null);
 
-$symlinkOpts = $safeOpts;
-$symlinkOpts['lstat_fn'] = static fn(string $p): array => ['dev' => 1, 'ino' => 10, 'uid' => $myUid, 'mode' => 0120777];
-t_assert('符號連結路徑（lstat S_IFLNK）：read_cache 與 write_cache 均拒絕', popular_books_read_cache($cachePath, $t0 + 326, '2027-01', 300, $symlinkOpts) === null && popular_books_write_cache($cachePath, [['book_id' => 1]], $t0 + 326, '2027-01', $symlinkOpts) === false);
+// (c) 只改 lstat inode（模擬開檔後路徑遭置換；其餘 uid/mode/dev/ym/ttl 全與正向對照一致）
+$raceOpts = $secBaselineOpts;
+$raceOpts['lstat_fn'] = static fn(string $p): array => is_dir($p)
+    ? ['dev' => $secBaseDev, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700]
+    : ['dev' => $secBaseDev, 'ino' => $secBaseIno + 1, 'uid' => $myUid, 'mode' => 0100600];
+t_assert('只改 lstat inode（開檔後路徑置換，同月、TTL 內）：read_cache 拒絕讀取', popular_books_read_cache($secCachePath, $secReadNow, $secYm, 300, $raceOpts) === null);
+
+// (d) 只改 lstat 檔案型別為符號連結（S_IFLNK；讀與寫拆開斷言，避免一邊掩蓋另一邊）
+$symlinkOpts = $secBaselineOpts;
+$symlinkOpts['lstat_fn'] = static fn(string $p): array => is_dir($p)
+    ? ['dev' => $secBaseDev, 'ino' => 1, 'uid' => $myUid, 'mode' => 0040700]
+    : ['dev' => $secBaseDev, 'ino' => $secBaseIno, 'uid' => $myUid, 'mode' => 0120777];
+t_assert('只改 lstat 型別為符號連結（S_IFLNK，同月、TTL 內）：read_cache 拒絕讀取', popular_books_read_cache($secCachePath, $secReadNow, $secYm, 300, $symlinkOpts) === null);
+t_assert('只改 lstat 型別為符號連結（S_IFLNK，同月、TTL 內）：write_cache 拒絕覆寫', popular_books_write_cache($secCachePath, [['book_id' => 1]], $secReadNow, $secYm, $symlinkOpts) === false);
+@unlink($secCachePath);
 
 // 寫入失敗（不存在之目錄）：靜默退回直查 loader，不影響回傳結果
 $badDirPath = $tmpRoot . DIRECTORY_SEPARATOR . 'nonexistent_dir' . DIRECTORY_SEPARATOR . 'books_popular_test_6.json';
@@ -534,9 +576,11 @@ if (function_exists('posix_geteuid')) {
     $rr1 = popular_books_cached(6, $realLoader, ['cache_path' => $realPath, 'now' => $t0, 'ym' => '2026-12', 'ttl' => 300]);
     $rr2 = popular_books_cached(6, $realLoader, ['cache_path' => $realPath, 'now' => $t0 + 10, 'ym' => '2026-12', 'ttl' => 300]);
     t_assert('Linux POSIX 真實權限與 fstat/lstat 命中快取', $realCalls === 1 && $rr1 === $rr2 && (fileperms($realPath) & 0777) === 0600);
+    t_assert('Linux POSIX 真實檔案正向對照：read_cache 於同月 TTL 內命中', popular_books_read_cache($realPath, $t0 + 10, '2026-12', 300) === $rr1);
     $symPath = $appCacheDir . DIRECTORY_SEPARATOR . 'sym_popular_6.json';
     @symlink($realPath, $symPath);
-    t_assert('Linux 真實符號連結：read/write 均拒絕', is_link($symPath) && popular_books_read_cache($symPath, $t0 + 10, '2026-12', 300) === null && popular_books_write_cache($symPath, [['book_id' => 1]], $t0 + 10, '2026-12') === false);
+    t_assert('Linux 真實符號連結（同月 TTL 內）：read_cache 拒絕讀取', is_link($symPath) && popular_books_read_cache($symPath, $t0 + 10, '2026-12', 300) === null);
+    t_assert('Linux 真實符號連結（同月 TTL 內）：write_cache 拒絕覆寫', is_link($symPath) && popular_books_write_cache($symPath, [['book_id' => 1]], $t0 + 10, '2026-12') === false);
     @unlink($symPath);
     @unlink($realPath);
 
@@ -580,6 +624,390 @@ foreach ([$appCacheDir, $chosenPriv, $privTmpBase, $mkdirFailTmp, $fileCollision
 }
 @rmdir($tmpRoot . DIRECTORY_SEPARATOR . 'storage');
 @rmdir($tmpRoot);
+
+/**
+ * 切分 SQL 檔內多筆陳述句（正確跳過單引號／雙引號／反引號字串與 --／#／/* 註解，不誤切 COMMENT 內分號）。
+ *
+ * @return list<string>
+ */
+function popular_test_split_sql(string $sql): array
+{
+    $stmts = [];
+    $buf = '';
+    $len = strlen($sql);
+    $inQuote = null;
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $sql[$i];
+        $next = ($i + 1 < $len) ? $sql[$i + 1] : '';
+        if ($inQuote !== null) {
+            $buf .= $ch;
+            if ($ch === '\\' && $inQuote !== '`') {
+                if ($i + 1 < $len) {
+                    $buf .= $sql[++$i];
+                }
+                continue;
+            }
+            if ($ch === $inQuote) {
+                if ($next === $inQuote) {
+                    $buf .= $sql[++$i];
+                } else {
+                    $inQuote = null;
+                }
+            }
+            continue;
+        }
+        if ($ch === '-' && $next === '-' && ($i + 2 >= $len || in_array($sql[$i + 2], [' ', "\t", "\r", "\n"], true))) {
+            while ($i < $len && $sql[$i] !== "\n") {
+                $i++;
+            }
+            continue;
+        }
+        if ($ch === '#') {
+            while ($i < $len && $sql[$i] !== "\n") {
+                $i++;
+            }
+            continue;
+        }
+        if ($ch === '/' && $next === '*') {
+            $i += 2;
+            while ($i + 1 < $len && !($sql[$i] === '*' && $sql[$i + 1] === '/')) {
+                $i++;
+            }
+            $i++;
+            continue;
+        }
+        if ($ch === "'" || $ch === '"' || $ch === '`') {
+            $inQuote = $ch;
+            $buf .= $ch;
+            continue;
+        }
+        if ($ch === ';') {
+            $trimmed = trim($buf);
+            if ($trimmed !== '') {
+                $stmts[] = $trimmed;
+            }
+            $buf = '';
+            continue;
+        }
+        $buf .= $ch;
+    }
+    $trimmed = trim($buf);
+    if ($trimmed !== '') {
+        $stmts[] = $trimmed;
+    }
+    return $stmts;
+}
+
+/**
+ * 隔離 MariaDB 10.11 防誤連守衛（比照 PR #100）：
+ * 1. 必須顯式設定 POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL=1；
+ * 2. DSN 禁止指定 dbname= 或 unix_socket=；
+ * 3. host 必須為本機迴路位址（127.0.0.1 / localhost / ::1）。
+ */
+function popular_test_validate_mysql_env(string $dsn, string $allowFlag): array
+{
+    if ($allowFlag !== '1') {
+        throw new RuntimeException('拒絕連線 MariaDB：必須顯式設定 POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL=1 才允許建立隔離拋棄式測試庫');
+    }
+    if (!str_starts_with(strtolower($dsn), 'mysql:')) {
+        throw new RuntimeException('拒絕連線 MariaDB：DSN 必須以 mysql: 開頭');
+    }
+    $body = substr($dsn, 6);
+    $params = [];
+    foreach (explode(';', $body) as $part) {
+        $part = trim($part);
+        if ($part === '' || !str_contains($part, '=')) {
+            continue;
+        }
+        [$k, $v] = explode('=', $part, 2);
+        $params[strtolower(trim($k))] = trim($v);
+    }
+    if (isset($params['dbname']) && $params['dbname'] !== '') {
+        throw new RuntimeException('拒絕連線 MariaDB：DSN 禁止帶入 dbname=，僅允許於本機建立全新拋棄式隔離庫');
+    }
+    if (isset($params['unix_socket']) && $params['unix_socket'] !== '') {
+        throw new RuntimeException('拒絕連線 MariaDB：DSN 禁止使用 unix_socket=，請指定本機 TCP（127.0.0.1）隔離實例');
+    }
+    $host = strtolower((string) ($params['host'] ?? ''));
+    if (!in_array($host, ['127.0.0.1', 'localhost', '::1'], true)) {
+        throw new RuntimeException("拒絕連線 MariaDB：僅允許本機隔離實例（127.0.0.1／localhost／::1），拒絕遠端主機 {$host}");
+    }
+    return $params;
+}
+
+echo "== 7. 隔離 MariaDB 10.11 防誤連守衛單元檢查 ==\n";
+$guardChecks = [
+    ['缺授權旗標 POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL=1 時拒跑', 'mysql:host=127.0.0.1;port=3306;charset=utf8mb4', ''],
+    ['DSN 帶入 dbname=books 時拒跑', 'mysql:host=127.0.0.1;port=3306;dbname=books;charset=utf8mb4', '1'],
+    ['DSN 帶入 unix_socket 時拒跑', 'mysql:unix_socket=/run/mysqld/mysqld.sock;charset=utf8mb4', '1'],
+    ['遠端主機 10.0.0.5 時拒跑', 'mysql:host=10.0.0.5;port=3306;charset=utf8mb4', '1'],
+];
+foreach ($guardChecks as [$gLabel, $gDsn, $gFlag]) {
+    $blocked = false;
+    try {
+        popular_test_validate_mysql_env($gDsn, $gFlag);
+    } catch (RuntimeException) {
+        $blocked = true;
+    }
+    t_assert("防誤連守衛：{$gLabel}", $blocked);
+}
+
+$mysqlDsn = trim((string) (getenv('POPULAR_TEST_MYSQL_DSN') ?: ''));
+if ($mysqlDsn !== '') {
+    echo "== 8. 隔離 MariaDB 10.11 實跑（正式庫 v_book_list＋book_clicks 定義、新舊 SQL 逐欄比對、真實 NOW()/跨月/下架/同分/多作者與 EXPLAIN） ==\n";
+    $allowFlag = trim((string) (getenv('POPULAR_TEST_MYSQL_ALLOW_EPHEMERAL') ?: ''));
+    popular_test_validate_mysql_env($mysqlDsn, $allowFlag);
+
+    $mysqlUser = (string) (getenv('POPULAR_TEST_MYSQL_USER') ?: 'root');
+    $mysqlPass = (string) (getenv('POPULAR_TEST_MYSQL_PASS') ?: '');
+    $pdoOpts = [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES   => false,
+    ];
+    $mpdo = new PDO($mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts);
+    $dbName = 'books_popular_test_ephemeral_' . bin2hex(random_bytes(5));
+    $createdEphemeralDb = false;
+
+    try {
+        $ver = (string) $mpdo->query('SELECT VERSION()')->fetchColumn();
+        t_assert("已連線真實 MariaDB（版本：{$ver}）", stripos($ver, 'mariadb') !== false);
+
+        $mpdo->exec("CREATE DATABASE `{$dbName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        $createdEphemeralDb = true;
+        $mpdo->exec("USE `{$dbName}`");
+
+        // 依序執行 repo 正式 migration 建立完整資料表與正式庫現行 v_book_list／book_clicks 定義
+        $migRoot = dirname(__DIR__) . '/database/migrations/';
+        $migFiles = [
+            '001_create_books_categories.sql',
+            '003_extend_books_for_import.sql',
+            '004_normalized_relations.sql',
+            '005_book_clicks.sql',
+            '2026-07-16_publisher_canonical.sql',
+            '2026-12-18_author_display_hidden.sql',
+        ];
+        foreach ($migFiles as $mf) {
+            $rawSql = (string) file_get_contents($migRoot . $mf);
+            t_assert("讀取正式 migration：{$mf}", $rawSql !== '');
+            foreach (popular_test_split_sql($rawSql) as $stmtSql) {
+                $st = $mpdo->query($stmtSql);
+                if ($st instanceof PDOStatement) {
+                    $st->fetchAll();
+                    $st->closeCursor();
+                }
+            }
+        }
+
+        // 驗證 SHOW CREATE VIEW v_book_list 與 SHOW CREATE TABLE book_clicks 與正式庫前提一致
+        $showView = $mpdo->query('SHOW CREATE VIEW v_book_list')->fetch();
+        $viewDef = (string) ($showView['Create View'] ?? '');
+        $showTable = $mpdo->query('SHOW CREATE TABLE book_clicks')->fetch();
+        $tableDef = (string) ($showTable['Create Table'] ?? '');
+        t_assert(
+            'MariaDB v_book_list 定義正確（單表 books、排除 display_hidden = 0、正規社名）',
+            str_contains($viewDef, 'from `books` `b`')
+            && str_contains($viewDef, '`bp`.`display_hidden` = 0')
+            && str_contains($viewDef, '`pub`.`canonical_id`')
+        );
+        t_assert(
+            'MariaDB book_clicks 定義正確（NOT NULL PRIMARY KEY click_id＋覆蓋索引 idx_month_book）',
+            str_contains($tableDef, '`click_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT')
+            && str_contains($tableDef, 'KEY `idx_month_book` (`clicked_at`,`book_id`)')
+        );
+
+        // 寫入涵蓋多作者／隱藏重名／多譯者／多版本正規社名／主封面／同分（含三書同分卡 LIMIT）／下架／無分類／跨月邊界之測試資料
+        $mpdo->exec("INSERT INTO categories (category_id, code, name, sort_order) VALUES (1, 'A0000', '神學', 1), (2, 'B0000', '靈修', 2)");
+        $mpdo->exec("INSERT INTO publishers (publisher_id, name_zh, canonical_id) VALUES (10, '校園書房', NULL), (11, '校園書房出版社', 10)");
+        $mpdo->exec("INSERT INTO persons (person_id, name) VALUES (1, '作者甲'), (2, '作者乙'), (3, '隱藏重名'), (4, '譯者甲'), (5, '譯者乙')");
+        $mpdo->exec(<<<'SQL'
+INSERT INTO books (book_id, title, subtitle, original_title, author, translator, publisher, publish_date, isbn13, cover_url, summary_short, summary, category_id, source, is_published, created_at) VALUES
+  (101, '書101-多作者多譯者多版本', '副標A', 'Orig A', '平面甲', '平面譯', '平面社', '2020-01-01', '9780000000101', '/c1.jpg', '短1', '詳1', 1, 'campus', 1, '2026-01-01 00:00:00'),
+  (102, '書102-同分低ID',           NULL,    NULL,     '作者102', NULL,    '社B',    '2021-01-01', NULL,            '/c2.jpg', '短2', '詳2', 2, 'campus', 1, '2026-01-02 00:00:00'),
+  (103, '書103-同分中ID',           NULL,    NULL,     '作者103', NULL,    '社C',    '2022-01-01', NULL,            '/c3.jpg', '短3', '詳3', 1, 'logos',  1, '2026-01-03 00:00:00'),
+  (104, '書104-未上架高點擊',       NULL,    NULL,     '作者104', NULL,    '社D',    '2023-01-01', NULL,            '/c4.jpg', '短4', '詳4', 1, 'logos',  0, '2026-01-04 00:00:00'),
+  (105, '書105-無分類跨月書',       NULL,    NULL,     '作者105', NULL,    '社E',    '2024-01-01', NULL,            '/c5.jpg', '短5', '詳5', NULL, 'seed', 1, '2026-01-05 00:00:00'),
+  (106, '書106-僅上月點擊',         NULL,    NULL,     '作者106', NULL,    '社F',    '2024-05-01', NULL,            '/c6.jpg', '短6', '詳6', 2, 'seed',   1, '2026-01-06 00:00:00'),
+  (107, '書107-本月低點擊',         NULL,    NULL,     '作者107', NULL,    '社G',    '2025-01-01', NULL,            '/c7.jpg', '短7', '詳7', 1, 'seed',   1, '2026-01-07 00:00:00'),
+  (108, '書108-同分高ID',           NULL,    NULL,     '作者108', NULL,    '社H',    '2025-06-01', NULL,            '/c8.jpg', '短8', '詳8', 2, 'seed',   1, '2026-01-08 00:00:00');
+INSERT INTO book_persons (book_person_id, book_id, person_id, role, role_order, display_hidden) VALUES
+  (1, 101, 1, 'author', 1, 0),
+  (2, 101, 2, 'author', 2, 0),
+  (3, 101, 3, 'author', 1, 1),
+  (4, 101, 4, 'translator', 1, 0),
+  (5, 101, 5, 'translator', 2, 0);
+INSERT INTO editions (edition_id, book_id, publisher_id, publish_date) VALUES
+  (1, 101, 11, '2021-05-01'),
+  (2, 101, 10, '2024-09-01');
+INSERT INTO identifiers (identifier_id, edition_id, id_type, id_value) VALUES
+  (1, 1, 'ISBN13', '9789861980001');
+INSERT INTO media (media_id, edition_id, media_type, url_or_path, is_primary) VALUES
+  (1, 1, 'cover', '/old.jpg', 0),
+  (2, 2, 'cover', '/primary.jpg', 1);
+SQL);
+
+        // 點擊資料：104(未上架)=10、101=4(另1筆11/30 23:59:59排除)、108/103/102 三書同分各=3、105=2(12月)+3(1月)、106=5(僅11月)、107=1(12月)+1(1月)
+        $mClick = $mpdo->prepare('INSERT INTO book_clicks (book_id, clicked_at, source) VALUES (?, ?, ?)');
+        for ($i = 0; $i < 10; $i++) { $mClick->execute([104, '2026-12-15 10:00:00', 'list']); }
+        $mClick->execute([101, '2026-11-30 23:59:59', 'list']);
+        $mClick->execute([101, '2026-12-01 00:00:00', 'list']);
+        for ($i = 0; $i < 3; $i++) { $mClick->execute([101, '2026-12-20 12:00:00', 'home']); }
+        for ($i = 0; $i < 3; $i++) { $mClick->execute([102, '2026-12-10 08:00:00', 'list']); }
+        for ($i = 0; $i < 3; $i++) { $mClick->execute([103, '2026-12-11 09:00:00', 'list']); }
+        for ($i = 0; $i < 3; $i++) { $mClick->execute([108, '2026-12-12 09:00:00', 'list']); }
+        for ($i = 0; $i < 2; $i++) { $mClick->execute([105, '2026-12-31 23:59:59', 'detail']); }
+        for ($i = 0; $i < 3; $i++) { $mClick->execute([105, '2027-01-01 00:00:00', 'detail']); }
+        for ($i = 0; $i < 5; $i++) { $mClick->execute([106, '2026-11-29 18:00:00', 'list']); }
+        $mClick->execute([107, '2026-12-25 10:00:00', 'search']);
+        $mClick->execute([107, '2027-01-01 00:00:01', 'search']);
+
+        $mBooksCnt = (int) $mpdo->query('SELECT COUNT(*) FROM books')->fetchColumn();
+        $mViewCnt = (int) $mpdo->query('SELECT COUNT(*) FROM v_book_list')->fetchColumn();
+        t_assert('MariaDB v_book_list 與 books 嚴格 1:1（多作者／多譯者／多版本／多封面皆不重複）', $mBooksCnt === 8 && $mViewCnt === 8);
+
+        // 固定 MariaDB session 時區 +08:00 與月底前 10 秒（2026-12-31 23:59:50）
+        $mpdo->exec("SET SESSION time_zone = '+08:00'");
+        $mpdo->exec("SET SESSION timestamp = UNIX_TIMESTAMP('2026-12-31 23:59:50')");
+        $mClkDec = popular_books_db_clock($mpdo);
+        t_assert(
+            'MariaDB 真實 popular_books_db_clock() 回傳 2026-12 月界',
+            $mClkDec['ym'] === '2026-12' && $mClkDec['month_start'] === '2026-12-01 00:00:00' && $mClkDec['now'] > 0
+        );
+
+        foreach ([1, 2, 3, 4, 6, 20] as $lim) {
+            $oldM = $runOld($mpdo, $lim);
+            $newM = popular_books_query($mpdo, $lim, $mClkDec['month_start']);
+            t_assert(
+                "MariaDB 10.11 2026-12 limit={$lim} 新舊查詢逐欄逐列完全一致（含三書同分 108/103/102）",
+                $oldM === $newM,
+                json_encode(['old' => array_column($oldM, 'book_id'), 'new' => array_column($newM, 'book_id')])
+            );
+        }
+
+        $mDecAll = popular_books_query($mpdo, 20, $mClkDec['month_start']);
+        t_assert(
+            'MariaDB 10.11 2026-12 排序正確（排除未上架 104、僅上月 106；同分 108 > 103 > 102）',
+            array_map(fn($r) => (int) $r['book_id'], $mDecAll) === [105, 101, 108, 103, 102, 107]
+            && array_map(fn($r) => (int) $r['click_count'], $mDecAll) === [5, 4, 3, 3, 3, 2]
+        );
+        $m101 = $mDecAll[1];
+        $m105 = $mDecAll[0];
+        t_assert(
+            'MariaDB 10.11 多作者／多譯者／隱藏排除／正規社名／主封面／最新出版日全欄正確',
+            $m101['author'] === '作者甲、作者乙'
+            && $m101['translator'] === '譯者甲、譯者乙'
+            && $m101['publisher'] === '校園書房'
+            && $m101['publish_date'] === '2024-09-01'
+            && $m101['cover_url'] === '/primary.jpg'
+            && $m101['category_name'] === '神學'
+            && $m105['category_id'] === null
+            && $m105['category_name'] === null
+        );
+
+        // 真實 MariaDB 跨月＋PHP(UTC)與 DB(+08:00)時區不同＋真實檔案快取串測
+        $mOrigTz = date_default_timezone_get();
+        date_default_timezone_set('UTC');
+        $mCacheDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'books_popular_mariadb_cache_' . bin2hex(random_bytes(4));
+        mkdir($mCacheDir, 0700, true);
+        @chmod($mCacheDir, 0700);
+        $mCachePath = popular_books_cache_path(6, $dbName, $mCacheDir);
+        $mDbCalls = 0;
+        $runMariaCached = static function () use ($mpdo, $mCachePath, &$mDbCalls): array {
+            $clk = popular_books_db_clock($mpdo);
+            return popular_books_cached(
+                6,
+                static function (int $n) use ($mpdo, $clk, &$mDbCalls): array {
+                    $mDbCalls++;
+                    return popular_books_query($mpdo, $n, $clk['month_start']);
+                },
+                ['cache_path' => $mCachePath, 'now' => $clk['now'], 'ym' => $clk['ym'], 'ttl' => 300]
+            );
+        };
+        try {
+            $mHit1 = $runMariaCached();
+            $mpdo->exec("SET SESSION timestamp = UNIX_TIMESTAMP('2026-12-31 23:59:59')");
+            $mHit2 = $runMariaCached();
+            t_assert('MariaDB 10.11 月底前 1 秒命中真實快取不重查', $mDbCalls === 1 && $mHit2 === $mHit1);
+
+            $mpdo->exec("SET SESSION timestamp = UNIX_TIMESTAMP('2027-01-01 00:00:00')");
+            $mClkJan = popular_books_db_clock($mpdo);
+            $mPhpYm = date('Y-m', $mClkJan['now']);
+            $mJanCached = $runMariaCached();
+            t_assert(
+                'MariaDB 10.11 跨月（DB=2027-01、PHP UTC=2026-12）單一時鐘立即失效並回傳 1 月榜',
+                $mPhpYm === '2026-12'
+                && $mClkJan['ym'] === '2027-01'
+                && $mDbCalls === 2
+                && array_map(fn($r) => (int) $r['book_id'], $mJanCached) === [105, 107]
+                && array_map(fn($r) => (int) $r['click_count'], $mJanCached) === [3, 1]
+            );
+
+            foreach ([1, 2, 6, 20] as $lim) {
+                t_assert("MariaDB 10.11 跨月 2027-01 limit={$lim} 新舊查詢逐欄完全一致", $runOld($mpdo, $lim) === popular_books_query($mpdo, $lim, $mClkJan['month_start']));
+            }
+
+            // 下架測試（書 105 下架 → 新舊直查皆立即排除；快取於 TTL 300 秒滿時重查移除）
+            $mpdo->exec('UPDATE books SET is_published = 0 WHERE book_id = 105');
+            $mUnpubNew = popular_books_query($mpdo, 6, $mClkJan['month_start']);
+            $mUnpubOld = $runOld($mpdo, 6);
+            t_assert(
+                'MariaDB 10.11 下架（is_published=0）後新舊查詢皆立即移除 105 且逐欄一致',
+                $mUnpubNew === $mUnpubOld && array_map(fn($r) => (int) $r['book_id'], $mUnpubNew) === [107]
+            );
+            $mpdo->exec("SET SESSION timestamp = UNIX_TIMESTAMP('2027-01-01 00:05:00')");
+            $mAfterTtl = $runMariaCached();
+            t_assert('MariaDB 10.11 下架後滿 300 秒快取自動重查移除 105', $mDbCalls === 3 && array_map(fn($r) => (int) $r['book_id'], $mAfterTtl) === [107]);
+        } finally {
+            date_default_timezone_set($mOrigTz);
+            if (is_file($mCachePath)) {
+                @unlink($mCachePath);
+            }
+            @rmdir($mCacheDir);
+        }
+
+        // 驗證 MariaDB 10.11 執行計畫（EXPLAIN）：內層 book_clicks 走 idx_month_book 覆蓋索引，無 LATERAL DERIVED
+        $mpdo->exec("SET SESSION timestamp = UNIX_TIMESTAMP('2026-12-31 23:59:50')");
+        $expStmt = $mpdo->prepare('EXPLAIN ' . popular_books_sql());
+        $expStmt->bindValue(':month_start', '2026-12-01 00:00:00', PDO::PARAM_STR);
+        $expStmt->bindValue(':limit', 20, PDO::PARAM_INT);
+        $expStmt->execute();
+        $expRows = $expStmt->fetchAll();
+        $bookClicksPlan = null;
+        $hasLateral = false;
+        foreach ($expRows as $er) {
+            if (($er['table'] ?? '') === 'k') {
+                $bookClicksPlan = $er;
+            }
+            if (stripos((string) ($er['select_type'] ?? ''), 'LATERAL') !== false) {
+                $hasLateral = true;
+            }
+        }
+        echo "  [EXPLAIN popular_books_sql]\n";
+        foreach ($expRows as $er) {
+            echo sprintf(
+                "    id=%s select_type=%s table=%s type=%s key=%s rows=%s Extra=%s\n",
+                (string) ($er['id'] ?? ''),
+                (string) ($er['select_type'] ?? ''),
+                (string) ($er['table'] ?? ''),
+                (string) ($er['type'] ?? ''),
+                (string) ($er['key'] ?? 'NULL'),
+                (string) ($er['rows'] ?? ''),
+                (string) ($er['Extra'] ?? '')
+            );
+        }
+        t_assert(
+            'MariaDB 10.11 EXPLAIN：book_clicks(k) 走 idx_month_book 覆蓋索引（Using index）且無 LATERAL DERIVED',
+            is_array($bookClicksPlan)
+            && ($bookClicksPlan['key'] ?? '') === 'idx_month_book'
+            && str_contains((string) ($bookClicksPlan['Extra'] ?? ''), 'Using index')
+            && !$hasLateral
+        );
+    } finally {
+        if ($createdEphemeralDb) {
+            $mpdo->exec("DROP DATABASE IF EXISTS `{$dbName}`");
+        }
+    }
+}
 
 echo "\n結果：PASS {$pass} / FAIL {$fail}\n";
 exit($fail === 0 ? 0 : 1);
