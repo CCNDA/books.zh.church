@@ -211,7 +211,7 @@ try {
         foreach ($books as $bid => $b) {
             if (!isset($now[$bid])) $bad[] = "{$bid}（書不見了）";
             elseif (!identical($now[$bid], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（套用後又被改過）";
-            elseif (isset($catLocked[$bid]) && !identical($b['before'], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（後來有人定了分類）"; // 只差上下架也算
+            elseif (!empty($catLocked[$bid]) && !identical($b['before'], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（後來有人定了分類）"; // 只差上下架也算
         }
         if ($bad) throw new RuntimeException("有 " . count($bad) . " 本跟套用後不一樣，整批不還原：\n  " . implode("\n  ", array_slice($bad, 0, 20)));
         $n = 0;
