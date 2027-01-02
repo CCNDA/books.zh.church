@@ -61,6 +61,8 @@ t('　沒有貨號也擋得到', imp_dup_edition($S, $E, null, $K()) === 'isbn')
 t('　人看過放行', imp_dup_edition($S, $E, 'c9622080944', $K(), ['c9622080944']) === null);
 t('　放行別的貨號沒有用', imp_dup_edition($S, $E, 'c9622080944', $K(), ['cX']) === 'isbn');
 t('　放行不能蓋過「貨號已有」', imp_dup_edition($S, $E, 'c9789622080942', $K(), ['c9789622080942']) === 'store');
+t('簡體電子書：站上那筆看不出繁簡，也要擋到', imp_edition_key('9789622080942', true, true) === imp_edition_key('9789622080942', true, false)
+  && imp_edition_key('9789622080942', true, false) !== imp_edition_key('9789622080942', false, false));
 t('該成功的：電子書版、簡體版、別的 ISBN、沒有 ISBN 都照匯', imp_dup_edition($S, $E, 'ce', $K(true)) === null && imp_dup_edition($S, $E, 'cs', $K(false, true)) === null
   && imp_dup_edition($S, $E, 'cz', imp_edition_key('9789628891528', false, false)) === null && imp_dup_edition($S, $E, 'cn', imp_edition_key(null, false, false)) === null);
 } else t('有 imp_dup_edition()', false);

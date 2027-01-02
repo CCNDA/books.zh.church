@@ -285,10 +285,11 @@ function imp_is_ebook(string $source, array $raw): bool
  */
 const DEDUP_EDITION_SOURCES = ['cciusa'];
 
-/** 同來源「同一個 ISBN、同樣是紙本或電子書、同樣是繁體或簡體」的鍵；沒有 ISBN 就不比。 */
+/** 同來源「同一個 ISBN、同一類（電子書／簡體紙本／繁體紙本）」的鍵；沒有 ISBN 就不比。 */
 function imp_edition_key(?string $isbn13, bool $isEbook, bool $isHans): ?string
 {
-    return $isbn13 ? $isbn13 . '|' . ($isEbook ? 'e' : 'p') . '|' . ($isHans ? 's' : 't') : null;
+    // 電子書不分繁簡：購書鈕只標「(電子書)」，從站上的資料看不出繁簡；分了會漏擋，不分頂多多列一筆給人看
+    return $isbn13 ? $isbn13 . '|' . ($isEbook ? 'e' : ($isHans ? 's' : 't')) : null;
 }
 
 /**
