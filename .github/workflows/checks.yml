@@ -65,8 +65,63 @@ jobs:
           python3 tools/test_source_list.py
       - name: 匯入器不得寫 persons.name_en（不連資料庫）
         run: python3 tools/test_no_name_en_write.py
+      - name: 各地讀書心得與影片核心（SQLite 單元與守衛反證）
+        run: php tools/test_external_reviews.php
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
         # 不用 gitleaks-action：組織 repo 要授權碼；直接跑官方映像，掃目前的檔案。誤報寫在 .gitleaksignore
         run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.21.2 dir /repo --redact --no-banner
+
+  mariadb-tests:
+    name: 隔離 MariaDB 10.11 實跑（M3-1 遷移／退版備份比對／防誤連）
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_ephemeral_test_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, pdo_sqlite
+          coverage: none
+      - name: 安裝 MariaDB 客戶端（mariadb / mariadb-dump）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mariadb-client
+      - name: M3-1 隔離 MariaDB 10.11 實跑（含 innodb_trx、mysqldump 還原逐筆全欄比對、損壞反證與守衛不刪庫驗證）
+        env:
+          EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL: '1'
+          EXT_REVIEWS_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;charset=utf8mb4'
+          EXT_REVIEWS_TEST_MYSQL_USER: 'root'
+          EXT_REVIEWS_TEST_MYSQL_PASS: 'ci_ephemeral_test_only'
+        run: php tools/test_external_reviews.php
+      - name: CLI 端對端防誤連反證（缺授權環境變數、帶 dbname、連遠端主機一律拒跑）
+        run: |
+          set +e
+          EXT_REVIEWS_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=3306;charset=utf8mb4' \
+            php tools/test_external_reviews.php >/dev/null 2>&1
+          RC_NO_FLAG=$?
+          EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL='1' \
+            EXT_REVIEWS_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=3306;dbname=books;charset=utf8mb4' \
+            php tools/test_external_reviews.php >/dev/null 2>&1
+          RC_DBNAME=$?
+          EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL='1' \
+            EXT_REVIEWS_TEST_MYSQL_DSN='mysql:host=10.0.0.5;port=3306;charset=utf8mb4' \
+            php tools/test_external_reviews.php >/dev/null 2>&1
+          RC_REMOTE=$?
+          set -e
+          echo "RC_NO_FLAG=$RC_NO_FLAG RC_DBNAME=$RC_DBNAME RC_REMOTE=$RC_REMOTE"
+          test "$RC_NO_FLAG" -ne 0
+          test "$RC_DBNAME" -ne 0
+          test "$RC_REMOTE" -ne 0

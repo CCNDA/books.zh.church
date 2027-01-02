@@ -470,45 +470,101 @@ check(
     'rollback SOP documents backup retention period and secure deletion'
 );
 $posStop = strpos($rbSql, '先停用所有寫入者');
+$posTrx  = strpos($rbSql, 'information_schema.innodb_trx');
 $posDump = strpos($rbSql, 'mysqldump --single-transaction');
-$posVerify = strpos($rbSql, '隔離暫存庫');
+$posDiff = strpos($rbSql, 'missing_in_verify');
 $posDrop = strpos($rbSql, 'DROP TABLE IF EXISTS book_external_reviews;');
 check(
-    $posStop !== false && $posDump !== false && $posVerify !== false && $posDrop !== false
-    && $posStop < $posDump && $posDump < $posVerify && $posVerify < $posDrop,
-    'rollback SOP enforces order: stop writers -> backup -> isolated restore verify -> DROP TABLE'
+    $posStop !== false && $posTrx !== false && $posDump !== false && $posDiff !== false && $posDrop !== false
+    && $posStop < $posTrx && $posTrx < $posDump && $posDump < $posDiff && $posDiff < $posDrop,
+    'rollback SOP enforces order: stop writers -> innodb_trx check -> backup -> PK all-column diff -> DROP TABLE'
 );
 check(
-    str_contains($migSql, '先停用所有寫入者並等在途交易完成'),
+    str_contains($rbSql, 'BINARY s.title')
+    && str_contains($rbSql, 'BINARY s.reviewed_by')
+    && str_contains($rbSql, 'BINARY s.reject_reason')
+    && str_contains($rbSql, 'diff_cols'),
+    'rollback SOP includes PK row-by-row all-column BINARY comparison SQL'
+);
+check(
+    str_contains($migSql, 'information_schema.innodb_trx') && str_contains($migSql, '逐筆比對全部 16 欄位'),
     'main migration header matches rollback SOP safe order'
 );
 
 // ── 10. 遷移生命週期測試（首次建表 → 重跑 → 寫入多狀態資料 → 備份 → 回退 → 恢復 → 逐欄比對）─────
-// 同時內建「隔離暫存庫安全守衛」（拒絕任何含 dbname 的 DSN、拒絕既有非空目標庫）並實跑反證測試。
+// 同時內建「隔離暫存庫安全守衛」（要求明確環境變數授權、僅限本機 127.0.0.1／::1／unix_socket、
+// 拒絕任何含 dbname 的 DSN、拒絕既有非空目標庫且守衛失敗時絕不刪庫）並實跑反證測試。
 const EXT_REVIEWS_TEMP_DB_PREFIX = 'tmp_ext_reviews_test_';
 
 /**
- * 驗證選用 MariaDB 測試 DSN：只允許未指定既有 dbname 的 mysql 伺服器連線，
- * 讓測試程式自行建立全新隨機暫存庫（tmp_ext_reviews_test_*），防止連錯正式庫或既有測試庫。
+ * 驗證選用 MariaDB 測試 DSN 與明確授權旗標：
+ * 1. 必須同時設定 EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL=1；
+ * 2. 只允許 mysql: 連線且嚴禁指定既有 dbname；
+ * 3. 只允許本機端點（host=127.0.0.1、host=::1 或本機絕對路徑 unix_socket=/...），禁止連往任何遠端主機或網域。
  *
- * @return array{ok:bool,reason?:string}
+ * @return array{ok:bool,reason?:string,host?:string,port?:int,unix_socket?:string}
  */
-function ext_review_validate_test_mysql_dsn(string $dsn): array
+function ext_review_validate_test_mysql_dsn(string $dsn, string $allowFlag): array
 {
+    if (trim($allowFlag) !== '1') {
+        return ['ok' => false, 'reason' => '拒絕執行：必須明確設定 EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL=1 才允許執行隔離 MariaDB 測試'];
+    }
     $trimmed = trim($dsn);
     if ($trimmed === '' || !str_starts_with($trimmed, 'mysql:')) {
-        return ['ok' => false, 'reason' => 'DSN 必須以 mysql: 開頭'];
+        return ['ok' => false, 'reason' => '拒絕執行：DSN 必須以 mysql: 開頭'];
     }
-    if (preg_match('/(?:^|;)\s*dbname\s*=/i', substr($trimmed, 6)) === 1) {
-        return ['ok' => false, 'reason' => '拒絕執行：EXT_REVIEWS_TEST_MYSQL_DSN 不可指定既有 dbname，程式只允許自行建立全新暫存測試庫'];
+    $body = substr($trimmed, 6);
+    $params = [];
+    foreach (explode(';', $body) as $part) {
+        $part = trim($part);
+        if ($part === '') {
+            continue;
+        }
+        $eqPos = strpos($part, '=');
+        if ($eqPos === false) {
+            return ['ok' => false, 'reason' => "拒絕執行：DSN 參數格式不正確（{$part}）"];
+        }
+        $k = strtolower(trim(substr($part, 0, $eqPos)));
+        $v = trim(substr($part, $eqPos + 1));
+        if ($k === '' || $v === '') {
+            return ['ok' => false, 'reason' => "拒絕執行：DSN 參數不可為空（{$part}）"];
+        }
+        if ($k === 'dbname') {
+            return ['ok' => false, 'reason' => '拒絕執行：EXT_REVIEWS_TEST_MYSQL_DSN 不可指定既有 dbname，程式只允許自行建立全新暫存測試庫'];
+        }
+        if (array_key_exists($k, $params)) {
+            return ['ok' => false, 'reason' => "拒絕執行：DSN 含有重複參數（{$k}）"];
+        }
+        $params[$k] = $v;
     }
-    return ['ok' => true];
+
+    $host = $params['host'] ?? '';
+    $sock = $params['unix_socket'] ?? '';
+    if ($host === '' && $sock === '') {
+        return ['ok' => false, 'reason' => '拒絕執行：DSN 必須明確指定本機 host=127.0.0.1（或 ::1）或 unix_socket'];
+    }
+    if ($host !== '' && !in_array($host, ['127.0.0.1', '::1'], true)) {
+        return ['ok' => false, 'reason' => "拒絕執行：只允許連本機 127.0.0.1／::1 或 unix_socket，禁止連往 {$host}"];
+    }
+    if ($sock !== '' && (!str_starts_with($sock, '/') || str_contains($sock, '..'))) {
+        return ['ok' => false, 'reason' => "拒絕執行：unix_socket 必須為安全本機絕對路徑（{$sock}）"];
+    }
+    $port = 3306;
+    if (isset($params['port'])) {
+        if (!ctype_digit($params['port']) || (int) $params['port'] < 1 || (int) $params['port'] > 65535) {
+            return ['ok' => false, 'reason' => '拒絕執行：DSN port 數值無效'];
+        }
+        $port = (int) $params['port'];
+    }
+
+    return ['ok' => true, 'host' => $host, 'port' => $port, 'unix_socket' => $sock];
 }
 
 /**
  * 執行破壞性遷移／回退測試前的目標庫守衛：
- * 1. 若指定預期暫存庫名，必須具 tmp_ext_reviews_test_ 前綴，且（在 MySQL 下）與 SELECT DATABASE() 一致；
- * 2. 目標資料庫必須為完全空庫（0 張資料表），只要已存在任何表或資料即立刻拒絕執行，不刪任何表。
+ * 1. 目標庫名必須具 tmp_ext_reviews_test_ 前綴且僅含小寫英數與底線；
+ * 2. 在 MySQL 下必須與 SELECT DATABASE() 一致；
+ * 3. 目標資料庫必須為完全空庫（0 張資料表），只要已存在任何表或資料即立刻拒絕執行，不刪任何表。
  */
 function ext_review_assert_empty_isolated_db(PDO $db, string $expectedTempDb): void
 {
@@ -530,6 +586,129 @@ function ext_review_assert_empty_isolated_db(PDO $db, string $expectedTempDb): v
     }
 }
 
+/**
+ * 隔離暫存庫受保護執行器：
+ * - 先檢查庫尚不存在才 CREATE DATABASE；
+ * - 通過 ext_review_assert_empty_isolated_db() 守衛後才設 $guardPassed = true 並執行 $body；
+ * - 只要守衛沒通過（包含建庫與檢查之間被其他連線寫入資料），finally 絕對不執行 DROP DATABASE。
+ */
+function ext_review_run_isolated_mariadb_db(PDO $mpdo, string $tempDb, callable $body, ?callable $afterCreateHook = null): void
+{
+    if (!str_starts_with($tempDb, EXT_REVIEWS_TEMP_DB_PREFIX) || !preg_match('/^[a-z0-9_]+$/', $tempDb)) {
+        throw new RuntimeException("拒絕執行：非法暫存庫名 {$tempDb}");
+    }
+    $existsStmt = $mpdo->prepare('SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?');
+    $existsStmt->execute([$tempDb]);
+    if ((int) $existsStmt->fetchColumn() !== 0) {
+        throw new RuntimeException("拒絕執行：暫存測試庫 {$tempDb} 已存在，禁止覆寫或刪除");
+    }
+
+    $createdTempDb = false;
+    $guardPassed = false;
+    try {
+        $mpdo->exec("CREATE DATABASE `{$tempDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        $createdTempDb = true;
+        if ($afterCreateHook !== null) {
+            $afterCreateHook($mpdo, $tempDb);
+        }
+        $mpdo->exec("USE `{$tempDb}`");
+        ext_review_assert_empty_isolated_db($mpdo, $tempDb);
+        $guardPassed = true;
+        $body($mpdo, $tempDb);
+    } finally {
+        if ($createdTempDb && $guardPassed && str_starts_with($tempDb, EXT_REVIEWS_TEMP_DB_PREFIX)) {
+            $mpdo->exec("DROP DATABASE IF EXISTS `{$tempDb}`");
+        }
+    }
+}
+
+/** 依主鍵逐筆比對兩座資料庫之 book_external_reviews 全部 16 欄位（同 _rollback.sql 步驟 3）。 */
+function ext_review_compare_tables_all_cols(PDO $mpdo, string $srcDb, string $verifyDb): array
+{
+    $sql = "
+        SELECT
+          (SELECT COUNT(*) FROM `{$srcDb}`.book_external_reviews) AS src_cnt,
+          (SELECT COUNT(*) FROM `{$verifyDb}`.book_external_reviews) AS verify_cnt,
+          (SELECT COUNT(*) FROM `{$srcDb}`.book_external_reviews s
+             LEFT JOIN `{$verifyDb}`.book_external_reviews v ON v.id = s.id
+            WHERE v.id IS NULL) AS missing_in_verify,
+          (SELECT COUNT(*) FROM `{$verifyDb}`.book_external_reviews v
+             LEFT JOIN `{$srcDb}`.book_external_reviews s ON s.id = v.id
+            WHERE s.id IS NULL) AS extra_in_verify,
+          (SELECT COUNT(*) FROM `{$srcDb}`.book_external_reviews s
+             INNER JOIN `{$verifyDb}`.book_external_reviews v ON v.id = s.id
+            WHERE NOT (
+              s.book_id            <=> v.book_id
+              AND BINARY s.type    <=> BINARY v.type
+              AND BINARY s.title   <=> BINARY v.title
+              AND BINARY s.source_name <=> BINARY v.source_name
+              AND BINARY s.url     <=> BINARY v.url
+              AND BINARY s.url_hash <=> BINARY v.url_hash
+              AND (s.video_id IS NULL AND v.video_id IS NULL OR BINARY s.video_id = BINARY v.video_id)
+              AND (s.summary IS NULL AND v.summary IS NULL OR BINARY s.summary = BINARY v.summary)
+              AND (s.submitted_by IS NULL AND v.submitted_by IS NULL OR BINARY s.submitted_by = BINARY v.submitted_by)
+              AND BINARY s.status  <=> BINARY v.status
+              AND (s.reviewed_by IS NULL AND v.reviewed_by IS NULL OR BINARY s.reviewed_by = BINARY v.reviewed_by)
+              AND s.reviewed_at    <=> v.reviewed_at
+              AND (s.reject_reason IS NULL AND v.reject_reason IS NULL OR BINARY s.reject_reason = BINARY v.reject_reason)
+              AND s.created_at     <=> v.created_at
+              AND s.approved_at    <=> v.approved_at
+            )) AS diff_cols
+    ";
+    $row = $mpdo->query($sql)->fetch(PDO::FETCH_ASSOC);
+    return [
+        'src_cnt'           => (int) ($row['src_cnt'] ?? -1),
+        'verify_cnt'        => (int) ($row['verify_cnt'] ?? -1),
+        'missing_in_verify' => (int) ($row['missing_in_verify'] ?? -1),
+        'extra_in_verify'   => (int) ($row['extra_in_verify'] ?? -1),
+        'diff_cols'         => (int) ($row['diff_cols'] ?? -1),
+    ];
+}
+
+/** 執行本機外部命令（密碼透過 env 傳遞、不進命令列參數）。 */
+function ext_review_run_cli(array $cmd, ?string $stdin = null, array $extraEnv = []): array
+{
+    $env = getenv();
+    if (!is_array($env)) {
+        $env = [];
+    }
+    foreach ($extraEnv as $k => $v) {
+        $env[$k] = $v;
+    }
+    $desc = [
+        0 => ['pipe', 'r'],
+        1 => ['pipe', 'w'],
+        2 => ['pipe', 'w'],
+    ];
+    $proc = proc_open($cmd, $desc, $pipes, null, $env);
+    if (!is_resource($proc)) {
+        throw new RuntimeException('無法啟動命令：' . implode(' ', $cmd));
+    }
+    if ($stdin !== null) {
+        fwrite($pipes[0], $stdin);
+    }
+    fclose($pipes[0]);
+    $stdout = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $stderr = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[2]);
+    $code = proc_close($proc);
+    return ['code' => $code, 'stdout' => $stdout, 'stderr' => $stderr];
+}
+
+/** 尋找系統上的 mariadb-dump / mysqldump 與 mariadb / mysql 執行檔。 */
+function ext_review_find_bin(array $candidates): ?string
+{
+    foreach ($candidates as $bin) {
+        $r = ext_review_run_cli(['which', $bin]);
+        $p = trim($r['stdout']);
+        if ($r['code'] === 0 && $p !== '' && is_executable($p)) {
+            return $p;
+        }
+    }
+    return null;
+}
+
 /** 將單份 .sql 檔去除 -- 註解並逐句執行（供隔離 MariaDB 暫存庫使用）。 */
 function ext_review_exec_sql_script(PDO $db, string $sql): void
 {
@@ -546,15 +725,21 @@ function ext_review_exec_sql_script(PDO $db, string $sql): void
     }
 }
 
-// 10-guard. 反證測試：驗證連錯資料庫（指定既有 dbname／非暫存庫名／庫內已有表與資料）一律被拒絕且不刪資料
-$badDsn1 = ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;dbname=books;charset=utf8mb4');
+// 10-guard. 反證測試：驗證缺明確授權、連遠端主機、帶 dbname、非暫存庫名、庫內已有表與資料一律拒跑且絕不刪庫
+check(!ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', '')['ok'], 'guard negtest: missing EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL=1 is rejected');
+check(!ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', '0')['ok'], 'guard negtest: allowFlag=0 is rejected');
+$badDsn1 = ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;dbname=books;charset=utf8mb4', '1');
 check(!$badDsn1['ok'] && str_contains($badDsn1['reason'] ?? '', 'dbname'), 'guard negtest: DSN specifying dbname=books is rejected');
-$badDsn2 = ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;port=3306;DBNAME=books_prod');
+$badDsn2 = ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;port=3306;DBNAME=books_prod', '1');
 check(!$badDsn2['ok'], 'guard negtest: DSN specifying uppercase DBNAME is rejected');
-$badDsn3 = ext_review_validate_test_mysql_dsn('sqlite:/tmp/prod.db');
+$badDsn3 = ext_review_validate_test_mysql_dsn('sqlite:/tmp/prod.db', '1');
 check(!$badDsn3['ok'], 'guard negtest: non-mysql DSN is rejected');
-$okDsn = ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;port=3306;charset=utf8mb4');
-check($okDsn['ok'], 'guard: server-level mysql DSN without dbname passes validation');
+check(!ext_review_validate_test_mysql_dsn('mysql:host=db.prod.ccnda.org;port=3306;charset=utf8mb4', '1')['ok'], 'guard negtest: remote domain DSN without dbname is rejected');
+check(!ext_review_validate_test_mysql_dsn('mysql:host=10.0.0.5;port=3306;charset=utf8mb4', '1')['ok'], 'guard negtest: remote IP DSN without dbname is rejected');
+check(!ext_review_validate_test_mysql_dsn('mysql:host=localhost;port=3306;charset=utf8mb4', '1')['ok'], 'guard negtest: ambiguous host=localhost is rejected (require 127.0.0.1 or unix_socket)');
+check(!ext_review_validate_test_mysql_dsn('mysql:port=3306;charset=utf8mb4', '1')['ok'], 'guard negtest: DSN without host or unix_socket is rejected');
+check(ext_review_validate_test_mysql_dsn('mysql:host=127.0.0.1;port=3306;charset=utf8mb4', '1')['ok'], 'guard: local 127.0.0.1 DSN with allowFlag=1 passes');
+check(ext_review_validate_test_mysql_dsn('mysql:unix_socket=/run/mysqld/mysqld.sock;charset=utf8mb4', '1')['ok'], 'guard: local unix_socket DSN with allowFlag=1 passes');
 
 // 目標庫名不具暫存前綴 → 拒絕
 $emptyGuardPdo = new PDO('sqlite::memory:');
@@ -576,22 +761,30 @@ try {
 }
 check($emptyPass, 'guard: empty ephemeral DB passes safety check');
 
-// 目標庫已有資料表與資料 → 拒絕執行且原有資料 100% 未被更動
+// 目標庫已有資料表與資料 → 走完整 try/finally 路徑驗證：守衛拒絕執行、finally 不觸發刪庫、資料 100% 留存
 $populatedGuardPdo = new PDO('sqlite::memory:');
 $populatedGuardPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $populatedGuardPdo->exec('CREATE TABLE book_external_reviews (id INTEGER PRIMARY KEY, title TEXT NOT NULL)');
 $populatedGuardPdo->exec("INSERT INTO book_external_reviews (id, title) VALUES (1, '正式資料不可刪除')");
 $rejectedPopulated = false;
+$guardPassedSim = false;
+$dropCalledInFinally = false;
 try {
     ext_review_assert_empty_isolated_db($populatedGuardPdo, EXT_REVIEWS_TEMP_DB_PREFIX . '20270102_000000_abcd1234');
+    $guardPassedSim = true;
 } catch (RuntimeException $e) {
     $rejectedPopulated = str_contains($e->getMessage(), '已存在資料表');
+} finally {
+    if ($guardPassedSim) {
+        $dropCalledInFinally = true;
+    }
 }
 check(
     $rejectedPopulated
+    && !$dropCalledInFinally
     && (int) $populatedGuardPdo->query('SELECT COUNT(*) FROM book_external_reviews')->fetchColumn() === 1
     && $populatedGuardPdo->query('SELECT title FROM book_external_reviews WHERE id = 1')->fetchColumn() === '正式資料不可刪除',
-    'guard negtest: target DB with existing tables/data is rejected without dropping or altering data'
+    'guard negtest: populated DB rejected and finally skips DROP leaving existing data intact'
 );
 
 // 10a. SQLite :memory: 等效生命週期（覆蓋 pending／approved／rejected 與全部審核欄位逐欄比對）
@@ -698,36 +891,78 @@ check(
     'lifecycle: restore matches all 3 backed-up rows field-by-field (pending/approved/rejected + audit columns)'
 );
 
-// 10e. 選用：於程式自建的全新隔離 MariaDB 暫存測試庫實跑原始 migration / rollback SQL，
-//      完整驗證「建立空暫存庫 → 建表／冪等重跑 → 寫入多狀態資料 → 備份 → 回退刪表 → 還原 → 逐欄比對 → 清理暫存庫」。
-//      安全硬限制：EXT_REVIEWS_TEST_MYSQL_DSN 不得包含 dbname=，否則直接中止拒絕執行。
+// 10e. 隔離 MariaDB 10.11 實跑（CI service container 或本機受限隔離實例）：
+//      必須同時具備本機 DSN（無 dbname）與 EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL=1。
+//      涵蓋：守衛拒跑且 finally 絕不刪庫（既有庫＋建庫後併發寫入兩條完整路徑）、
+//      information_schema.innodb_trx 偵測閒置未提交交易、實跑 mysqldump（umask 077／0700／0600／sha256）
+//      → 隔離庫匯入 → 依主鍵逐筆比對全部 16 欄位 → 刻意損壞單一欄位反證必抓出 → 正式回退 → 恢復全欄驗證。
 $mysqlDsn = getenv('EXT_REVIEWS_TEST_MYSQL_DSN');
 if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
-    $dsnCheck = ext_review_validate_test_mysql_dsn($mysqlDsn);
+    $allowFlag = (string) (getenv('EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL') ?: '');
+    $dsnCheck = ext_review_validate_test_mysql_dsn($mysqlDsn, $allowFlag);
     if (!$dsnCheck['ok']) {
         throw new RuntimeException($dsnCheck['reason'] ?? '無效的 MariaDB 測試 DSN');
     }
-    $mpdo = new PDO(
-        $mysqlDsn,
-        (string) (getenv('EXT_REVIEWS_TEST_MYSQL_USER') ?: ''),
-        (string) (getenv('EXT_REVIEWS_TEST_MYSQL_PASS') ?: ''),
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
-    );
-    $tempDb = EXT_REVIEWS_TEMP_DB_PREFIX . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
-    $existsStmt = $mpdo->prepare('SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?');
-    $existsStmt->execute([$tempDb]);
-    if ((int) $existsStmt->fetchColumn() !== 0) {
-        throw new RuntimeException("拒絕執行：暫存測試庫 {$tempDb} 已存在");
-    }
-    $createdTempDb = false;
-    try {
-        $mpdo->exec("CREATE DATABASE `{$tempDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-        $createdTempDb = true;
-        $mpdo->exec("USE `{$tempDb}`");
-        ext_review_assert_empty_isolated_db($mpdo, $tempDb);
+    $mysqlUser = (string) (getenv('EXT_REVIEWS_TEST_MYSQL_USER') ?: '');
+    $mysqlPass = (string) (getenv('EXT_REVIEWS_TEST_MYSQL_PASS') ?: '');
+    $pdoOpts = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC];
+    $mpdo = new PDO($mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts);
 
-        // 建立外鍵與遷移登記所需的最小基礎表
-        $mpdo->exec('
+    // 10e-1. 完整守衛＋finally 不刪庫實測 A：目標庫已存在且有資料 → 拒絕、不刪庫、資料留存
+    $sentDb1 = EXT_REVIEWS_TEMP_DB_PREFIX . 'sent1_' . bin2hex(random_bytes(4));
+    $mpdo->exec("CREATE DATABASE `{$sentDb1}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    try {
+        $mpdo->exec("CREATE TABLE `{$sentDb1}`.precious_data (id INT PRIMARY KEY, note VARCHAR(100) NOT NULL) ENGINE=InnoDB");
+        $mpdo->exec("INSERT INTO `{$sentDb1}`.precious_data (id, note) VALUES (1, '既有庫資料不可被刪')");
+        $bodyRan1 = false;
+        $caught1 = false;
+        try {
+            ext_review_run_isolated_mariadb_db($mpdo, $sentDb1, static function () use (&$bodyRan1): void {
+                $bodyRan1 = true;
+            });
+        } catch (RuntimeException $e) {
+            $caught1 = str_contains($e->getMessage(), '已存在');
+        }
+        $stillExists1 = (int) $mpdo->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = '{$sentDb1}'")->fetchColumn();
+        $stillNote1 = $stillExists1 === 1 ? (string) $mpdo->query("SELECT note FROM `{$sentDb1}`.precious_data WHERE id = 1")->fetchColumn() : '';
+        check($caught1 && !$bodyRan1 && $stillExists1 === 1 && $stillNote1 === '既有庫資料不可被刪', 'mariadb guard E2E: preexisting DB rejected without dropping data in finally');
+    } finally {
+        $mpdo->exec("DROP DATABASE IF EXISTS `{$sentDb1}`");
+    }
+
+    // 10e-2. 完整守衛＋finally 不刪庫實測 B：建庫後、空庫檢查前被另一條連線寫入資料 → 守衛拒絕、finally 絕不刪庫、資料留存
+    $sentDb2 = EXT_REVIEWS_TEMP_DB_PREFIX . 'sent2_' . bin2hex(random_bytes(4));
+    try {
+        $bodyRan2 = false;
+        $caught2 = false;
+        try {
+            ext_review_run_isolated_mariadb_db(
+                $mpdo,
+                $sentDb2,
+                static function () use (&$bodyRan2): void {
+                    $bodyRan2 = true;
+                },
+                static function (PDO $unused, string $dbName) use ($mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts): void {
+                    $otherConn = new PDO($mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts);
+                    $otherConn->exec("CREATE TABLE `{$dbName}`.concurrent_data (id INT PRIMARY KEY, note VARCHAR(100) NOT NULL) ENGINE=InnoDB");
+                    $otherConn->exec("INSERT INTO `{$dbName}`.concurrent_data (id, note) VALUES (1, '併發寫入資料不可被刪')");
+                }
+            );
+        } catch (RuntimeException $e) {
+            $caught2 = str_contains($e->getMessage(), '已存在資料表');
+        }
+        $stillExists2 = (int) $mpdo->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = '{$sentDb2}'")->fetchColumn();
+        $stillNote2 = $stillExists2 === 1 ? (string) $mpdo->query("SELECT note FROM `{$sentDb2}`.concurrent_data WHERE id = 1")->fetchColumn() : '';
+        check($caught2 && !$bodyRan2 && $stillExists2 === 1 && $stillNote2 === '併發寫入資料不可被刪', 'mariadb guard E2E: race-populated DB rejected and finally DOES NOT drop DB');
+    } finally {
+        $mpdo->exec("DROP DATABASE IF EXISTS `{$sentDb2}`");
+    }
+
+    // 10e-3. 真實退版 SOP 全流程：建表重跑 → innodb_trx 閒置交易偵測 → 私有目錄 mysqldump → 隔離庫匯入 → 16 欄全欄比對 → 刻意損壞反證 → 刪表 → 恢復驗證
+    $srcDb    = EXT_REVIEWS_TEMP_DB_PREFIX . 'src_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+    $verifyDb = EXT_REVIEWS_TEMP_DB_PREFIX . 'ver_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+    $setupBaseTables = static function (PDO $db): void {
+        $db->exec('
             CREATE TABLE books (
                 book_id INT UNSIGNED NOT NULL PRIMARY KEY,
                 title VARCHAR(255) NOT NULL,
@@ -740,6 +975,12 @@ if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
             INSERT INTO books (book_id, title, is_published) VALUES (301, "門徒的代價", 1);
         ');
+    };
+
+    ext_review_run_isolated_mariadb_db($mpdo, $srcDb, static function (PDO $mpdo, string $srcDb) use (
+        $verifyDb, $setupBaseTables, $migSql, $rbSql, $t1, $dsnCheck, $mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts
+    ): void {
+        $setupBaseTables($mpdo);
 
         // 首次建表 + 同版冪等重跑
         ext_review_exec_sql_script($mpdo, $migSql);
@@ -747,7 +988,7 @@ if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
         check(ext_review_table_exists($mpdo) === true, 'mariadb: migration create + idempotent rerun');
         check((int) $mpdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 1, 'mariadb: schema_migrations has 1 row');
 
-        // 寫入三筆資料（pending / approved / rejected）並匯出備份
+        // 寫入三筆資料（pending / approved / rejected）
         $mP = ext_review_create($mpdo, 301, [
             'type' => 'article', 'title' => '《門徒的代價》導讀', 'source_name' => '網協讀書會',
             'url' => 'https://example.org/mariadb-cost', 'summary' => '核心摘錄。', 'submitted_by' => 'member:99',
@@ -764,39 +1005,130 @@ if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
         $mRok = ext_review_reject($mpdo, (int) $mR['data']['id'], 'mira@ccnda.org', '純廣告非書評', $t1 + 340);
         check($mP['ok'] && $mA['ok'] && $mAok['ok'] && $mR['ok'] && $mRok['ok'], 'mariadb: insert pending + approved + rejected rows');
 
-        $mBackup = $mpdo->query('SELECT * FROM book_external_reviews ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC);
-        check(count($mBackup) === 3, 'mariadb: backup exports 3 rows');
+        // 驗證 SOP 步驟 1：information_schema.innodb_trx 能抓出另一條連線已開啟但閒置未提交的交易
+        $trxConn = new PDO($mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts);
+        $trxConn->exec("USE `{$srcDb}`");
+        $trxConn->beginTransaction();
+        $trxConn->exec("UPDATE book_external_reviews SET summary = '閒置未送出交易' WHERE id = " . (int) $mP['data']['id']);
+        $openTrxCount = (int) $mpdo->query('SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id <> CONNECTION_ID()')->fetchColumn();
+        check($openTrxCount >= 1, 'mariadb SOP step1: information_schema.innodb_trx detects idle uncommitted transaction');
+        $trxConn->rollBack();
+        $trxConn = null;
+        $afterTrxCount = (int) $mpdo->query('SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id <> CONNECTION_ID()')->fetchColumn();
+        check($afterTrxCount === 0, 'mariadb SOP step1: information_schema.innodb_trx returns 0 after transaction ends');
 
-        // 執行回退 SQL
-        ext_review_exec_sql_script($mpdo, $rbSql);
-        check(ext_review_table_exists($mpdo) === false, 'mariadb: rollback drops table');
-        check((int) $mpdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 0, 'mariadb: rollback removes schema_migrations row');
+        // 驗證 SOP 步驟 2～3：實跑 mariadb-dump／mysqldump、umask 077 受限權限、sha256、隔離庫還原與主鍵 16 欄逐筆比對＋損壞反證
+        $dumpBin  = ext_review_find_bin(['mariadb-dump', 'mysqldump']);
+        $mysqlBin = ext_review_find_bin(['mariadb', 'mysql']);
+        check($dumpBin !== null && $mysqlBin !== null, 'mariadb SOP: dump & client CLI tools available');
+        if ($dumpBin === null || $mysqlBin === null) {
+            return;
+        }
 
-        // 還原：重套遷移 + 匯入備份 + 重跑遷移確保登記完整 + 逐欄比對
-        ext_review_exec_sql_script($mpdo, $migSql);
-        $mIns = $mpdo->prepare(
-            'INSERT INTO book_external_reviews (' . implode(', ', $restoreCols) . ') VALUES (' . implode(', ', array_map(static fn (string $c): string => ':' . $c, $restoreCols)) . ')'
-        );
-        foreach ($mBackup as $mbr) {
-            $mParams = [];
-            foreach ($restoreCols as $c) {
-                $mParams[':' . $c] = $mbr[$c];
+        $cliConnArgs = [];
+        if (($dsnCheck['unix_socket'] ?? '') !== '') {
+            $cliConnArgs[] = '--socket=' . $dsnCheck['unix_socket'];
+        } else {
+            $cliConnArgs[] = '--protocol=TCP';
+            $cliConnArgs[] = '--host=' . ($dsnCheck['host'] ?? '127.0.0.1');
+            $cliConnArgs[] = '--port=' . (string) ($dsnCheck['port'] ?? 3306);
+        }
+        if ($mysqlUser !== '') {
+            $cliConnArgs[] = '--user=' . $mysqlUser;
+        }
+        $cliEnv = $mysqlPass !== '' ? ['MYSQL_PWD' => $mysqlPass] : [];
+        $sslArgs = str_contains(basename($dumpBin), 'mariadb') ? ['--skip-ssl'] : ['--ssl-mode=DISABLED'];
+        $clientSslArgs = str_contains(basename($mysqlBin), 'mariadb') ? ['--skip-ssl'] : ['--ssl-mode=DISABLED'];
+
+        $oldUmask = umask(0077);
+        $privDir = sys_get_temp_dir() . '/priv_ber_bak_' . bin2hex(random_bytes(6));
+        mkdir($privDir, 0700, true);
+        chmod($privDir, 0700);
+        $bakFile = $privDir . '/bak_book_external_reviews.sql';
+        try {
+            $dumpCmd = array_merge([$dumpBin], $cliConnArgs, $sslArgs, ['--single-transaction', '--quick', $srcDb, 'book_external_reviews']);
+            $dumpRes = ext_review_run_cli($dumpCmd, null, $cliEnv);
+            check($dumpRes['code'] === 0 && str_contains($dumpRes['stdout'], 'CREATE TABLE `book_external_reviews`'), 'mariadb SOP step2: real mysqldump succeeds');
+            file_put_contents($bakFile, $dumpRes['stdout']);
+            chmod($bakFile, 0600);
+            $dirMode = fileperms($privDir) & 0777;
+            $fileMode = fileperms($bakFile) & 0777;
+            $bakSha = hash_file('sha256', $bakFile);
+            check($dirMode === 0700 && $fileMode === 0600 && is_string($bakSha) && strlen($bakSha) === 64, 'mariadb SOP step2: private backup dir 0700, file 0600, sha256 computed');
+
+            // 在第二座隔離暫存庫匯入真實備份檔並執行主鍵逐筆全 16 欄比對＋刻意損壞反證
+            ext_review_run_isolated_mariadb_db($mpdo, $verifyDb, static function (PDO $mpdo, string $verifyDb) use (
+                $srcDb, $setupBaseTables, $mysqlBin, $cliConnArgs, $clientSslArgs, $cliEnv, $bakFile, $bakSha, $migSql, $rbSql, $mA, $mR
+            ): void {
+                $setupBaseTables($mpdo);
+                check(hash_file('sha256', $bakFile) === $bakSha, 'mariadb SOP step3: backup sha256 verified before restore');
+
+                $restoreCmd = array_merge([$mysqlBin], $cliConnArgs, $clientSslArgs, [$verifyDb]);
+                $restoreRes = ext_review_run_cli($restoreCmd, (string) file_get_contents($bakFile), $cliEnv);
+                check($restoreRes['code'] === 0, 'mariadb SOP step3: real backup SQL imports cleanly into isolated verify DB');
+
+                $cmpOk = ext_review_compare_tables_all_cols($mpdo, $srcDb, $verifyDb);
+                check(
+                    $cmpOk['src_cnt'] === 3
+                    && $cmpOk['verify_cnt'] === 3
+                    && $cmpOk['missing_in_verify'] === 0
+                    && $cmpOk['extra_in_verify'] === 0
+                    && $cmpOk['diff_cols'] === 0,
+                    'mariadb SOP step3: PK row-by-row all-16-column comparison passes (0 missing, 0 extra, 0 diff)'
+                );
+
+                // 刻意損壞反證 1：篡改單一欄位值（筆數、狀態分布、非空計數全部不變），全欄比對必須抓出 diff_cols = 1
+                $mpdo->exec("UPDATE `{$verifyDb}`.book_external_reviews SET reviewed_by = 'corrupted@ccnda.org' WHERE id = " . (int) $mA['data']['id']);
+                $cmpCorrupt1 = ext_review_compare_tables_all_cols($mpdo, $srcDb, $verifyDb);
+                check(
+                    $cmpCorrupt1['src_cnt'] === 3 && $cmpCorrupt1['verify_cnt'] === 3 && $cmpCorrupt1['diff_cols'] === 1,
+                    'mariadb SOP step3 negtest: single mutated reviewed_by column caught (diff_cols=1 despite identical counts)'
+                );
+
+                // 刻意損壞反證 2：退回原因尾端多一個空白（BINARY 精確比對必須抓出）
+                $mpdo->exec("UPDATE `{$verifyDb}`.book_external_reviews SET reject_reason = '純廣告非書評 ' WHERE id = " . (int) $mR['data']['id']);
+                $cmpCorrupt2 = ext_review_compare_tables_all_cols($mpdo, $srcDb, $verifyDb);
+                check($cmpCorrupt2['diff_cols'] === 2, 'mariadb SOP step3 negtest: trailing whitespace in reject_reason caught by BINARY diff (diff_cols=2)');
+
+                // 重匯乾淨備份讓 verifyDb 回到基準快照，再對 srcDb 執行真實回退與恢復
+                $restoreClean = ext_review_run_cli($restoreCmd, (string) file_get_contents($bakFile), $cliEnv);
+                check($restoreClean['code'] === 0 && ext_review_compare_tables_all_cols($mpdo, $srcDb, $verifyDb)['diff_cols'] === 0, 'mariadb SOP: verify DB re-synced to clean backup');
+
+                // 步驟 4～5：於 srcDb 執行真實 _rollback.sql
+                $mpdo->exec("USE `{$srcDb}`");
+                ext_review_exec_sql_script($mpdo, $rbSql);
+                check(ext_review_table_exists($mpdo) === false, 'mariadb SOP step4: rollback drops book_external_reviews');
+                check((int) $mpdo->query("SELECT COUNT(*) FROM `{$srcDb}`.schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 0, 'mariadb SOP step5: rollback removes schema_migrations row');
+
+                // 恢復步驟 2～4：重跑遷移 → 真實匯入備份檔 → 重跑遷移確認登記 → 與基準隔離庫逐筆全 16 欄比對
+                ext_review_exec_sql_script($mpdo, $migSql);
+                $recoverCmd = array_merge([$mysqlBin], $cliConnArgs, $clientSslArgs, [$srcDb]);
+                $recoverRes = ext_review_run_cli($recoverCmd, (string) file_get_contents($bakFile), $cliEnv);
+                check($recoverRes['code'] === 0, 'mariadb recovery: real backup SQL imports cleanly back into src DB');
+                ext_review_exec_sql_script($mpdo, $migSql);
+
+                $cmpRecovered = ext_review_compare_tables_all_cols($mpdo, $srcDb, $verifyDb);
+                check(
+                    ext_review_table_exists($mpdo) === true
+                    && $cmpRecovered['src_cnt'] === 3
+                    && $cmpRecovered['verify_cnt'] === 3
+                    && $cmpRecovered['missing_in_verify'] === 0
+                    && $cmpRecovered['extra_in_verify'] === 0
+                    && $cmpRecovered['diff_cols'] === 0
+                    && (int) $mpdo->query("SELECT COUNT(*) FROM `{$srcDb}`.schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 1,
+                    'mariadb recovery: restored src DB matches all 16 columns across all 3 rows + schema_migrations intact'
+                );
+            });
+        } finally {
+            umask($oldUmask);
+            if (is_file($bakFile)) {
+                unlink($bakFile);
             }
-            $mIns->execute($mParams);
+            if (is_dir($privDir)) {
+                rmdir($privDir);
+            }
         }
-        ext_review_exec_sql_script($mpdo, $migSql);
-        $mRestored = $mpdo->query('SELECT * FROM book_external_reviews ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC);
-        check(
-            ext_review_table_exists($mpdo) === true
-            && $mRestored === $mBackup
-            && (int) $mpdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 1,
-            'mariadb: restore + field-by-field comparison matches all 3 backed-up rows'
-        );
-    } finally {
-        if ($createdTempDb && str_starts_with($tempDb, EXT_REVIEWS_TEMP_DB_PREFIX)) {
-            $mpdo->exec("DROP DATABASE IF EXISTS `{$tempDb}`");
-        }
-    }
+    });
 }
 
 echo "PASS {$pass} / FAIL {$fail}\n";

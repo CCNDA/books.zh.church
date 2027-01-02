@@ -2,13 +2,17 @@
 --
 -- 【執行回退前必做步驟（順序嚴禁顛倒，避免備份後仍有寫入造成資料遺失）】
 --
--- 1. 先停用所有寫入者並等在途交易完成：
+-- 1. 先停用所有寫入者並以交易清單確認無在途／閒置未提交交易：
 --    - 停用或退版所有會寫入／讀取 book_external_reviews 的程式（M3-2 前台展示與匯入、M3-3 提報表單與後台審核）。
 --    - 同時暫停任何可能存取此表的排程、批次匯入與書目合併工具（tools/merge_duplicate_books.php；
 --      註：該工具已以 ext_review_table_exists($pdo) 保護，刪表後恢復執行不會中斷合併）。
---    - 確認已無進行中的讀寫交易：
---        SHOW PROCESSLIST;
---      並相隔 5 秒執行兩次確認筆數與最新時間不再變動：
+--    - 以具 PROCESS 權限之維運帳號查詢 information_schema.innodb_trx（SHOW PROCESSLIST 無法看出已開啟但閒置未送出的交易），
+--      確認已無任何其他開啟中或閒置未提交的交易（結果應為 0 筆）：
+--        SELECT trx_id, trx_state, trx_started, trx_mysql_thread_id,
+--               trx_tables_in_use, trx_tables_locked, trx_query
+--          FROM information_schema.innodb_trx
+--         WHERE trx_mysql_thread_id <> CONNECTION_ID();
+--      並相隔 5 秒執行兩次快照作為輔助確認（筆數與最新時間不再變動）：
 --        SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id,
 --               COALESCE(MAX(created_at), '') AS max_created,
 --               COALESCE(MAX(reviewed_at), '') AS max_reviewed
@@ -24,17 +28,41 @@
 --      mysqldump --single-transaction --quick <db_name> book_external_reviews > "$BAK_FILE"
 --      sha256sum "$BAK_FILE" > "${BAK_FILE}.sha256"
 --      ls -ld "$BACKUP_DIR" "$BAK_FILE"   # 確認目錄為 drwx------ (0700)、備份檔為 -rw------- (0600) 且非空
---    記錄來源摘要供步驟 3 核對：
---      SELECT status, COUNT(*) AS cnt,
---             SUM(submitted_by IS NOT NULL) AS has_submitter,
---             SUM(reviewed_by IS NOT NULL) AS has_reviewer
---        FROM book_external_reviews GROUP BY status ORDER BY status;
 --
--- 3. 先將備份檔還原到隔離暫存庫並比對資料與審核欄位（驗證通過才准刪表）：
+-- 3. 先將備份檔還原到隔離暫存庫，依主鍵逐筆比對全部 16 欄位一致（驗證通過才准刪表）：
+--    （僅比筆數與非空數無法察覺欄位內容損壞；必須逐筆逐欄以 BINARY 與 NULL-safe <=> 比對）
 --      sha256sum -c "${BAK_FILE}.sha256"
---      # 於隔離 MariaDB 建立全新暫存庫 tmp_ber_verify_<timestamp>（含最小 books 表以滿足外鍵），匯入 "$BAK_FILE"
---      # 逐項比對總筆數、各 status（pending／approved／rejected）筆數，以及 submitted_by、reviewed_by、
---      # reviewed_at、reject_reason、approved_at 皆與步驟 2 來源一致後，再刪除該隔離暫存庫。
+--      # 於隔離暫存庫 tmp_ber_verify_<timestamp>（建最小 books 表滿足外鍵）匯入 "$BAK_FILE"，執行下列全欄比對查詢，
+--      # 三項差異計數（missing_in_verify、extra_in_verify、diff_cols）皆必須為 0 且 src_cnt = verify_cnt：
+--        SELECT
+--          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews) AS src_cnt,
+--          (SELECT COUNT(*) FROM `<verify_db>`.book_external_reviews) AS verify_cnt,
+--          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews s
+--             LEFT JOIN `<verify_db>`.book_external_reviews v ON v.id = s.id
+--            WHERE v.id IS NULL) AS missing_in_verify,
+--          (SELECT COUNT(*) FROM `<verify_db>`.book_external_reviews v
+--             LEFT JOIN `<db_name>`.book_external_reviews s ON s.id = v.id
+--            WHERE s.id IS NULL) AS extra_in_verify,
+--          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews s
+--             INNER JOIN `<verify_db>`.book_external_reviews v ON v.id = s.id
+--            WHERE NOT (
+--              s.book_id            <=> v.book_id
+--              AND BINARY s.type    <=> BINARY v.type
+--              AND BINARY s.title   <=> BINARY v.title
+--              AND BINARY s.source_name <=> BINARY v.source_name
+--              AND BINARY s.url     <=> BINARY v.url
+--              AND BINARY s.url_hash <=> BINARY v.url_hash
+--              AND (s.video_id IS NULL AND v.video_id IS NULL OR BINARY s.video_id = BINARY v.video_id)
+--              AND (s.summary IS NULL AND v.summary IS NULL OR BINARY s.summary = BINARY v.summary)
+--              AND (s.submitted_by IS NULL AND v.submitted_by IS NULL OR BINARY s.submitted_by = BINARY v.submitted_by)
+--              AND BINARY s.status  <=> BINARY v.status
+--              AND (s.reviewed_by IS NULL AND v.reviewed_by IS NULL OR BINARY s.reviewed_by = BINARY v.reviewed_by)
+--              AND s.reviewed_at    <=> v.reviewed_at
+--              AND (s.reject_reason IS NULL AND v.reject_reason IS NULL OR BINARY s.reject_reason = BINARY v.reject_reason)
+--              AND s.created_at     <=> v.created_at
+--              AND s.approved_at    <=> v.approved_at
+--            )) AS diff_cols;
+--      # 若任一差異 > 0，立刻停止，嚴禁執行步驟 4！確認三項差異皆為 0 後再刪除隔離暫存庫。
 --
 -- 4. 確認步驟 1～3 全部通過後，才執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews_rollback.sql --commit
@@ -49,6 +77,8 @@
 -- - 清理方式：優先以覆寫刪除移除備份與校驗檔並留存操作紀錄：
 --     shred -u "$BAK_FILE" "${BAK_FILE}.sha256"
 --   （若檔案系統不支援 shred 覆寫，改用 rm -f 並確認目錄無殘留檔：ls -la "$BACKUP_DIR"）。
+-- - 儲存媒體邊界註記：於 SSD、寫入時複製（CoW）檔案系統、VM 快照或異地備份媒體上，shred／rm 無法保證實體層完全消除，
+--   應依主機儲存環境之磁碟加密與快照保留／輪替規範一併管理到期清除。
 --
 -- 【恢復步驟（重新啟用 M3-1 並還原資料）】
 -- 1. 核對備份檔完整性與權限：
@@ -58,11 +88,7 @@
 -- 3. 匯入回退前備份檔，並再重跑一次遷移檔確保 schema_migrations 登記完整：
 --      mysql <db_name> < "$BAK_FILE"
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
--- 4. 驗證還原後筆數、各狀態分布、審核欄位（submitted_by／reviewed_by／reviewed_at／reject_reason）與遷移登記：
---      SELECT status, COUNT(*) AS cnt,
---             SUM(submitted_by IS NOT NULL) AS has_submitter,
---             SUM(reviewed_by IS NOT NULL) AS has_reviewer
---        FROM book_external_reviews GROUP BY status ORDER BY status;
+-- 4. 驗證還原後逐筆全欄一致（將備份另匯入隔離暫存庫執行同步驟 3 全欄比對，確認三項差異皆為 0）與遷移登記：
 --      SELECT version, applied_at FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql';
 -- 5. 確認無誤後，再重新部署／啟用 M3-2 與 M3-3 程式。
 
