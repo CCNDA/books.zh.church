@@ -722,7 +722,8 @@ function get_books_popular(): never
         static fn(int $n): array => finish_cards(popular_books_query(db(), $n)),
         ['cache_path' => $cachePath, 'ttl' => POPULAR_CACHE_TTL]
     );
-    header('Cache-Control: public, max-age=' . POPULAR_CACHE_TTL);
+    // 僅保留伺服器端 5 分鐘快取，關閉瀏覽器／共用快取避免疊加成 10 分鐘或跨月殘留舊榜
+    header('Cache-Control: no-store');
     json_data($items);
 }
 

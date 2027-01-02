@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * 本月熱門書目（GET /api/books/popular）三段式查詢與短 TTL 快取（Asana 1216468228001935）。
+ * 本月熱門書目（GET /api/books/popular）三段式查詢與伺服器端短 TTL 快取（Asana 1216468228001935）。
  *
  * 效能根因與改法（經 2026-12-29 正式庫唯讀 cora_ro 實測，本月 27,679 筆點擊）：
  * - 舊查詢把 book_clicks 直接 JOIN 重量級檢視表 v_book_list 再做 12 欄 GROUP BY，耗時 10～16 秒。
@@ -13,10 +13,15 @@ declare(strict_types=1);
  *   2. 中層 top：聚合後（筆數大幅縮減）才 JOIN books 篩 is_published = 1 並 ORDER BY + LIMIT :limit（<= 20）；
  *   3. 外層：僅以 <= 20 筆主鍵 JOIN v_book_list 與 categories 補齊顯示欄位並保留排序（正式庫實測 0.14 秒，
  *      前 20 名 book_id 與順序與舊版完全一致，免動 schema）。
- * - 短快取（5 分鐘／300 秒）：優先寫入 app 自己的 storage/cache（由 .gitignore 排除、不進版控），
- *   若目錄不存在／不可寫才退回 sys_get_temp_dir()，並於讀寫前後檢查非符號連結與 POSIX 檔案擁有者（防多帳號主機
- *   /tmp 搶先建檔污染）；任何異常皆靜默退回直查資料庫。
- * - 註：快取 ym 取 PHP date('Y-m')、SQL 採 MariaDB NOW()；跨月若兩端時區不同，5 分鐘 TTL 內自動對齊。
+ * - SQL 等價前提（已對照 database/migrations/2026-12-18_author_display_hidden.sql 與 005_book_clicks.sql）：
+ *   1. v_book_list 定義為單表 `FROM books b` 搭配 SELECT 內純量相關子查詢，無 JOIN/WHERE/GROUP BY，與 books 嚴格 1:1；
+ *   2. book_clicks.click_id 為 NOT NULL PRIMARY KEY，COUNT(*) 與 COUNT(k.click_id) 嚴格等價。
+ * - 快取層級（僅保留伺服器端 5 分鐘／300 秒檔案快取，HTTP 回應明確下達 Cache-Control: no-store，避免瀏覽器／共用快取把過期或跨月資料再延 5 分鐘）：
+ *   - 僅於可驗證本行程 POSIX UID（posix_geteuid）時啟用檔案快取；查不出擁有者時直接停用檔案快取、退回直查 DB。
+ *   - 優先使用專案內已建立之私有 storage/cache，否則於系統暫存目錄建立專屬 0700 目錄（books_popular_cache_<uid>），
+ *     且目錄與檔案均驗證非符號連結、屬於目前 UID 且非群組／其他人可寫；讀取時先開檔再對 fd 執行 fstat 與 lstat inode 比對以防路徑競態。
+ *   - 寫入一律透過同目錄 tempnam + chmod 0600 + 原子 rename；任何異常皆靜默退回直查資料庫（0.14 秒）。
+ * - 下架與跨月失效口徑：書籍下架後最多延遲一個伺服器快取 TTL（300 秒）自熱門榜移除；跨月時伺服器快取鍵含 ym（Y-m）即刻失效。
  */
 
 const POPULAR_CACHE_TTL = 300;
@@ -64,47 +69,155 @@ function popular_books_db_fingerprint(array $dbConfig): string
     return substr(hash('sha256', $raw), 0, 12);
 }
 
-/** 預設快取目錄：優先使用專案內 storage/cache（若已存在且可寫），否則退回系統暫存目錄 */
-function popular_books_default_cache_dir(?string $appRoot = null): string
+/** 取得目前行程之 POSIX UID；若環境無 posix_geteuid 則回 null（停用檔案快取，fail-closed） */
+function popular_books_self_uid(?callable $uidProvider = null): ?int
 {
-    $root = $appRoot !== null && $appRoot !== '' ? rtrim($appRoot, '/\\') : dirname(__DIR__, 2);
-    $appCache = $root . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'cache';
-    if (is_dir($appCache) && !is_link($appCache) && is_writable($appCache)) {
-        return $appCache;
-    }
-    return sys_get_temp_dir();
-}
-
-function popular_books_cache_path(int $limit, string $dbFingerprint, ?string $cacheDir = null): string
-{
-    $limit = popular_books_clamp_limit($limit);
-    $fp = preg_replace('/[^a-f0-9]/', '', strtolower($dbFingerprint)) ?: 'default';
-    $fp = substr($fp, 0, 16);
-    $dir = rtrim($cacheDir !== null && $cacheDir !== '' ? $cacheDir : popular_books_default_cache_dir(), '/\\');
-    return $dir . DIRECTORY_SEPARATOR . "books_popular_{$fp}_{$limit}.json";
-}
-
-/** 確認既有快取檔不是符號連結，且在 POSIX 主機上屬於目前行程 UID（防 /tmp 搶建檔污染） */
-function popular_books_is_owned_by_self(string $path): bool
-{
-    if ($path === '' || is_link($path) || !is_file($path)) {
-        return false;
+    if ($uidProvider !== null) {
+        $uid = $uidProvider();
+        return is_int($uid) && $uid >= 0 ? $uid : null;
     }
     if (function_exists('posix_geteuid')) {
-        $owner = @fileowner($path);
-        if ($owner === false || $owner !== posix_geteuid()) {
-            return false;
-        }
+        return posix_geteuid();
+    }
+    return null;
+}
+
+/** 驗證快取目錄安全：非符號連結、實體目錄、可寫、屬本行程 UID 且不可由群組／其他人寫入 */
+function popular_books_dir_safe(string $dir, ?int $selfUid, ?callable $lstatFn = null): bool
+{
+    if ($selfUid === null || $dir === '' || is_link($dir) || !is_dir($dir) || !is_writable($dir)) {
+        return false;
+    }
+    $st = $lstatFn !== null ? $lstatFn($dir) : @lstat($dir);
+    if (!is_array($st)) {
+        return false;
+    }
+    $mode = (int) ($st['mode'] ?? 0);
+    if (($mode & 0170000) !== 0040000) {
+        return false;
+    }
+    if (($st['uid'] ?? null) !== $selfUid) {
+        return false;
+    }
+    if (($mode & 0022) !== 0) {
+        return false;
     }
     return true;
 }
 
-function popular_books_read_cache(string $path, int $now, string $ym, int $ttl = POPULAR_CACHE_TTL): ?array
+/**
+ * 預設快取目錄：
+ * - 無可驗證 POSIX UID 時回空字串（停用檔案快取）。
+ * - 優先使用專案內已建立且權限安全之 storage/cache；
+ * - 否則於系統暫存目錄建立僅限本 UID 存取的 0700 私有子目錄（books_popular_cache_<uid>）；
+ * - 若皆不可用或遭他帳號搶建，回空字串（停用檔案快取，退回直查 DB）。
+ */
+function popular_books_default_cache_dir(?string $appRoot = null, array $opts = []): string
 {
-    if ($ttl <= 0 || !popular_books_is_owned_by_self($path)) {
+    $selfUid = popular_books_self_uid($opts['uid_provider'] ?? null);
+    if ($selfUid === null) {
+        return '';
+    }
+    $lstatFn = $opts['lstat_fn'] ?? null;
+    $root = $appRoot !== null && $appRoot !== '' ? rtrim($appRoot, '/\\') : dirname(__DIR__, 2);
+    $appCache = $root . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'cache';
+    if (popular_books_dir_safe($appCache, $selfUid, $lstatFn)) {
+        return $appCache;
+    }
+
+    $tmpBase = isset($opts['tmp_base']) ? rtrim((string) $opts['tmp_base'], '/\\') : rtrim(sys_get_temp_dir(), '/\\');
+    if ($tmpBase === '' || !is_dir($tmpBase)) {
+        return '';
+    }
+    $privDir = $tmpBase . DIRECTORY_SEPARATOR . 'books_popular_cache_' . $selfUid;
+    if (!file_exists($privDir) && !is_link($privDir)) {
+        @mkdir($privDir, 0700, false);
+        @chmod($privDir, 0700);
+    }
+    if (popular_books_dir_safe($privDir, $selfUid, $lstatFn)) {
+        return $privDir;
+    }
+    return '';
+}
+
+function popular_books_cache_path(int $limit, string $dbFingerprint, ?string $cacheDir = null, array $opts = []): string
+{
+    $limit = popular_books_clamp_limit($limit);
+    $fp = preg_replace('/[^a-f0-9]/', '', strtolower($dbFingerprint)) ?: 'default';
+    $fp = substr($fp, 0, 16);
+    $dir = $cacheDir !== null
+        ? rtrim($cacheDir, '/\\')
+        : popular_books_default_cache_dir(null, $opts);
+    if ($dir === '') {
+        return '';
+    }
+    return $dir . DIRECTORY_SEPARATOR . "books_popular_{$fp}_{$limit}.json";
+}
+
+/** 確認既有快取檔為非符號連結之一般檔、屬本行程 UID 且不可由群組／其他人寫入；查不出 UID 一律回 false */
+function popular_books_is_owned_by_self(string $path, array $opts = []): bool
+{
+    $selfUid = popular_books_self_uid($opts['uid_provider'] ?? null);
+    if ($selfUid === null || $path === '' || is_link($path) || !is_file($path)) {
+        return false;
+    }
+    $lstatFn = $opts['lstat_fn'] ?? null;
+    $st = $lstatFn !== null ? $lstatFn($path) : @lstat($path);
+    if (!is_array($st)) {
+        return false;
+    }
+    $mode = (int) ($st['mode'] ?? 0);
+    if (($mode & 0170000) !== 0100000) {
+        return false;
+    }
+    if (($st['uid'] ?? null) !== $selfUid) {
+        return false;
+    }
+    if (($mode & 0022) !== 0) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * 讀取伺服器端快取檔：
+ * - 無可驗證 UID 時立即回 null（停用檔案快取）。
+ * - 先開啟檔案控制代碼再對實際 fd 執行 fstat，並比對 lstat 的 dev/ino 與非符號連結／擁有者／權限，避免檢查與讀取間路徑競態。
+ */
+function popular_books_read_cache(string $path, int $now, string $ym, int $ttl = POPULAR_CACHE_TTL, array $opts = []): ?array
+{
+    $selfUid = popular_books_self_uid($opts['uid_provider'] ?? null);
+    if ($ttl <= 0 || $selfUid === null || $path === '' || is_link($path)) {
         return null;
     }
-    $raw = @file_get_contents($path);
+    $fh = @fopen($path, 'rb');
+    if (!is_resource($fh)) {
+        return null;
+    }
+    try {
+        $fstatFn = $opts['fstat_fn'] ?? null;
+        $lstatFn = $opts['lstat_fn'] ?? null;
+        $fst = $fstatFn !== null ? $fstatFn($fh, $path) : @fstat($fh);
+        $lst = $lstatFn !== null ? $lstatFn($path) : @lstat($path);
+        if (!is_array($fst) || !is_array($lst)) {
+            return null;
+        }
+        $fMode = (int) ($fst['mode'] ?? 0);
+        $lMode = (int) ($lst['mode'] ?? 0);
+        if (($fMode & 0170000) !== 0100000 || ($lMode & 0170000) !== 0100000) {
+            return null;
+        }
+        if (($fst['dev'] ?? -1) !== ($lst['dev'] ?? -2) || ($fst['ino'] ?? -1) !== ($lst['ino'] ?? -2)) {
+            return null;
+        }
+        if (($fst['uid'] ?? null) !== $selfUid || ($fMode & 0022) !== 0) {
+            return null;
+        }
+        $raw = stream_get_contents($fh);
+    } finally {
+        fclose($fh);
+    }
+
     if (!is_string($raw) || $raw === '') {
         return null;
     }
@@ -124,13 +237,22 @@ function popular_books_read_cache(string $path, int $now, string $ym, int $ttl =
     return $items;
 }
 
-function popular_books_write_cache(string $path, array $items, int $now, string $ym): bool
+/**
+ * 原子寫入伺服器端快取檔：
+ * - 無可驗證 UID 或目錄／目標檔安全性不符時直接拒絕（回 false），不覆寫非自己擁有之檔案。
+ * - 確認 tempnam 產出位於目標目錄內，設定 0600 後原子 rename；rename 失敗即刪暫存檔回 false，不再直接覆寫目標路徑。
+ */
+function popular_books_write_cache(string $path, array $items, int $now, string $ym, array $opts = []): bool
 {
-    if ($path === '' || is_link($path)) {
+    $selfUid = popular_books_self_uid($opts['uid_provider'] ?? null);
+    if ($selfUid === null || $path === '' || is_link($path)) {
         return false;
     }
-    if (file_exists($path) && !popular_books_is_owned_by_self($path)) {
-        // 目標檔已存在但非本行程擁有（例如多帳號主機 /tmp 被搶建），拒絕覆寫，靜默退回直查
+    $dir = dirname($path);
+    if (!popular_books_dir_safe($dir, $selfUid, $opts['lstat_fn'] ?? null)) {
+        return false;
+    }
+    if (file_exists($path) && !popular_books_is_owned_by_self($path, $opts)) {
         return false;
     }
     $json = json_encode(
@@ -140,24 +262,25 @@ function popular_books_write_cache(string $path, array $items, int $now, string 
     if (!is_string($json)) {
         return false;
     }
-    $dir = dirname($path);
-    if (!is_dir($dir) || is_link($dir) || !is_writable($dir)) {
+    $realDir = realpath($dir);
+    if (!is_string($realDir) || $realDir === '') {
         return false;
     }
-    $tmp = @tempnam($dir, 'bpop_');
-    if (!is_string($tmp) || $tmp === '') {
+    $tmp = @tempnam($realDir, 'bpop_');
+    if (!is_string($tmp) || $tmp === '' || realpath(dirname($tmp)) !== $realDir) {
+        if (is_string($tmp) && $tmp !== '') {
+            @unlink($tmp);
+        }
         return false;
     }
+    @chmod($tmp, 0600);
     if (@file_put_contents($tmp, $json, LOCK_EX) === false) {
         @unlink($tmp);
         return false;
     }
     if (!@rename($tmp, $path)) {
-        // 僅於非 POSIX（Windows）或已確認目標屬本行程擁有時才允許退回覆寫
-        $canOverwrite = !file_exists($path) || popular_books_is_owned_by_self($path);
-        $ok = $canOverwrite && (@file_put_contents($path, $json, LOCK_EX) !== false);
         @unlink($tmp);
-        return $ok;
+        return false;
     }
     return true;
 }
@@ -172,10 +295,10 @@ function popular_books_query(PDO $pdo, int $limit): array
 }
 
 /**
- * 帶短檔快取取得熱門書目；快取命中時不呼叫 $loader，讀寫失敗自動靜默退回 $loader。
+ * 帶伺服器端短檔快取取得熱門書目；快取命中時不呼叫 $loader，無 POSIX UID 或讀寫失敗時自動靜默退回 $loader。
  *
  * @param callable(int): array $loader 接收正規化後的 $limit，回傳已 finish_cards() 處理之陣列
- * @param array{cache_path?: string, now?: int, ym?: string, ttl?: int} $opts
+ * @param array{cache_path?: string, now?: int, ym?: string, ttl?: int, uid_provider?: callable, lstat_fn?: callable, fstat_fn?: callable} $opts
  */
 function popular_books_cached(int $limit, callable $loader, array $opts = []): array
 {
@@ -186,7 +309,7 @@ function popular_books_cached(int $limit, callable $loader, array $opts = []): a
     $cachePath = isset($opts['cache_path']) ? (string) $opts['cache_path'] : '';
 
     if ($cachePath !== '' && $ttl > 0) {
-        $hit = popular_books_read_cache($cachePath, $now, $ym, $ttl);
+        $hit = popular_books_read_cache($cachePath, $now, $ym, $ttl, $opts);
         if ($hit !== null) {
             return $hit;
         }
@@ -194,7 +317,7 @@ function popular_books_cached(int $limit, callable $loader, array $opts = []): a
 
     $items = $loader($limit);
     if ($cachePath !== '' && $ttl > 0) {
-        popular_books_write_cache($cachePath, $items, $now, $ym);
+        popular_books_write_cache($cachePath, $items, $now, $ym, $opts);
     }
     return $items;
 }
