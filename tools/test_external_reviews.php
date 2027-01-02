@@ -712,7 +712,7 @@ function ext_review_find_bin(array $candidates): ?string
 /** 將單份 .sql 檔去除 -- 註解並逐句執行（供隔離 MariaDB 暫存庫使用）。 */
 function ext_review_exec_sql_script(PDO $db, string $sql): void
 {
-    $lines = preg_split('/\R/', $sql) ?: [];
+    $lines = preg_split('/\r\n|\n|\r/', $sql) ?: [];
     $clean = [];
     foreach ($lines as $ln) {
         if (!preg_match('/^\s*--/', $ln)) {
