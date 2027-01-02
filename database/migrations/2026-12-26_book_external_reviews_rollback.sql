@@ -1,33 +1,70 @@
 -- 書目網各地讀書心得與影片（M3-1）回退與恢復手冊與 SQL（對應 2026-12-26_book_external_reviews.sql）
 --
--- 【執行回退前必做步驟（順序不可顛倒）】
--- 1. 備份／匯出既有資料（避免遺失讀者提報心得與審核紀錄）：
---      mysqldump --single-transaction --quick <db_name> book_external_reviews \
---        > /tmp/bak_book_external_reviews_$(date +%Y%m%d_%H%M%S).sql
---    並確認備份檔非空、核對筆數：
---      SELECT COUNT(*) AS before_cnt FROM book_external_reviews;
+-- 【執行回退前必做步驟（順序嚴禁顛倒，避免備份後仍有寫入造成資料遺失）】
 --
--- 2. 先停用或退版所有依賴 book_external_reviews 的程式（M3-2 前台展示／匯入、M3-3 提報表單與後台審核），
---    確認已無新請求讀寫此表。
---    （註：tools/merge_duplicate_books.php 已以 ext_review_table_exists($pdo) 保護，刪表後不會中斷書目合併。）
+-- 1. 先停用所有寫入者並等在途交易完成：
+--    - 停用或退版所有會寫入／讀取 book_external_reviews 的程式（M3-2 前台展示與匯入、M3-3 提報表單與後台審核）。
+--    - 同時暫停任何可能存取此表的排程、批次匯入與書目合併工具（tools/merge_duplicate_books.php；
+--      註：該工具已以 ext_review_table_exists($pdo) 保護，刪表後恢復執行不會中斷合併）。
+--    - 確認已無進行中的讀寫交易：
+--        SHOW PROCESSLIST;
+--      並相隔 5 秒執行兩次確認筆數與最新時間不再變動：
+--        SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id,
+--               COALESCE(MAX(created_at), '') AS max_created,
+--               COALESCE(MAX(reviewed_at), '') AS max_reviewed
+--          FROM book_external_reviews;
 --
--- 3. 執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
+-- 2. 在限本人讀取的受限目錄，先設 umask 077 再執行最終備份（嚴禁寫入共用的 /tmp）：
+--    （備份檔含 submitted_by、reviewed_by 與 reject_reason，僅限授權維運人員讀取）
+--      set -euo pipefail
+--      umask 077
+--      BACKUP_DIR="$HOME/.private_backups/book_external_reviews"
+--      mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
+--      BAK_FILE="$BACKUP_DIR/bak_book_external_reviews_$(date +%Y%m%d_%H%M%S).sql"
+--      mysqldump --single-transaction --quick <db_name> book_external_reviews > "$BAK_FILE"
+--      sha256sum "$BAK_FILE" > "${BAK_FILE}.sha256"
+--      ls -ld "$BACKUP_DIR" "$BAK_FILE"   # 確認目錄為 drwx------ (0700)、備份檔為 -rw------- (0600) 且非空
+--    記錄來源摘要供步驟 3 核對：
+--      SELECT status, COUNT(*) AS cnt,
+--             SUM(submitted_by IS NOT NULL) AS has_submitter,
+--             SUM(reviewed_by IS NOT NULL) AS has_reviewer
+--        FROM book_external_reviews GROUP BY status ORDER BY status;
+--
+-- 3. 先將備份檔還原到隔離暫存庫並比對資料與審核欄位（驗證通過才准刪表）：
+--      sha256sum -c "${BAK_FILE}.sha256"
+--      # 於隔離 MariaDB 建立全新暫存庫 tmp_ber_verify_<timestamp>（含最小 books 表以滿足外鍵），匯入 "$BAK_FILE"
+--      # 逐項比對總筆數、各 status（pending／approved／rejected）筆數，以及 submitted_by、reviewed_by、
+--      # reviewed_at、reject_reason、approved_at 皆與步驟 2 來源一致後，再刪除該隔離暫存庫。
+--
+-- 4. 確認步驟 1～3 全部通過後，才執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews_rollback.sql --commit
 --
--- 4. 驗證回退後狀態：
+-- 5. 驗證回退後狀態：
 --      SHOW TABLES LIKE 'book_external_reviews';                                             -- 應為 0 筆
 --      SELECT * FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'; -- 應為 0 筆
 --
+-- 【備份檔保存期限與安全清理】
+-- - 存取限制：僅存於 $HOME/.private_backups/book_external_reviews（0700 目錄、0600 檔案），禁止複製到 /tmp 或共用區。
+-- - 保存期限：最長保存 30 天（自回退日或確認恢復驗收完成日起算）；若確認永久下線或恢復穩定滿 30 天即刻清理。
+-- - 清理方式：優先以覆寫刪除移除備份與校驗檔並留存操作紀錄：
+--     shred -u "$BAK_FILE" "${BAK_FILE}.sha256"
+--   （若檔案系統不支援 shred 覆寫，改用 rm -f 並確認目錄無殘留檔：ls -la "$BACKUP_DIR"）。
+--
 -- 【恢復步驟（重新啟用 M3-1 並還原資料）】
--- 1. 重新執行建表與登記遷移：
+-- 1. 核對備份檔完整性與權限：
+--      sha256sum -c "${BAK_FILE}.sha256"
+-- 2. 重新執行建表與登記遷移：
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
--- 2. 若需還原既有提報與審核資料，匯入回退前備份檔（並再重跑一次遷移檔確保 schema_migrations 登記完整）：
---      mysql <db_name> < /tmp/bak_book_external_reviews_<timestamp>.sql
+-- 3. 匯入回退前備份檔，並再重跑一次遷移檔確保 schema_migrations 登記完整：
+--      mysql <db_name> < "$BAK_FILE"
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
--- 3. 驗證還原後筆數與登記：
---      SELECT COUNT(*) AS restored_cnt FROM book_external_reviews;
+-- 4. 驗證還原後筆數、各狀態分布、審核欄位（submitted_by／reviewed_by／reviewed_at／reject_reason）與遷移登記：
+--      SELECT status, COUNT(*) AS cnt,
+--             SUM(submitted_by IS NOT NULL) AS has_submitter,
+--             SUM(reviewed_by IS NOT NULL) AS has_reviewer
+--        FROM book_external_reviews GROUP BY status ORDER BY status;
 --      SELECT version, applied_at FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql';
--- 4. 確認無誤後，再重新部署／啟用 M3-2 與 M3-3 程式。
+-- 5. 確認無誤後，再重新部署／啟用 M3-2 與 M3-3 程式。
 
 DROP TABLE IF EXISTS book_external_reviews;
 
