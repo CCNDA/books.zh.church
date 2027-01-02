@@ -1007,15 +1007,20 @@ if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
 
         // 驗證 SOP 步驟 1：information_schema.innodb_trx 能抓出另一條連線已開啟但閒置未提交的交易
         $trxConn = new PDO($mysqlDsn, $mysqlUser, $mysqlPass, $pdoOpts);
+        $trxThreadId = (int) $trxConn->query('SELECT CONNECTION_ID()')->fetchColumn();
         $trxConn->exec("USE `{$srcDb}`");
         $trxConn->beginTransaction();
         $trxConn->exec("UPDATE book_external_reviews SET summary = '閒置未送出交易' WHERE id = " . (int) $mP['data']['id']);
-        $openTrxCount = (int) $mpdo->query('SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id <> CONNECTION_ID()')->fetchColumn();
-        check($openTrxCount >= 1, 'mariadb SOP step1: information_schema.innodb_trx detects idle uncommitted transaction');
+        $stTrx = $mpdo->prepare('SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = ?');
+        $stTrx->execute([$trxThreadId]);
+        $openTrxMine = (int) $stTrx->fetchColumn();
+        $openTrxOther = (int) $mpdo->query('SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id <> CONNECTION_ID()')->fetchColumn();
+        check($openTrxMine === 1 && $openTrxOther >= 1, 'mariadb SOP step1: information_schema.innodb_trx detects idle uncommitted transaction');
         $trxConn->rollBack();
         $trxConn = null;
-        $afterTrxCount = (int) $mpdo->query('SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id <> CONNECTION_ID()')->fetchColumn();
-        check($afterTrxCount === 0, 'mariadb SOP step1: information_schema.innodb_trx returns 0 after transaction ends');
+        $stTrx->execute([$trxThreadId]);
+        $afterTrxMine = (int) $stTrx->fetchColumn();
+        check($afterTrxMine === 0, 'mariadb SOP step1: information_schema.innodb_trx returns 0 for that connection after rollback');
 
         // 驗證 SOP 步驟 2～3：實跑 mariadb-dump／mysqldump、umask 077 受限權限、sha256、隔離庫還原與主鍵 16 欄逐筆比對＋損壞反證
         $dumpBin  = ext_review_find_bin(['mariadb-dump', 'mysqldump']);
