@@ -187,6 +187,9 @@ while ($b = $st->fetch(PDO::FETCH_ASSOC)) {
     }
 
     $missing = array_diff_key($want, $cur);
+    // 1221842905370390:同一本書同角色,同一人只差括號原文名／間隔號(cciusa「倪柝聲 (Watchman Nee)」vs 基道「倪柝聲」)
+    //   → 已經掛著的就不再補;都還沒掛的留最短的那個寫法(通常是沒有括號的),其他不補
+    $missing = pn_drop_same_person($missing, $cur, $want);
     $stale   = array_diff_key($cur, $want);
     if (!$missing && !$stale) continue;
 

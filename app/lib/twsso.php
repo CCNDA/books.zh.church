@@ -18,8 +18,8 @@ const TWSSO_INIT_URL = 'https://api.taiwanbible.com/sso/init.php';
 const TWSSO_MAX_AGE = 300;     // 只收 5 分鐘內發的 token
 const TWSSO_SKEW = 60;
 const TWSSO_PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\n"
-    . "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiaMqkVpKS9Fc+zM7o+BkhUNRO2E/\n"
-    . "iFic+aXN+vVoIGPc6/0htZ7k5jq2OWZaezq3/FazJxDZ5PSai+LuwlFsrQ==\n"
+    . "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOg+0ltCeR1auR7LD+nT/THrkcbnR\n"
+    . "4Pn08Jvlue6TnrO6ygukYD0CTd8kbiYjxW3Gqu/8RXjls2RohDPXGwmI4g==\n"
     . "-----END PUBLIC KEY-----\n";
 // 網域 → sso_clients.client_id（小布 11/27 14:34 在 jackpu_main 加；填完整主機名，不開整個 zh.church）
 const TWSSO_CLIENTS = ['books.zh.church' => 6, 'test-books.ps194.net' => 7];
