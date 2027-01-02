@@ -45,6 +45,25 @@ t('cciusa 簡體書購書連結「休士頓證主(簡體)」（小布 12/24 擋 
 t('　cciusa 繁體書不加標註', SOURCE_PLATFORM['cciusa'] . buy_variant_tag('cciusa', ['is_hans' => false], false) === '休士頓證主');
 t('　書目頁排序「休士頓證主(簡體)」跟「休士頓證主」同位置',
   str_contains((string) file_get_contents(dirname(__DIR__) . '/app/lib/book_detail.php'), "'休士頓證主(簡體)' => 22"));
+echo "── cciusa 電子書、同店重複網址（Asana 1221842255831721）\n";
+if (function_exists('imp_dup_edition')) {
+t('cciusa 官網分類「電子書」＝電子書', imp_is_ebook('cciusa', ['cat_names' => ['電子書']]) === true);
+t('　別的分類、沒有分類都不是', !imp_is_ebook('cciusa', ['cat_names' => ['註釋解經']]) && !imp_is_ebook('cciusa', []));
+t('　天恩、微讀照舊看 is_ebook；別家有 is_ebook 也不算', imp_is_ebook('grace', ['is_ebook' => true]) && imp_is_ebook('wdbook', ['is_ebook' => true])
+  && !imp_is_ebook('grace', []) && !imp_is_ebook('campus', ['is_ebook' => true]) && !imp_is_ebook('grace', ['cat_names' => ['電子書']]));
+t('　購書鈕標「休士頓證主(電子書)」，簡體照舊標簡體', buy_variant_tag('cciusa', [], true) === '(電子書)' && buy_variant_tag('cciusa', ['is_hans' => true], false) === '(簡體)');
+t('　書目頁排序認得「休士頓證主(電子書)」', str_contains((string) file_get_contents(dirname(__DIR__) . '/app/lib/book_detail.php'), "'休士頓證主(電子書)' => 22"));
+$K = fn(bool $e = false, bool $h = false) => imp_edition_key('9789622080942', $e, $h);
+$S = ['c9789622080942' => 7]; $E = [$K() => 7];
+t('貨號已有 → 略過', imp_dup_edition($S, $E, 'c9789622080942', $K()) === 'store');
+t('新貨號、同 ISBN 同類型 → 先不匯', imp_dup_edition($S, $E, 'c9622080944', $K()) === 'isbn');
+t('　沒有貨號也擋得到', imp_dup_edition($S, $E, null, $K()) === 'isbn');
+t('　人看過放行', imp_dup_edition($S, $E, 'c9622080944', $K(), ['c9622080944']) === null);
+t('　放行別的貨號沒有用', imp_dup_edition($S, $E, 'c9622080944', $K(), ['cX']) === 'isbn');
+t('　放行不能蓋過「貨號已有」', imp_dup_edition($S, $E, 'c9789622080942', $K(), ['c9789622080942']) === 'store');
+t('該成功的：電子書版、簡體版、別的 ISBN、沒有 ISBN 都照匯', imp_dup_edition($S, $E, 'ce', $K(true)) === null && imp_dup_edition($S, $E, 'cs', $K(false, true)) === null
+  && imp_dup_edition($S, $E, 'cz', imp_edition_key('9789628891528', false, false)) === null && imp_dup_edition($S, $E, 'cn', imp_edition_key(null, false, false)) === null);
+} else t('有 imp_dup_edition()', false);
 t('ccsg 不加簡體標註（is_hans 是頁面字形，繁體版也是 true）', buy_variant_tag('ccsg', ['is_hans' => true], false) === '');
 t('既有規則不變：wdbook／methodist 簡體、grace 電子書、akow 正簡、variant_tag 優先',
   buy_variant_tag('wdbook', ['is_hans' => true], true) === '(簡體)'
