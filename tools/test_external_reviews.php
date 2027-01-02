@@ -1018,6 +1018,7 @@ if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
         check($openTrxMine === 1 && $openTrxOther >= 1, 'mariadb SOP step1: information_schema.innodb_trx detects idle uncommitted transaction');
         $trxConn->rollBack();
         $trxConn = null;
+        usleep(150000); // InnoDB trx_i_s_cache 預設快取 100ms，等待逾時以讀取即時 innodb_trx 狀態
         $stTrx->execute([$trxThreadId]);
         $afterTrxMine = (int) $stTrx->fetchColumn();
         check($afterTrxMine === 0, 'mariadb SOP step1: information_schema.innodb_trx returns 0 for that connection after rollback');
