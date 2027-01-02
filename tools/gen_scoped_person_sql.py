@@ -13,8 +13,8 @@ sql = open(allsql, encoding="utf-8").read()
 # 全庫 SQL 的 A／B／C 句子，用來源 person_id 當鍵
 A = {int(m.group(1)): m.group(0) for m in re.finditer(r"^DELETE FROM persons WHERE person_id = (\d+);.*$", sql[:sql.index("═══ B.")], re.M)}
 B = {}
-for m in re.finditer(r"^(UPDATE IGNORE book_persons SET person_id = (\d+) WHERE person_id = (\d+);)\n(DELETE FROM persons WHERE person_id = \3;.*)$", sql, re.M):
-    B[int(m.group(3))] = (int(m.group(2)), m.group(1) + "\n" + m.group(4))
+for m in re.finditer(r"^(UPDATE IGNORE book_persons SET person_id = (\d+) WHERE person_id = (\d+);)\n(DELETE FROM persons WHERE person_id = \3;.*\nINSERT INTO person_redirects .*;\nUPDATE person_redirects .*;)$", sql, re.M):
+    B[int(m.group(3))] = (int(m.group(2)), m.group(1) + "\n" + m.group(4))   # 後兩句是舊網址 301 轉址
 C = {}
 for m in re.finditer(r"^UPDATE persons SET name = '((?:[^']|'')*)' WHERE person_id = (\d+);.*$", sql, re.M):
     C[int(m.group(2))] = (m.group(1).replace("''", "'"), m.group(0))

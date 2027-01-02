@@ -1309,6 +1309,15 @@ ok($h2['role'] === null && $h2['hold'] !== [], '開頭有角色標籤（文：�
 $ok2 = pn_split_names('林翠君(圖)')[0];
 ok($ok2['name'] === '林翠君' && $ok2['role'] === 'illustrator', '對照：沒 hold 的 (圖) 照舊轉成繪者');
 
+// 合併作者時的舊網址轉址 SQL
+$rs = explode("\n", rtrim(pn_redirect_sql(41741, 21094)));
+ok(count($rs) === 2 && str_starts_with($rs[0], 'INSERT INTO person_redirects ') && str_starts_with($rs[1], 'UPDATE person_redirects '), '兩句各一行：先記 舊 → 保留，再把指向被併者的改指保留的那位', implode(' / ', $rs));
+ok(!str_contains($rs[0], 'ON DUPLICATE'), '不覆蓋既有轉址（同一人出現在兩對時，第二對不能蓋掉第一對）', $rs[0]);
+foreach ([[5, 5], [0, 5], [5, 0]] as [$a, $b]) {
+    try { pn_redirect_sql($a, $b); $threw = false; } catch (InvalidArgumentException $ex) { $threw = true; }
+    ok($threw, "編號不對（{$a} → {$b}）就丟例外，不產 SQL");
+}
+
 echo "\n────────────────────────────\n";
 echo ($fail === 0 ? "全綠:{$pass} 項通過\n" : "**{$fail} 項失敗**(通過 {$pass})\n");
 exit($fail === 0 ? 0 : 1);
