@@ -159,6 +159,11 @@ run_main(["--full"], items3, {"b": True, "c": True}, stf)
 got, _ = run_main([], items3, {"a": True}, stf)
 check("--full 不帶 --limit 失敗的，下次也補抓、不吃舊快取", got, [("a", True)])
 
+stf.write_text(json.dumps({"d": ""}), encoding="utf-8")
+run_main(["--full"], [("d", "")], {}, stf)
+got, _ = run_main([], [("d", "")], {"d": True}, stf)
+check("sitemap 沒寫 lastmod 的商品失敗了，下次也補抓", got, [("d", True)])
+
 print("state 檔讀寫指定 utf-8（第 4 項，小雙 12/24）")
 import ast
 src = (pathlib.Path(t.__file__)).read_text(encoding="utf-8")

@@ -132,7 +132,7 @@ def save_state(path: Path, state: dict) -> None:
     path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
 
-RETRY = ""   # state 裡的這個值=上次沒抓成功,下次一定重抓
+RETRY = "retry"   # state 裡的這個值=上次沒抓成功,下次一定重抓(不用空字串:sitemap 沒寫 lastmod 的商品也是空字串)
 
 
 def final_state(old: dict, new: dict, full: bool, limit: int) -> dict:
@@ -215,7 +215,7 @@ def main():
     for u, m in todo:
         rec = build(u, m, force=want_force(args.full, state, u, m))
         if rec is None:
-            # 重抓失敗(或頁面沒有商品資料):--full 時記成空的 lastmod。合併舊 state 時蓋掉舊值,
+            # 重抓失敗(或頁面沒有商品資料):--full 時記成 RETRY。合併舊 state 時蓋掉舊值,
             # 下次增量才會再抓,而且因為網址還在 state 裡,會真的發請求、不吃舊快取(小鹿 1/2 審 1.34.1)
             if args.full:
                 state[u] = RETRY
