@@ -1311,8 +1311,8 @@ ok($ok2['name'] === '林翠君' && $ok2['role'] === 'illustrator', '對照：沒
 
 // 合併作者時的舊網址轉址 SQL
 $rs = explode("\n", rtrim(pn_redirect_sql(41741, 21094)));
-ok(count($rs) === 2 && $rs[0] === 'UPDATE person_redirects SET new_person_id = 21094 WHERE new_person_id = 41741;', '先把指向被併者的舊轉址改指保留的那位（不留鏈）', $rs[0]);
-ok(str_starts_with($rs[1], "INSERT INTO person_redirects (old_person_id, new_person_id, reason) VALUES (41741, 21094, 'merge') ON DUPLICATE KEY UPDATE"), '再記 舊 → 保留', $rs[1]);
+ok(count($rs) === 2 && str_starts_with($rs[0], 'INSERT INTO person_redirects ') && str_starts_with($rs[1], 'UPDATE person_redirects '), '兩句各一行：先記 舊 → 保留，再把指向被併者的改指保留的那位', implode(' / ', $rs));
+ok(!str_contains($rs[0], 'ON DUPLICATE'), '不覆蓋既有轉址（同一人出現在兩對時，第二對不能蓋掉第一對）', $rs[0]);
 foreach ([[5, 5], [0, 5], [5, 0]] as [$a, $b]) {
     try { pn_redirect_sql($a, $b); $threw = false; } catch (InvalidArgumentException $ex) { $threw = true; }
     ok($threw, "編號不對（{$a} → {$b}）就丟例外，不產 SQL");

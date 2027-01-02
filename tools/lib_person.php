@@ -2011,16 +2011,21 @@ function pn_drop_unlabeled_dupes(array $want): array
 }
 
 /**
- * 把作者 $drop 併進 $keep 時，要跟 DELETE FROM persons 一起跑的轉址 SQL（兩句，各一行）。
- * 先把之前指向 $drop 的改指 $keep（不留轉址鏈），再記 $drop → $keep；表在 2027-01-02_person_redirects.sql。
- * 只用在「一位併進一位」；拆成兩位以上、或不是人名直接刪的不寫。
+ * 把作者 $drop 併進 $keep 的轉址 SQL（兩句，各一行），接在 DELETE FROM persons 後面跑。表在 2027-01-02_person_redirects.sql。
+ * 1. 記 $drop → $keep：$drop 真的不在、$keep 還在、而且 $drop 還沒有轉址才寫。
+ *    同一個人可能出現在兩對裡，書跟著第一對走，第二對不可以把轉址蓋掉。
+ * 2. 上一句成立時，把之前指向 $drop 的改指 $keep（不留轉址鏈）。
+ * 只用在「一位併進一位」；拆成兩位以上、或不是人名直接刪的不寫。還原某次合併時，那筆轉址要一起刪。
  */
 function pn_redirect_sql(int $drop, int $keep): string
 {
     if ($drop <= 0 || $keep <= 0 || $drop === $keep) {
         throw new InvalidArgumentException("作者轉址編號不對：{$drop} → {$keep}");
     }
-    return "UPDATE person_redirects SET new_person_id = {$keep} WHERE new_person_id = {$drop};\n"
-         . "INSERT INTO person_redirects (old_person_id, new_person_id, reason) VALUES ({$drop}, {$keep}, 'merge')"
-         . " ON DUPLICATE KEY UPDATE new_person_id = VALUES(new_person_id), reason = VALUES(reason);\n";
+    return "INSERT INTO person_redirects (old_person_id, new_person_id, reason)"
+         . " SELECT {$drop}, k.person_id, 'merge' FROM persons k WHERE k.person_id = {$keep}"
+         . " AND NOT EXISTS (SELECT 1 FROM persons d WHERE d.person_id = {$drop})"
+         . " AND NOT EXISTS (SELECT 1 FROM person_redirects x WHERE x.old_person_id = {$drop});\n"
+         . "UPDATE person_redirects r JOIN person_redirects x ON x.old_person_id = {$drop} AND x.new_person_id = {$keep}"
+         . " SET r.new_person_id = {$keep} WHERE r.new_person_id = {$drop};\n";
 }

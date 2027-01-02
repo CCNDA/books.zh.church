@@ -1,7 +1,7 @@
 -- 被併掉的作者編號 301 轉址：補寫歷次合併的對照，共 3658 筆
 -- 由 tools/gen_person_redirects.py 產生，不要手改；要改先改清單再重產。還原檔：2027-01-02_person_redirects_data_undo.sql
 -- 先跑 2027-01-02_person_redirects.sql 建表。只寫 person_redirects 和 schema_migrations，不動 persons、book_persons。
--- 可重跑：已經有轉址的不覆蓋；舊編號還在、或保留的那位不在的不寫，最後一段會列出來。
+-- 可重跑：已經有轉址的不覆蓋；舊編號還在、保留的那位不在、或連續合併的中間那位還在的不寫，最後一段會列出來。
 
 -- 2026-10-03 人名清理第一批：949 筆
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)
@@ -511,7 +511,16 @@ SELECT m.old_id, m.new_id, '2026-10-03 人名清理第一批'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       SELECT 17270 AS old_id, 18680 AS mid_id /* 中間 */
+       UNION ALL SELECT 17325, 36972 /* 中間 */
+       UNION ALL SELECT 17789, 36239 /* 中間 */
+       UNION ALL SELECT 19377, 46692 /* 中間 */
+       UNION ALL SELECT 20378, 35366 /* 中間 */
+       UNION ALL SELECT 21647, 32462 /* 中間 */
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id);
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)
 SELECT m.old_id, m.new_id, '2026-10-03 人名清理第一批'
   FROM (
@@ -968,7 +977,11 @@ SELECT m.old_id, m.new_id, '2026-10-03 人名清理第一批'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       SELECT 37613 AS old_id, 16926 AS mid_id /* 中間 */
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id);
 
 -- 2026-10-20 作者欄書目尾巴：66 筆
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)
@@ -1058,7 +1071,11 @@ SELECT m.old_id, m.new_id, '2026-10-21 作者欄人工清單'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       SELECT 45137 AS old_id, 44683 AS mid_id /* 中間 */
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id);
 
 -- 2026-12-07 作者欄尾註：421 筆
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)
@@ -1501,7 +1518,12 @@ SELECT m.old_id, m.new_id, '2026-12-16 范胡澤合併'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       SELECT 29498 AS old_id, 26936 AS mid_id /* 中間 */
+       UNION ALL SELECT 55695, 26936 /* 中間 */
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id);
 
 -- 2026-12-18 基道亂碼人名：1 筆
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)
@@ -2022,7 +2044,13 @@ SELECT m.old_id, m.new_id, '2026-12-19 人名清理第二批'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       SELECT 28416 AS old_id, 16926 AS mid_id /* 中間 */
+       UNION ALL SELECT 41823, 32462 /* 中間 */
+       UNION ALL SELECT 41957, 46451 /* 中間 */
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id);
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)
 SELECT m.old_id, m.new_id, '2026-12-19 人名清理第二批'
   FROM (
@@ -2256,7 +2284,12 @@ SELECT m.old_id, m.new_id, '2026-12-19 人名清理第二批'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       SELECT 49632 AS old_id, 49317 AS mid_id /* 中間 */
+       UNION ALL SELECT 53270, 25676 /* 中間 */
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id);
 
 -- 2026-12-24 山口昇合併：2 筆
 INSERT INTO person_redirects (old_person_id, new_person_id, reason)

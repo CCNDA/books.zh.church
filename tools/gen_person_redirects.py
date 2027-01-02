@@ -4,6 +4,7 @@
 清單欄位：old_person_id、new_person_id（合併當時的保留編號）、source（哪一批合併紀錄）、old_name（只給人看）。
 
 - 連續合併（A→B、B→C）在這裡攤平成 A→C，頁面只轉一次。
+  中間的 B 如果還在資料庫（B→C 沒跑或被還原），A 就不寫，也列在最後的清單；等 B 真的併了再重跑。
 - 同一個舊編號有兩列、自己轉自己、繞成一圈：整批停下來列出，不猜。
 - 寫入時資料庫再擋一次：舊編號還在 persons（沒有真的被併）、或保留的那位已經不在 → 不寫，並列出來。
 - 已經有轉址的舊編號不覆蓋（之後的合併可能已改指更新的編號），所以可以重跑。
@@ -32,7 +33,7 @@ def load(path):
 
 def flatten(rows):
     to = {old: new for old, new, _ in rows}
-    out, problems = [], []
+    out, mids, problems = [], [], []
     for old, new, src in rows:
         path = {old}
         while new in to:
@@ -42,7 +43,8 @@ def flatten(rows):
             path.add(new)
             new = to[new]
         out.append((old, new, src))
-    return out, problems
+        mids += [(old, m) for m in path if m != old]
+    return out, sorted(mids), problems
 
 
 def by_source(rows):
@@ -61,11 +63,26 @@ def pairs_sql(pairs):
         f"SELECT {o} AS old_id, {n} AS new_id" if i == 0 else f"SELECT {o}, {n}" for i, (o, n) in enumerate(pairs))
 
 
-def apply_sql(rows, version):
+def mids_sql(pairs, mids):
+    """這一段有連續合併時，多一個條件：中間人都要已經不在 persons。"""
+    olds = {o for o, _ in pairs}
+    rows = [(o, m) for o, m in mids if o in olds]
+    if not rows:
+        return ""
+    union = "\n       UNION ALL ".join(
+        (f"SELECT {o} AS old_id, {m} AS mid_id" if i == 0 else f"SELECT {o}, {m}") + " /* 中間 */" for i, (o, m) in enumerate(rows))
+    return f"""
+   AND m.old_id NOT IN (
+     SELECT v.old_id FROM (
+       {union}
+     ) v JOIN persons mid_p ON mid_p.person_id = v.mid_id)"""
+
+
+def apply_sql(rows, mids, version):
     L = [f"""-- 被併掉的作者編號 301 轉址：補寫歷次合併的對照，共 {len(rows)} 筆
 -- 由 tools/gen_person_redirects.py 產生，不要手改；要改先改清單再重產。還原檔：{version.replace('.sql', '_undo.sql')}
 -- 先跑 2027-01-02_person_redirects.sql 建表。只寫 person_redirects 和 schema_migrations，不動 persons、book_persons。
--- 可重跑：已經有轉址的不覆蓋；舊編號還在、或保留的那位不在的不寫，最後一段會列出來。"""]
+-- 可重跑：已經有轉址的不覆蓋；舊編號還在、保留的那位不在、或連續合併的中間那位還在的不寫，最後一段會列出來。"""]
     for src, pairs in by_source(rows):
         L.append(f"\n-- {src}：{len(pairs)} 筆")
         for c in chunks(pairs):
@@ -77,7 +94,7 @@ SELECT m.old_id, m.new_id, '{src}'
   JOIN persons keep_p ON keep_p.person_id = m.new_id
   LEFT JOIN persons old_p ON old_p.person_id = m.old_id
   LEFT JOIN person_redirects r ON r.old_person_id = m.old_id
- WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL;""")
+ WHERE old_p.person_id IS NULL AND r.old_person_id IS NULL{mids_sql(c, mids)};""")
     L.append("\n-- 守門：轉址不可以指向另一個舊編號、不可以指向不存在的作者（不對就 1242，整批不算）")
     L.append("""SELECT IF((SELECT COUNT(*) FROM person_redirects a JOIN person_redirects b ON b.old_person_id = a.new_person_id) = 0,
           'OK', (SELECT 1 UNION ALL SELECT 2)) AS guard_no_chain;
@@ -116,13 +133,13 @@ def main(argv):
     tsv, out, undo = argv[1:]
     rows, problems = load(tsv)
     if not problems:
-        flat, problems = flatten(rows)
+        flat, mids, problems = flatten(rows)
     if problems:
         print("清單有問題，沒有產出：", *problems, sep="\n  ", file=sys.stderr)
         sys.exit(1)
     version = out.replace("\\", "/").rsplit("/", 1)[-1]
     with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.write(apply_sql(flat, version))
+        f.write(apply_sql(flat, mids, version))
     with open(undo, "w", encoding="utf-8", newline="\n") as f:
         f.write(undo_sql(flat, version))
     changed = sum(1 for a, b in zip(rows, flat) if a[1] != b[1])

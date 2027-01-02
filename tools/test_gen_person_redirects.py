@@ -27,12 +27,13 @@ def run(rows, d):
 
 def pairs(sql):
     body = sql.split("-- 守門")[0]
-    return {int(o): int(n) for o, n in re.findall(r"SELECT (\d+)(?: AS old_id)?, (\d+)", body)}
+    return {int(o): int(n) for o, n in re.findall(r"SELECT (\d+)(?: AS old_id)?, (\d+)(?: AS new_id)?(?=\n)", body)}
 
 
 with tempfile.TemporaryDirectory() as d:
     r, a, u = run([(1, 2, "甲批", "a"), (2, 3, "乙批", 'b "x'), (3, 4, "乙批", ""), (9, 4, "甲批", "")], d)
     check("A→B→C→D 攤平成直接到 D", r.returncode == 0 and pairs(a) == {1: 4, 2: 4, 3: 4, 9: 4})
+    check("連續合併的每一位中間人都帶進檢查（2、3）", set(re.findall(r"SELECT (\d+)(?: AS old_id)?, (\d+)(?: AS mid_id)? /\* 中間 \*/", a)) == {("1", "2"), ("1", "3"), ("2", "3")})
     check("還原檔只列這批的舊編號", set(re.findall(r"IN \(([\d,]+)\)", u)) == {"1,9", "2,3"})
     for name, rows in {
         "繞成一圈就停": [(1, 2, "甲", ""), (2, 1, "甲", "")],
@@ -44,6 +45,19 @@ with tempfile.TemporaryDirectory() as d:
     }.items():
         r, a, u = run(rows, d)
         check(name, r.returncode == 1 and a is None and u is None)
+
+    # gen_scoped_person_sql.py 要認得 check_person_names.php 的 B 段（含 pn_redirect_sql 那兩句），整組搬過去
+    redirect = subprocess.run(["php", "-r", f"require '{HERE}/lib_person.php'; echo pn_redirect_sql(11, 22);"],
+                              capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    block = "UPDATE IGNORE book_persons SET person_id = 22 WHERE person_id = 11;\nDELETE FROM persons WHERE person_id = 11;  -- 甲著 → 甲 (22)\n" + redirect
+    tsv, allsql, out = (os.path.join(d, n) for n in ("s.tsv", "all.sql", "scoped.sql"))
+    with open(tsv, "w", encoding="utf-8") as f:
+        f.write("person_id\t處理\t併入 person_id\t切完\n11\t併到既有同名列\t22\t\n")
+    with open(allsql, "w", encoding="utf-8") as f:
+        f.write("-- ═══ A. ═══\n-- ═══ B. ═══\n" + block + "-- ═══ C. ═══\n")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "gen_scoped_person_sql.py"), tsv, allsql, out], capture_output=True,
+                       text=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    check("挑單筆的產生器連轉址兩句一起帶走", r.returncode == 0 and block in open(out, encoding="utf-8").read())
 
     base = os.path.join(ROOT, "database/migrations/2027-01-02_person_redirects_data")
     out, undo = os.path.join(d, "2027-01-02_person_redirects_data.sql"), os.path.join(d, "u.sql")
