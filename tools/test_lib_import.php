@@ -52,6 +52,9 @@ t('　別的分類、沒有分類都不是', !imp_is_ebook('cciusa', ['cat_names
 t('　天恩、微讀照舊看 is_ebook；別家有 is_ebook 也不算', imp_is_ebook('grace', ['is_ebook' => true]) && imp_is_ebook('wdbook', ['is_ebook' => true])
   && !imp_is_ebook('grace', []) && !imp_is_ebook('campus', ['is_ebook' => true]) && !imp_is_ebook('grace', ['cat_names' => ['電子書']]));
 t('　購書鈕標「休士頓證主(電子書)」，簡體照舊標簡體', buy_variant_tag('cciusa', [], true) === '(電子書)' && buy_variant_tag('cciusa', ['is_hans' => true], false) === '(簡體)');
+t('　電子書有別的標註（variant_tag），「(電子書)」也一定在；紙本和別家照舊', buy_variant_tag('cciusa', ['variant_tag' => '修訂版'], true) === '(電子書)(修訂版)'
+  && buy_variant_tag('cciusa', ['variant_tag' => '出版社：'], true) === '(電子書)' && buy_variant_tag('cciusa', ['variant_tag' => '修訂版'], false) === '(修訂版)'
+  && buy_variant_tag('grace', ['variant_tag' => '修訂版'], true) === '(修訂版)');
 t('　書目頁排序認得「休士頓證主(電子書)」', str_contains((string) file_get_contents(dirname(__DIR__) . '/app/lib/book_detail.php'), "'休士頓證主(電子書)' => 22"));
 $K = fn(bool $e = false, bool $h = false) => imp_edition_key('9789622080942', $e, $h);
 $S = ['c9789622080942' => 7]; $E = [$K() => 7];

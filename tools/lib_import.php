@@ -90,6 +90,8 @@ function buy_variant_tag(string $source, array $raw, bool $isEbook): string
         // 同 import.php tidy():去頭尾空白;純標籤殘值(「出版社：」)當空
         $t = trim((string) $raw['variant_tag']);
         if (preg_match('/^[^:：]{0,8}[:：]$/u', $t)) $t = '';
+        // cciusa 靠「(電子書)」認出哪個版本是電子書，有別的標註也一定要帶
+        if ($source === 'cciusa' && $isEbook) return '(電子書)' . ($t === '' ? '' : '(' . $t . ')');
         return '(' . $t . ')';
     }
     if (in_array($source, ['grace', 'cciusa'], true) && $isEbook) {
