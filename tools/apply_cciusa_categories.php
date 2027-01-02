@@ -308,6 +308,9 @@ try {
     if ($unmapped) { echo "\n== 對照表沒有的官網分類（略過）==\n"; foreach ($unmapped as $g => $n) echo "  {$g}\t{$n}\n"; }
     if ($notice) echo "\n== 官網放在月曆、文具，但不在下架名單，請人看 ==\n  " . implode("\n  ", $notice) . "\n";
 
+    // 名單上的書這次沒讀到（被刪、被合併、沒有官網分類）：照做不了，要說出來，不能默默跳過
+    $gone = array_diff_key($fixed, $state);
+    if ($gone) echo "\n== 單獨指定的名單上有 " . count($gone) . " 本找不到（可能刪了或合併了），沒有處理，請人看 ==\n  " . implode("\n  ", array_map(fn($b, $f) => "{$b}\t{$f['title']}", array_keys($gone), $gone)) . "\n";
     if ($lockedDown) echo "\n== 在下架名單，但人工定過分類，沒有下架，請人看 ==\n  " . implode("\n  ", $lockedDown) . "\n";
 
     if ($report !== '') {

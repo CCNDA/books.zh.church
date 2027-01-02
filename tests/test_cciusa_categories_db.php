@@ -121,6 +121,11 @@ t('只有電子書分類、對照表沒有的分類：不動', $cat(6) === '福�
 t('同時在聖經和文具類：放聖經、不下架，列出來請人看', $cat(7) === '聖經' && $pub(7) === 1 && str_contains($o, "7\t聖經盒裝附月曆"));
 t('原本沒有的標籤會補上', $cat(8) === '心理' && $tags(8) === ['心理' => 10]);
 t('單獨指定的照名單放', $cat(107477) === '靈修' && $tags(107477) === ['靈修' => 10] && $cat(107856) === '青少年家庭' && $tags(107856) === ['青少年家庭' => 10]);
+$named = array_map(fn($l) => (int) $l, array_filter(file("$root/tools/cciusa_book_overrides.tsv"), fn($l) => $l[0] !== '#' && trim($l) !== ''));
+preg_match('/名單上有 (\d+) 本找不到[^\n]*\n((?:  \d+\t[^\n]*\n)+)/u', $o . "\n", $m);
+preg_match_all('/^  (\d+)\t/m', $m[2] ?? '', $mm);
+$lost = array_map('intval', $mm[1]); $want = array_values(array_diff($named, [107477, 107856, 107966])); sort($lost); sort($want);
+t('名單上找不到的書剛好都列出來', $want !== [] && $lost === $want && (int) ($m[1] ?? 0) === count($want), json_encode([$lost, $want]));
 t('下架名單上的下架，其他都還在', $pub(107966) === 0 && (int) $p->query('SELECT COUNT(*) FROM books WHERE is_published = 0')->fetchColumn() === 1);
 t('別的書房的書不動', $cat(11) === '福音' && $tags(11) === ['福音' => 10]);
 $rep = array_map(fn($l) => (int) $l, array_slice(file("$tmp/r.tsv"), 1)); sort($rep);
