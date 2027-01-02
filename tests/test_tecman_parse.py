@@ -115,5 +115,34 @@ w = JsonlWriter(out, key_field=t.KEY_FIELD); wrote = w.write(r_full); w.close()
 rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()]
 check("--full 同一個 lastmod 重跑：key 擋住不多寫", (wrote, len(rows)), (False, 2))
 
+print("--full --limit 不覆寫舊 state（Asana 1221801827803904 第 2 項，小布 12/24）")
+old = {"u1": "m1", "u2": "m2", "u3": "m3"}
+new = {"u1": "m1b"}
+fs = getattr(t, "final_state", None)
+check("有 final_state()", callable(fs), True)
+if callable(fs):
+    check("--full --limit：合併舊 state，新的蓋舊的", fs(old, new, True, 1), {"u1": "m1b", "u2": "m2", "u3": "m3"})
+    check("--full 不帶 --limit：整份換新（下架的會清掉）", fs(old, new, True, 0), {"u1": "m1b"})
+    check("增量：照用（本來就從舊 state 起算）", fs(old, {**old, "u4": "m4"}, False, 5), {**old, "u4": "m4"})
+    check("合併不改到傳入的舊 state", old, {"u1": "m1", "u2": "m2", "u3": "m3"})
+
+print("state 檔讀寫指定 utf-8（第 4 項，小雙 12/24）")
+import ast
+src = (pathlib.Path(t.__file__)).read_text(encoding="utf-8")
+bad = [n.lineno for n in ast.walk(ast.parse(src))
+       if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+       and n.func.attr in ("read_text", "write_text")
+       and not any(k.arg == "encoding" for k in n.keywords)]
+check("tecman_crawler.py 的 read_text／write_text 都帶 encoding", bad, [])
+sp = tmp / "state.json"
+t.save_state(sp, {"https://x/中文": "2026"}) if hasattr(t, "save_state") else None
+check("save_state 寫出 UTF-8（中文網址不變成 \\u 跳脫以外的編碼）",
+      sp.read_bytes().decode("utf-8") if sp.exists() else None, json.dumps({"https://x/中文": "2026"}, ensure_ascii=False))
+check("load_state 讀回一樣", t.load_state(sp) if hasattr(t, "load_state") else None, {"https://x/中文": "2026"})
+check("load_state 檔案不在 ⇒ 空", t.load_state(tmp / "nope.json") if hasattr(t, "load_state") else None, {})
+
+print("docstring 註明 robots.txt 實查結果（第 1 項）")
+check("docstring 提到 robots.txt", "robots.txt" in (t.__doc__ or ""), True)
+
 print(f"\n{'全過' if not fail else f'失敗 {fail} 項'}")
 sys.exit(1 if fail else 0)
