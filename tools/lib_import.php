@@ -90,9 +90,11 @@ function buy_variant_tag(string $source, array $raw, bool $isEbook): string
         // 同 import.php tidy():去頭尾空白;純標籤殘值(「出版社：」)當空
         $t = trim((string) $raw['variant_tag']);
         if (preg_match('/^[^:：]{0,8}[:：]$/u', $t)) $t = '';
+        // cciusa 靠「(電子書)」認出哪個版本是電子書，有別的標註也一定要帶
+        if ($source === 'cciusa' && $isEbook) return '(電子書)' . ($t === '' ? '' : '(' . $t . ')');
         return '(' . $t . ')';
     }
-    if ($source === 'grace' && $isEbook) {
+    if (in_array($source, ['grace', 'cciusa'], true) && $isEbook) {
         return '(電子書)';
     }
     if (in_array($source, HANS_TAG_SOURCES, true) && !empty($raw['is_hans'])) {
@@ -266,4 +268,44 @@ function imp_clean_publisher(?string $s): array
     if (substr_count($clean, '(') > substr_count($clean, ')')
         || mb_substr_count($clean, '（', 'UTF-8') > mb_substr_count($clean, '）', 'UTF-8')) return [$s, false];
     return [$clean, true];
+}
+
+/**
+ * 這筆是不是電子書（價格記 ebook、購書鈕標「(電子書)」、可跟紙本同名合併）。
+ * 天恩、微讀看爬蟲的 is_ebook；休士頓證主沒有這欄，看官網分類「電子書」
+ * （2026-12-26 匯入的 10 筆全標成紙本，Asana 1221842255831721）。
+ */
+function imp_is_ebook(string $source, array $raw): bool
+{
+    if ($source === 'cciusa') return in_array('電子書', (array) ($raw['cat_names'] ?? []), true);
+    return in_array($source, ['grace', 'wdbook'], true) && !empty($raw['is_ebook']);
+}
+
+/**
+ * 同一家店同一本書會開兩個商品網址（ISBN 10 碼、13 碼、打錯字）的來源：匯入前要先看是不是已經有了。
+ * 起因：2026-12-26 匯入 cciusa，同書同 ISBN 出現 28 組兩個版本。
+ */
+const DEDUP_EDITION_SOURCES = ['cciusa'];
+
+/** 同來源「同一個 ISBN、同一類（電子書／簡體紙本／繁體紙本）」的鍵；沒有 ISBN 就不比。 */
+function imp_edition_key(?string $isbn13, bool $isEbook, bool $isHans): ?string
+{
+    // 電子書不分繁簡：購書鈕只標「(電子書)」，從站上的資料看不出繁簡；分了會漏擋，不分頂多多列一筆給人看
+    return $isbn13 ? $isbn13 . '|' . ($isEbook ? 'e' : ($isHans ? 's' : 't')) : null;
+}
+
+/**
+ * 回 'store'＝這個貨號已經掛在站上的版本（含合併過來的）→ 略過；
+ *    'isbn' ＝貨號是新的，但同 ISBN、同類型已有版本 → 先不匯，列出來給人看；
+ *    null   ＝可以匯。
+ * 不自動合併：28 組裡有 8 組同 ISBN 同類型，內容卻不同（例「書」和「書＋CD」，頁數還一樣）。
+ * @param array<string,int> $stores 貨號 → 版本編號
+ * @param array<string,int> $keys   imp_edition_key → 版本編號
+ * @param list<string>      $allow  人看過、確定要另開版本的貨號（--allow-same-isbn）
+ */
+function imp_dup_edition(array $stores, array $keys, ?string $store, ?string $key, array $allow = []): ?string
+{
+    if ($store !== null && isset($stores[$store])) return 'store';
+    if ($key !== null && isset($keys[$key]) && !($store !== null && in_array($store, $allow, true))) return 'isbn';
+    return null;
 }
