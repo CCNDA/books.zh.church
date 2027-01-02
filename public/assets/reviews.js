@@ -10,7 +10,7 @@
   var API = "/api";
   var MIN_CHARS = 70;
   var MAX_CHARS = 500;
-  var state = { sort: "helpful", page: 1, data: null, editing: false, reportingId: null };
+  var state = { sort: "helpful", page: 1, data: null, editing: false, reportingId: null, helpfulPending: {} };
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -180,7 +180,7 @@
         : '<span class="rv-av rv-av-ph" aria-hidden="true">' + esc((it.member_name || "會").charAt(0)) + '</span>';
       var actions = "";
       if (!it.is_mine) {
-        actions += '<button type="button" class="rv-act' + (it.helpful_by_me ? ' on' : '') + '" data-helpful="' + it.review_id + '" aria-pressed="' + (it.helpful_by_me ? 'true' : 'false') + '">👍 實用（' + esc(it.helpful_cnt) + '）</button>';
+        actions += '<button type="button" class="rv-act' + (it.helpful_by_me ? ' on' : '') + '" data-helpful="' + it.review_id + '" aria-pressed="' + (it.helpful_by_me ? 'true' : 'false') + '"' + (state.helpfulPending[it.review_id] ? ' disabled' : '') + '>👍 實用（' + esc(it.helpful_cnt) + '）</button>';
         actions += '<button type="button" class="rv-act rv-act-report" data-report="' + it.review_id + '">檢舉</button>';
       } else {
         actions += '<span class="rv-cnt">👍 實用（' + esc(it.helpful_cnt) + '）</span>';
@@ -353,12 +353,22 @@
           return;
         }
         var rid = btn.getAttribute("data-helpful");
+        if (state.helpfulPending[rid]) return;
+        state.helpfulPending[rid] = true;
         btn.disabled = true;
+        // 等回應的時候，打開或取消檢舉會重畫卡片，原本那顆按鈕就不在畫面上了。
+        // 所以回應回來時先寫回 state，再更新「現在畫面上」的那一顆（不整個重畫，免得清掉填到一半的檢舉）
+        var done = function () {
+          delete state.helpfulPending[rid];
+          var live = box.querySelector('[data-helpful="' + rid + '"]');
+          if (live) live.disabled = false;
+          return live;
+        };
         apiFetch(API + "/reviews/" + encodeURIComponent(rid) + "/helpful", {
           method: "POST",
           body: JSON.stringify({})
         }).then(function (res) {
-          btn.disabled = false;
+          var live = done();
           var im = box.querySelector('[data-item-msg="' + rid + '"]');
           if (!res.ok) {
             if (im) im.textContent = errMsg(res, "操作失敗");
@@ -366,21 +376,20 @@
           }
           var rd = res.json && res.json.data;
           if (rd) {
-            btn.classList.toggle("on", !!rd.helpful);
-            btn.setAttribute("aria-pressed", rd.helpful ? "true" : "false");
-            btn.textContent = "👍 實用（" + rd.helpful_cnt + "）";
-            if (im) im.textContent = "";
-            // 也寫回 state：之後打開檢舉表單會用 state 重畫卡片，沒寫回就會變回按之前的數字
             (state.data.items || []).forEach(function (it) {
               if (String(it.review_id) === String(rid)) {
                 it.helpful_by_me = !!rd.helpful;
                 it.helpful_cnt = rd.helpful_cnt;
               }
             });
+            if (live) {
+              live.classList.toggle("on", !!rd.helpful);
+              live.setAttribute("aria-pressed", rd.helpful ? "true" : "false");
+              live.textContent = "👍 實用（" + rd.helpful_cnt + "）";
+            }
+            if (im) im.textContent = "";
           }
-        }).catch(function () {
-          btn.disabled = false;
-        });
+        }).catch(done);
       });
     });
 

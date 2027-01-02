@@ -126,6 +126,39 @@ if callable(fs):
     check("增量：照用（本來就從舊 state 起算）", fs(old, {**old, "u4": "m4"}, False, 5), {**old, "u4": "m4"})
     check("合併不改到傳入的舊 state", old, {"u1": "m1", "u2": "m2", "u3": "m3"})
 
+print("main()：--full --limit 有一件失敗，下次增量要補抓（小鹿 1/2）")
+import contextlib, io
+def run_main(argv, items, answers, stf):
+    """假 sitemap＋假抓取跑 main()，回 (抓了哪些, 有沒有 force, 跑完的 state)"""
+    got = []
+    def fake_build(u, m, force=False):
+        got.append((u, force)); return {"_skip": True} if answers.get(u) else None
+    keep = {k: getattr(t, k) for k in ("walk_sitemap", "build", "DATA", "STATE")}; av = sys.argv
+    try:
+        t.walk_sitemap, t.build, t.DATA, t.STATE = (lambda: list(items)), fake_build, tmp, stf
+        sys.argv = ["tecman_crawler.py", *argv]
+        with contextlib.redirect_stdout(io.StringIO()):
+            t.main()
+    finally:
+        sys.argv = av
+        for k, v in keep.items(): setattr(t, k, v)
+    return got, json.loads(stf.read_text(encoding="utf-8"))
+stf = tmp / "main_state.json"
+items3 = [("a", "m1"), ("b", "m1"), ("c", "m1")]
+stf.write_text(json.dumps({"a": "m1", "b": "m1", "c": "m1"}), encoding="utf-8")
+got, st = run_main(["--full", "--limit", "1"], items3, {"b": True}, stf)
+check("第一次：a 失敗、b 成功、c 沒輪到", got, [("a", True), ("b", True)])
+check("c 沒輪到，舊紀錄還在", st.get("c"), "m1")
+got, st = run_main([], items3, {"a": True}, stf)
+check("下次增量：只補抓 a，而且不吃舊快取", got, [("a", True)])
+check("補抓成功後 a 記成現在的 lastmod", st.get("a"), "m1")
+got, _ = run_main([], items3, {}, stf)
+check("再下一次：沒有要抓的", got, [])
+stf.write_text(json.dumps({"a": "m1", "b": "m1", "c": "m1"}), encoding="utf-8")
+run_main(["--full"], items3, {"b": True, "c": True}, stf)
+got, _ = run_main([], items3, {"a": True}, stf)
+check("--full 不帶 --limit 失敗的，下次也補抓、不吃舊快取", got, [("a", True)])
+
 print("state 檔讀寫指定 utf-8（第 4 項，小雙 12/24）")
 import ast
 src = (pathlib.Path(t.__file__)).read_text(encoding="utf-8")

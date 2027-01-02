@@ -7,7 +7,7 @@ declare(strict_types=1);
  * 用法:php tools/test_merge_tool_args.php [要測的工具檔,預設同目錄 merge_duplicate_books.php](CI 有跑)
  *
  * 不連任何資料庫:把工具複製到暫存目錄,旁邊放一個假的 app/lib/db.php ——
- * db() 一被呼叫就寫下記號檔並丟例外。所以就算拿舊版(沒帶參數就寫入)來跑,
+ * 一被載入就寫下記號檔，db() 一被呼叫就丟例外。所以就算拿舊版(沒帶參數就寫入)來跑,
  * 也只會「碰到 db()」而不會真的寫庫;本測試用記號檔判斷工具有沒有走到連庫那一步。
  */
 
@@ -22,6 +22,7 @@ $marker = "$sandbox/db_called";
 file_put_contents("$sandbox/app/lib/db.php", <<<'PHP'
 <?php
 declare(strict_types=1);
+touch(getenv('MERGE_TEST_MARKER'));   // 光是載入資料庫檔也算碰到（小鹿 1/2）
 function db(): PDO
 {
     touch(getenv('MERGE_TEST_MARKER'));
