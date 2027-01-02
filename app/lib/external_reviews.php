@@ -8,10 +8,21 @@ declare(strict_types=1);
  *   - 只放標題＋來源名稱＋連結＋一兩句簡介（≤ 100 字，不摘錄原文）；影片用 YouTube 官方嵌入。
  *   - 人工提報（會員或網友）一律進 pending，後台審核通過（approved）才在前台顯示。
  *   - 同一正規化 URL 不可重複（以 url_hash UNIQUE 保護）。
- *   - URL 安全驗證：
- *     - article：僅允許公開 http/https，阻斷 javascript:/data: 等非 http(s) 協定、userinfo 混淆與內網／私有／保留 IP。
+ *     ※ 注意：文章網址僅將主機名小寫、移除預設埠（:80／:443）、去除 fragment、將根路徑 "/" 統一為空路徑，
+ *       路徑大小寫、非根結尾斜線、query 與百分比編碼皆保留原樣（例：/a 與 /%61 會視為不同 hash），
+ *       因此僅擋下相同正規化字串重複，不保證能辨識所有指向同一內容的變體網址。
+ *   - URL 驗證邊界（僅供瀏覽器點擊外連／YouTube 嵌入，伺服器端不發起 HTTP 抓取）：
+ *     - article：僅做語法與字面主機檢查（限 http/https、阻斷 javascript:/data: 等協定、userinfo 與明顯內網／本機名稱／私有保留 IP 字面值）。
+ *       ※ 重要限制：不執行 DNS 解析，亦不構成伺服器端防 SSRF／DNS rebinding 防護。
+ *         本模組僅把網址呈現給瀏覽器使用；未來若需由伺服器主動抓取外部網址（例：擷取標題或預覽圖），
+ *         抓取端必須於每次連線與每次重導自行解析全部 IP、驗證皆為公開位址並固定連線至已驗證 IP。
  *     - video：僅允許合法 YouTube 網址（youtube.com/watch?v=...、youtu.be/...、youtube.com/shorts/...、embed、live），
  *       嚴格白名單 [A-Za-z0-9_-]{11}，並只輸出 https://www.youtube-nocookie.com/embed/<11碼ID>。
+ *   - 純文字與輸出轉義契約：
+ *     - title、source_name、summary、submitted_by、reject_reason 一律為純文字，輸入端拒絕 HTML 標記（< 與 >）；
+ *       書名請使用全形書名號（《》／〈〉）。
+ *     - 所有前台與後台 HTML 輸出點（元素內容與 HTML 屬性）仍須依情境呼叫 ext_review_escape_html()
+ *       或前端 DOM textContent 進行轉義（縱深防禦）。
  */
 
 const EXT_REVIEW_TYPES = [
@@ -79,6 +90,24 @@ function ext_review_has_control_chars(string $s): bool
     return preg_match('/[\x00-\x1F\x7F]/', $s) === 1;
 }
 
+/**
+ * 檢查純文字欄位是否夾帶 HTML 標記角括號（< 或 >）。
+ * 標題、來源名稱、簡介、提報人、退回原因一律採純文字契約，拒絕任何 HTML 標記。
+ */
+function ext_review_has_html_markup(string $s): bool
+{
+    return preg_match('/[<>]/', $s) === 1;
+}
+
+/**
+ * 供前台／後台 HTML 樣板輸出純文字欄位時使用的標準轉義函式（元素內容與 HTML 屬性皆適用）。
+ * 縱深防禦：即使輸入端已拒絕 HTML 標記，所有 HTML 輸出點仍須呼叫本函式或使用 DOM textContent。
+ */
+function ext_review_escape_html(?string $s): string
+{
+    return htmlspecialchars((string) ($s ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
 /** 單行純文字整理：去前後空白、把連續空白壓成單一空白（拒絕控制字元）。 */
 function ext_review_clean_line(mixed $val): ?string
 {
@@ -133,8 +162,11 @@ function ext_review_is_private_ipv4(string $ip): bool
 }
 
 /**
- * 檢查主機名稱或 IP 是否指向內網、本機、私有／保留位址或畸形 IP 表示法。
+ * 依字面語法檢查主機名稱或 IP 是否指向明顯內網、本機、私有／保留位址或畸形 IP 表示法。
  * 回傳 true 代表「不允許（應阻斷）」。
+ *
+ * ※ 限制說明：僅檢查主機字串語法與字面 IP，不進行 DNS 解析；
+ *   不能單獨作為伺服器端 HTTP 抓取的 SSRF／DNS rebinding 防護。
  */
 function ext_review_is_private_or_reserved_host(string $host): bool
 {
@@ -351,6 +383,8 @@ function ext_review_parse_youtube_id(string $rawUrl): ?string
 
 /**
  * 驗證並正規化外部連結（依 type 分流：article／video）。
+ * 僅供瀏覽器點擊外連或 YouTube 官方嵌入使用；article 類型不解析 DNS，
+ * 不可將本函式回傳 ok=true 當作伺服器端發起 HTTP 抓取的 SSRF 放行依據。
  *
  * @return array{ok:bool,code?:string,message?:string,url?:string,url_hash?:string,video_id?:?string,embed_url?:?string}
  */
@@ -461,6 +495,9 @@ function ext_review_validate_summary(mixed $raw): array
     if ($clean === '') {
         return ['ok' => true, 'value' => null];
     }
+    if (ext_review_has_html_markup($clean)) {
+        return ['ok' => false, 'code' => 'summary_html_not_allowed', 'message' => '簡介僅限純文字，不可包含 HTML 標記（< 或 >）'];
+    }
     $len = mb_strlen($clean, 'UTF-8');
     if ($len > EXT_REVIEW_SUMMARY_MAX) {
         return [
@@ -493,6 +530,9 @@ function ext_review_validate_submission(array $input): array
     if ($title === null || $title === '') {
         return ['ok' => false, 'code' => 'bad_title', 'message' => '請輸入標題'];
     }
+    if (ext_review_has_html_markup($title)) {
+        return ['ok' => false, 'code' => 'title_html_not_allowed', 'message' => '標題僅限純文字，不可包含 HTML 標記（< 或 >）'];
+    }
     if (mb_strlen($title, 'UTF-8') > EXT_REVIEW_TITLE_MAX) {
         return ['ok' => false, 'code' => 'title_too_long', 'message' => sprintf('標題不可超過 %d 字', EXT_REVIEW_TITLE_MAX)];
     }
@@ -500,6 +540,9 @@ function ext_review_validate_submission(array $input): array
     $source = ext_review_clean_line($input['source_name'] ?? null);
     if ($source === null || $source === '') {
         return ['ok' => false, 'code' => 'bad_source_name', 'message' => '請輸入來源名稱'];
+    }
+    if (ext_review_has_html_markup($source)) {
+        return ['ok' => false, 'code' => 'source_name_html_not_allowed', 'message' => '來源名稱僅限純文字，不可包含 HTML 標記（< 或 >）'];
     }
     if (mb_strlen($source, 'UTF-8') > EXT_REVIEW_SOURCE_MAX) {
         return ['ok' => false, 'code' => 'source_name_too_long', 'message' => sprintf('來源名稱不可超過 %d 字', EXT_REVIEW_SOURCE_MAX)];
@@ -513,8 +556,8 @@ function ext_review_validate_submission(array $input): array
     $submitter = null;
     if (array_key_exists('submitted_by', $input) && $input['submitted_by'] !== null) {
         $sb = ext_review_clean_line($input['submitted_by']);
-        if ($sb === null) {
-            return ['ok' => false, 'code' => 'bad_submitted_by', 'message' => '提報人格式不正確'];
+        if ($sb === null || ext_review_has_html_markup($sb)) {
+            return ['ok' => false, 'code' => 'bad_submitted_by', 'message' => '提報人格式不正確或包含不允許的 HTML 標記'];
         }
         if ($sb !== '') {
             if (mb_strlen($sb, 'UTF-8') > EXT_REVIEW_SUBMITTER_MAX) {
@@ -540,7 +583,11 @@ function ext_review_validate_submission(array $input): array
     ];
 }
 
-/** 格式化單筆紀錄（$publicOnly=true 時隱藏內部審核與提報人資訊）。 */
+/**
+ * 格式化單筆紀錄（$publicOnly=true 時隱藏內部審核與提報人資訊）。
+ * 回傳值中 title／source_name／summary 等皆為純文字（未做 HTML 編碼，供 JSON API 使用）；
+ * PHP 樣板渲染至 HTML 時，呼叫端須以 ext_review_escape_html() 依輸出情境轉義。
+ */
 function ext_review_format_row(array $r, bool $publicOnly = false): array
 {
     $videoId = ($r['type'] === 'video' && is_string($r['video_id'] ?? null)) ? $r['video_id'] : null;
@@ -831,7 +878,7 @@ function ext_review_list_admin(
 function ext_review_approve(PDO $pdo, int $id, string $reviewedBy, ?array $edits = null, ?int $ts = null): array
 {
     $by = ext_review_clean_line($reviewedBy);
-    if ($by === null || $by === '' || mb_strlen($by, 'UTF-8') > EXT_REVIEW_REVIEWER_MAX) {
+    if ($by === null || $by === '' || ext_review_has_html_markup($by) || mb_strlen($by, 'UTF-8') > EXT_REVIEW_REVIEWER_MAX) {
         return ['ok' => false, 'status' => 400, 'code' => 'bad_reviewer', 'message' => '審核人資訊不正確'];
     }
 
@@ -848,6 +895,9 @@ function ext_review_approve(PDO $pdo, int $id, string $reviewedBy, ?array $edits
             if ($t === null || $t === '') {
                 return ['ok' => false, 'status' => 400, 'code' => 'bad_title', 'message' => '標題不可空白'];
             }
+            if (ext_review_has_html_markup($t)) {
+                return ['ok' => false, 'status' => 400, 'code' => 'title_html_not_allowed', 'message' => '標題僅限純文字，不可包含 HTML 標記（< 或 >）'];
+            }
             if (mb_strlen($t, 'UTF-8') > EXT_REVIEW_TITLE_MAX) {
                 return ['ok' => false, 'status' => 400, 'code' => 'title_too_long', 'message' => sprintf('標題不可超過 %d 字', EXT_REVIEW_TITLE_MAX)];
             }
@@ -858,6 +908,9 @@ function ext_review_approve(PDO $pdo, int $id, string $reviewedBy, ?array $edits
             $s = ext_review_clean_line($edits['source_name']);
             if ($s === null || $s === '') {
                 return ['ok' => false, 'status' => 400, 'code' => 'bad_source_name', 'message' => '來源名稱不可空白'];
+            }
+            if (ext_review_has_html_markup($s)) {
+                return ['ok' => false, 'status' => 400, 'code' => 'source_name_html_not_allowed', 'message' => '來源名稱僅限純文字，不可包含 HTML 標記（< 或 >）'];
             }
             if (mb_strlen($s, 'UTF-8') > EXT_REVIEW_SOURCE_MAX) {
                 return ['ok' => false, 'status' => 400, 'code' => 'source_name_too_long', 'message' => sprintf('來源名稱不可超過 %d 字', EXT_REVIEW_SOURCE_MAX)];
@@ -932,13 +985,16 @@ function ext_review_approve(PDO $pdo, int $id, string $reviewedBy, ?array $edits
 function ext_review_reject(PDO $pdo, int $id, string $reviewedBy, mixed $reason, ?int $ts = null): array
 {
     $by = ext_review_clean_line($reviewedBy);
-    if ($by === null || $by === '' || mb_strlen($by, 'UTF-8') > EXT_REVIEW_REVIEWER_MAX) {
+    if ($by === null || $by === '' || ext_review_has_html_markup($by) || mb_strlen($by, 'UTF-8') > EXT_REVIEW_REVIEWER_MAX) {
         return ['ok' => false, 'status' => 400, 'code' => 'bad_reviewer', 'message' => '審核人資訊不正確'];
     }
 
     $cleanReason = ext_review_clean_line($reason);
     if ($cleanReason === null || $cleanReason === '') {
         return ['ok' => false, 'status' => 400, 'code' => 'reject_reason_required', 'message' => '退回必須填寫原因'];
+    }
+    if (ext_review_has_html_markup($cleanReason)) {
+        return ['ok' => false, 'status' => 400, 'code' => 'reject_reason_html_not_allowed', 'message' => '退回原因僅限純文字，不可包含 HTML 標記（< 或 >）'];
     }
     if (mb_strlen($cleanReason, 'UTF-8') > EXT_REVIEW_REJECT_REASON_MAX) {
         return [

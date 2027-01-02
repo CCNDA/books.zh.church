@@ -136,7 +136,69 @@ foreach ($blockedArticleUrls as $badUrl) {
     check(!$res['ok'], "block unsafe/private article URL: {$badUrl}");
 }
 
-// ── 4. 欄位長度與基本驗證 ───────────────────────────────────────────────
+// ── 3b. URL 驗證邊界：不解析 DNS（明示非伺服器端 SSRF 防護）────────────
+// 僅作瀏覽器點擊外連之語法與字面私網檢查；一般網域（如 example.com）在語法層通過，
+// 不可被當作伺服器端發起 HTTP 抓取之 SSRF 許可依據。
+$artSyntaxOnly = ext_review_validate_url('article', 'http://example.com/');
+check($artSyntaxOnly['ok'] && $artSyntaxOnly['url'] === 'http://example.com', 'article URL syntax check allows syntactically valid public domain (no DNS lookup)');
+
+// ── 4. 欄位長度、純文字 HTML 拒絕與輸出轉義契約 ──────────────────────────
+$xssPayloads = [
+    '<img src=x onerror=alert(1)>',
+    '<script>alert(1)</script>',
+    '<svg/onload=alert(1)>',
+    '<b>粗體</b>',
+    '<img src=x onerror=alert(1)',
+    '標題含 > 符號',
+    '標題含 < 符號',
+];
+foreach ($xssPayloads as $idx => $payload) {
+    $rXssTitle = ext_review_create($pdo, 101, [
+        'type'        => 'article',
+        'title'       => $payload,
+        'source_name' => '網協讀書會',
+        'url'         => "https://example.org/xss-title-{$idx}",
+    ]);
+    check(!$rXssTitle['ok'] && $rXssTitle['status'] === 400 && $rXssTitle['code'] === 'title_html_not_allowed', "create rejects HTML in title: {$payload}");
+
+    $rXssSrc = ext_review_create($pdo, 101, [
+        'type'        => 'article',
+        'title'       => '合法純文字標題',
+        'source_name' => $payload,
+        'url'         => "https://example.org/xss-src-{$idx}",
+    ]);
+    check(!$rXssSrc['ok'] && $rXssSrc['status'] === 400 && $rXssSrc['code'] === 'source_name_html_not_allowed', "create rejects HTML in source_name: {$payload}");
+
+    $rXssSum = ext_review_create($pdo, 101, [
+        'type'        => 'article',
+        'title'       => '合法純文字標題',
+        'source_name' => '網協讀書會',
+        'url'         => "https://example.org/xss-sum-{$idx}",
+        'summary'     => $payload,
+    ]);
+    check(!$rXssSum['ok'] && $rXssSum['status'] === 400 && $rXssSum['code'] === 'summary_html_not_allowed', "create rejects HTML in summary: {$payload}");
+}
+
+$rXssSub = ext_review_create($pdo, 101, [
+    'type'         => 'article',
+    'title'        => '合法標題',
+    'source_name'  => '網協讀書會',
+    'url'          => 'https://example.org/xss-sub',
+    'submitted_by' => 'guest:<img src=x onerror=alert(1)>',
+]);
+check(!$rXssSub['ok'] && $rXssSub['status'] === 400 && $rXssSub['code'] === 'bad_submitted_by', 'create rejects HTML in submitted_by');
+
+// 輸出轉義契約（縱深防禦：即使面對舊資料含 HTML 標籤，渲染輸出亦必為惰性純文字）
+$escaped = ext_review_escape_html('<img src=x onerror="alert(\'xss\')">&');
+check(
+    $escaped === '&lt;img src=x onerror=&quot;alert(&#039;xss&#039;)&quot;&gt;&amp;'
+    && !str_contains($escaped, '<')
+    && !str_contains($escaped, '>'),
+    'ext_review_escape_html encodes tags, quotes, and ampersand into inert HTML text'
+);
+check(ext_review_escape_html(null) === '', 'ext_review_escape_html handles null safely');
+
+// ── 4b. 欄位長度與基本驗證 ──────────────────────────────────────────────
 $rBadType = ext_review_create($pdo, 101, [
     'type' => 'podcast', 'title' => '節目', 'source_name' => '讀書會', 'url' => 'https://example.org/ep1',
 ]);
@@ -237,6 +299,17 @@ $vidId = (int) $cVid['data']['id'];
 $apBadSum = ext_review_approve($pdo, $vidId, 'mira@ccnda.org', ['summary' => str_repeat('長', 101)], $t1 + 50);
 check(!$apBadSum['ok'] && $apBadSum['status'] === 400 && $apBadSum['code'] === 'summary_too_long', 'approve rejects summary > 100 chars');
 check(ext_review_get($pdo, $vidId)['status'] === 'pending', 'failed approve leaves status pending');
+
+// 核准修訂與退回原因亦拒絕 HTML 標記，且失敗後狀態維持 pending
+$apXssTitle = ext_review_approve($pdo, $vidId, 'mira@ccnda.org', ['title' => '<img src=x onerror=alert(1)>'], $t1 + 51);
+check(!$apXssTitle['ok'] && $apXssTitle['status'] === 400 && $apXssTitle['code'] === 'title_html_not_allowed', 'approve rejects HTML in edited title');
+$apXssSrc = ext_review_approve($pdo, $vidId, 'mira@ccnda.org', ['source_name' => '<script>alert(1)</script>'], $t1 + 52);
+check(!$apXssSrc['ok'] && $apXssSrc['status'] === 400 && $apXssSrc['code'] === 'source_name_html_not_allowed', 'approve rejects HTML in edited source_name');
+$apXssSum = ext_review_approve($pdo, $vidId, 'mira@ccnda.org', ['summary' => '<b>強調</b>'], $t1 + 53);
+check(!$apXssSum['ok'] && $apXssSum['status'] === 400 && $apXssSum['code'] === 'summary_html_not_allowed', 'approve rejects HTML in edited summary');
+$rejXssReason = ext_review_reject($pdo, $artId, 'mira@ccnda.org', '<svg/onload=alert(1)>', $t1 + 54);
+check(!$rejXssReason['ok'] && $rejXssReason['status'] === 400 && $rejXssReason['code'] === 'reject_reason_html_not_allowed', 'reject rejects HTML in reject_reason');
+check(ext_review_get($pdo, $vidId)['status'] === 'pending' && ext_review_get($pdo, $artId)['status'] === 'pending', 'failed HTML edits/reject leave both rows pending');
 
 // 核准影片並由小秘補寫 100 字內簡介
 $apVid = ext_review_approve($pdo, $vidId, 'mira@ccnda.org', [
@@ -368,7 +441,7 @@ $cStoryNoSlash = ext_review_create($pdo, 201, [
 check($cStorySlash['ok'] && $cStorySlash['data']['url'] === 'https://example.com/story/', 'create preserves /story/ trailing slash in DB');
 check($cStoryNoSlash['ok'] && $cStoryNoSlash['data']['url'] === 'https://example.com/story', 'create allows /story alongside /story/ without false duplicate 409');
 
-// ── 9. Migration SQL 靜態契約檢查 ───────────────────────────────────────
+// ── 9. Migration 與 Rollback SQL 契約檢查 ────────────────────────────────
 $migPath = dirname(__DIR__) . '/database/migrations/2026-12-26_book_external_reviews.sql';
 $migSql = is_file($migPath) ? (string) file_get_contents($migPath) : '';
 check($migSql !== '', 'migration SQL file exists');
@@ -377,6 +450,154 @@ check(str_contains($migSql, "ENUM('article','video')") && str_contains($migSql, 
 check(str_contains($migSql, 'UNIQUE KEY uq_ber_url_hash (url_hash)'), 'migration enforces unique url_hash');
 check(str_contains($migSql, 'FOREIGN KEY (book_id) REFERENCES books(book_id)'), 'migration defines FK to books without cascade delete');
 check(str_contains($migSql, 'INSERT INTO schema_migrations') && str_contains($migSql, 'ON DUPLICATE KEY UPDATE'), 'migration registers schema_migrations idempotently');
+
+$rbPath = dirname(__DIR__) . '/database/migrations/2026-12-26_book_external_reviews_rollback.sql';
+$rbSql = is_file($rbPath) ? (string) file_get_contents($rbPath) : '';
+check($rbSql !== '', 'rollback SQL file exists');
+check(str_contains($rbSql, 'mysqldump'), 'rollback SQL documents data backup before drop');
+check(str_contains($rbSql, 'DROP TABLE IF EXISTS book_external_reviews;'), 'rollback SQL drops book_external_reviews safely');
+check(
+    str_contains($rbSql, 'DELETE FROM schema_migrations')
+    && str_contains($rbSql, "version = '2026-12-26_book_external_reviews.sql'"),
+    'rollback SQL removes matching schema_migrations row'
+);
+
+// ── 10. 遷移生命週期測試（首次建表 → 重跑 → 寫入 → 備份 → 回退 → 恢復）─────
+// 預設在 SQLite :memory: 演練等效流程；若環境變數 EXT_REVIEWS_TEST_MYSQL_DSN 有指定隔離的 MariaDB，
+// 則直接實跑原始 2026-12-26_book_external_reviews.sql 與 _rollback.sql 驗證完整生命週期。
+$lifecyclePdo = new PDO('sqlite::memory:');
+$lifecyclePdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$lifecyclePdo->exec('PRAGMA foreign_keys = ON');
+$lifecyclePdo->exec('
+    CREATE TABLE books (book_id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_published INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL, note TEXT NULL);
+    INSERT INTO books (book_id, title, is_published) VALUES (301, "門徒的代價", 1);
+');
+$applySqliteMigration = static function (PDO $db): void {
+    $db->exec('
+        CREATE TABLE IF NOT EXISTS book_external_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            source_name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            url_hash TEXT NOT NULL UNIQUE,
+            video_id TEXT NULL,
+            summary TEXT NULL,
+            submitted_by TEXT NULL,
+            status TEXT NOT NULL DEFAULT "pending",
+            reviewed_by TEXT NULL,
+            reviewed_at TEXT NULL,
+            reject_reason TEXT NULL,
+            created_at TEXT NOT NULL,
+            approved_at TEXT NULL,
+            FOREIGN KEY (book_id) REFERENCES books(book_id)
+        );
+    ');
+    $db->exec("
+        INSERT INTO schema_migrations (version, applied_at, note)
+        VALUES ('2026-12-26_book_external_reviews.sql', '2026-12-26 16:00:00', 'M3-1')
+        ON CONFLICT(version) DO UPDATE SET note = excluded.note;
+    ");
+};
+
+// 10a. 首次建表 + 同版冪等重跑
+$applySqliteMigration($lifecyclePdo);
+$applySqliteMigration($lifecyclePdo);
+check(ext_review_table_exists($lifecyclePdo) === true, 'lifecycle: table exists after create + idempotent rerun');
+check((int) $lifecyclePdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 1, 'lifecycle: schema_migrations has exactly 1 row after rerun');
+
+// 10b. 寫入一筆提報並匯出備份（模擬 mysqldump）
+$lcCreate = ext_review_create($lifecyclePdo, 301, [
+    'type'        => 'article',
+    'title'       => '《門徒的代價》導讀筆記',
+    'source_name' => '網協讀書會',
+    'url'         => 'https://example.org/cost-of-discipleship',
+    'summary'     => '整理恩典與門徒代價的核心論述。',
+    'submitted_by' => 'member:99',
+], $t1 + 200);
+check($lcCreate['ok'], 'lifecycle: insert review before rollback');
+$backupRows = $lifecyclePdo->query('SELECT * FROM book_external_reviews')->fetchAll(PDO::FETCH_ASSOC);
+check(count($backupRows) === 1, 'lifecycle: backup captures 1 row before rollback');
+
+// 10c. 執行回退 SQL（與 _rollback.sql 相同語句）
+$lifecyclePdo->exec('DROP TABLE IF EXISTS book_external_reviews;');
+$lifecyclePdo->exec("DELETE FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql';");
+check(ext_review_table_exists($lifecyclePdo) === false, 'lifecycle: table absent after rollback');
+check(ext_review_pending_count($lifecyclePdo) === 0, 'lifecycle: ext_review_pending_count safely returns 0 after rollback');
+check((int) $lifecyclePdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 0, 'lifecycle: schema_migrations entry removed after rollback');
+
+// 10d. 執行恢復（重套遷移＋還原備份資料）
+$applySqliteMigration($lifecyclePdo);
+$insRestore = $lifecyclePdo->prepare('
+    INSERT INTO book_external_reviews
+      (id, book_id, type, title, source_name, url, url_hash, video_id, summary, submitted_by, status, reviewed_by, reviewed_at, reject_reason, created_at, approved_at)
+    VALUES
+      (:id, :book_id, :type, :title, :source_name, :url, :url_hash, :video_id, :summary, :submitted_by, :status, :reviewed_by, :reviewed_at, :reject_reason, :created_at, :approved_at)
+');
+foreach ($backupRows as $br) {
+    $insRestore->execute([
+        ':id'            => $br['id'],
+        ':book_id'       => $br['book_id'],
+        ':type'          => $br['type'],
+        ':title'         => $br['title'],
+        ':source_name'   => $br['source_name'],
+        ':url'           => $br['url'],
+        ':url_hash'      => $br['url_hash'],
+        ':video_id'      => $br['video_id'],
+        ':summary'       => $br['summary'],
+        ':submitted_by'  => $br['submitted_by'],
+        ':status'        => $br['status'],
+        ':reviewed_by'   => $br['reviewed_by'],
+        ':reviewed_at'   => $br['reviewed_at'],
+        ':reject_reason' => $br['reject_reason'],
+        ':created_at'    => $br['created_at'],
+        ':approved_at'   => $br['approved_at'],
+    ]);
+}
+$restored = ext_review_get($lifecyclePdo, (int) $lcCreate['data']['id']);
+check(
+    $restored !== null
+    && $restored['title'] === '《門徒的代價》導讀筆記'
+    && $restored['status'] === 'pending'
+    && ext_review_pending_count($lifecyclePdo) === 1
+    && (int) $lifecyclePdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 1,
+    'lifecycle: restore rebuilds table, reloads backed-up row, and restores schema_migrations entry'
+);
+
+// 10e. 選用：於隔離 MariaDB 實跑原始 migration / rollback SQL（需明確設定 EXT_REVIEWS_TEST_MYSQL_DSN）
+$mysqlDsn = getenv('EXT_REVIEWS_TEST_MYSQL_DSN');
+if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
+    $mpdo = new PDO(
+        $mysqlDsn,
+        (string) (getenv('EXT_REVIEWS_TEST_MYSQL_USER') ?: ''),
+        (string) (getenv('EXT_REVIEWS_TEST_MYSQL_PASS') ?: ''),
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+    $runSqlFile = static function (PDO $db, string $sql): void {
+        $lines = preg_split('/\R/', $sql) ?: [];
+        $clean = [];
+        foreach ($lines as $ln) {
+            if (!preg_match('/^\s*--/', $ln)) {
+                $clean[] = $ln;
+            }
+        }
+        $stmts = array_filter(array_map('trim', explode(';', implode("\n", $clean))), static fn (string $s): bool => $s !== '');
+        foreach ($stmts as $stmt) {
+            $db->exec($stmt);
+        }
+    };
+    $runSqlFile($mpdo, $rbSql);
+    $runSqlFile($mpdo, $migSql);
+    $runSqlFile($mpdo, $migSql); // 同版冪等重跑
+    check(ext_review_table_exists($mpdo) === true, 'mariadb: migration create + idempotent rerun');
+    $runSqlFile($mpdo, $rbSql);
+    check(ext_review_table_exists($mpdo) === false, 'mariadb: rollback drops table');
+    check((int) $mpdo->query("SELECT COUNT(*) FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'")->fetchColumn() === 0, 'mariadb: rollback removes schema_migrations row');
+    $runSqlFile($mpdo, $migSql);
+    check(ext_review_table_exists($mpdo) === true, 'mariadb: restore re-applies migration cleanly');
+}
 
 echo "PASS {$pass} / FAIL {$fail}\n";
 exit($fail > 0 ? 1 : 0);

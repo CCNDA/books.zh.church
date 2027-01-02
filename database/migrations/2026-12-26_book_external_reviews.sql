@@ -4,6 +4,7 @@
 --   - 來源（二甲）：書目頁人工提報，後台審核通過才顯示；本會自家內容由小秘批次掛上。
 --   - 規則：同一正規化 URL 不可重複（url_hash 唯一鍵）；影片只收合法 YouTube 網址並存 11 碼 video_id。
 -- DDL：用 sudo ccnda-db-run <本檔> --commit 跑；可重跑（IF NOT EXISTS ＋ ON DUPLICATE KEY UPDATE）。
+-- 回退與恢復 SOP：見同目錄 2026-12-26_book_external_reviews_rollback.sql（先 mysqldump 備份資料 → 停用依賴程式 → 刪表與移除 schema_migrations 登記 → 恢復時重套本檔並匯入備份）。
 -- books 外鍵故意不寫 ON DELETE CASCADE：書不實刪（下架＝is_published），有收錄心得的書被誤刪會被擋下；
 -- 重複書合併時由 ext_review_merge_book() 搬移至主檔。
 
