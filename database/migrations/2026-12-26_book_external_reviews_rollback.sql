@@ -1,0 +1,108 @@
+-- 書目網各地讀書心得與影片（M3-1）回退與恢復手冊與 SQL（對應 2026-12-26_book_external_reviews.sql）
+--
+-- 【執行回退前必做步驟（順序嚴禁顛倒，避免備份後仍有寫入造成資料遺失）】
+--
+-- 1. 先停用所有寫入者並以交易清單確認無在途／閒置未提交交易：
+--    - 停用或退版所有會寫入／讀取 book_external_reviews 的程式（M3-2 前台展示與匯入、M3-3 提報表單與後台審核）。
+--    - 同時暫停任何可能存取此表的排程、批次匯入與書目合併工具（tools/merge_duplicate_books.php；
+--      註：該工具已以 ext_review_table_exists($pdo) 保護，刪表後恢復執行不會中斷合併）。
+--    - 以具 PROCESS 權限之維運帳號查詢 information_schema.innodb_trx（SHOW PROCESSLIST 無法看出已開啟但閒置未送出的交易），
+--      確認已無任何其他開啟中或閒置未提交的交易（結果應為 0 筆）：
+--        SELECT trx_id, trx_state, trx_started, trx_mysql_thread_id,
+--               trx_tables_in_use, trx_tables_locked, trx_query
+--          FROM information_schema.innodb_trx
+--         WHERE trx_mysql_thread_id <> CONNECTION_ID();
+--      並相隔 5 秒執行兩次快照作為輔助確認（筆數與最新時間不再變動）：
+--        SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id,
+--               COALESCE(MAX(created_at), '') AS max_created,
+--               COALESCE(MAX(reviewed_at), '') AS max_reviewed
+--          FROM book_external_reviews;
+--
+-- 2. 在限本人讀取的受限目錄，先設 umask 077 再執行最終備份（嚴禁寫入共用的 /tmp）：
+--    （備份檔含 submitted_by、reviewed_by 與 reject_reason，僅限授權維運人員讀取）
+--      set -euo pipefail
+--      umask 077
+--      BACKUP_DIR="$HOME/.private_backups/book_external_reviews"
+--      mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
+--      BAK_FILE="$BACKUP_DIR/bak_book_external_reviews_$(date +%Y%m%d_%H%M%S).sql"
+--      mysqldump --single-transaction --quick <db_name> book_external_reviews > "$BAK_FILE"
+--      sha256sum "$BAK_FILE" > "${BAK_FILE}.sha256"
+--      ls -ld "$BACKUP_DIR" "$BAK_FILE"   # 確認目錄為 drwx------ (0700)、備份檔為 -rw------- (0600) 且非空
+--
+-- 3. 先將備份檔還原到隔離驗證庫，依主鍵逐筆比對全部 16 欄位一致（驗證通過才准刪表）：
+--    （僅比筆數與非空數無法察覺欄位內容損壞；必須逐筆逐欄以 BINARY 與 NULL-safe <=> 或全 16 欄 HEX/NULL 規範檔雜湊比對）
+--      sha256sum -c "${BAK_FILE}.sha256"
+--      # 【主要做法（跨主機／免於正式主機建暫存庫）】
+--      #   於另一台獨立隔離之 MariaDB 實例建暫存庫（建最小 books 表滿足外鍵）匯入 "$BAK_FILE"，
+--      #   對正式庫與隔離驗證庫各以主鍵 ORDER BY id 匯出全部 16 欄之 HEX/NULL 規範檔並比對 sha256sum，確認兩端完全一致。
+--      # 【替代做法（同一台主機跨庫 JOIN）】
+--      #   若由熊叔叔於同一台 MariaDB 主機暫建隔離暫存庫 tmp_ber_verify_<timestamp>（同需具 CREATE/DROP 權限帳號並建最小 books 表）
+--      #   匯入 "$BAK_FILE"，則可執行下列全欄比對查詢，三項差異計數（missing_in_verify、extra_in_verify、diff_cols）
+--      #   皆必須為 0 且 src_cnt = verify_cnt（確認後由熊叔叔刪除該暫存庫）：
+--        -- BEGIN_ROLLBACK_COMPARE_SQL
+--        SELECT
+--          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews) AS src_cnt,
+--          (SELECT COUNT(*) FROM `<verify_db>`.book_external_reviews) AS verify_cnt,
+--          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews s
+--             LEFT JOIN `<verify_db>`.book_external_reviews v ON v.id = s.id
+--            WHERE v.id IS NULL) AS missing_in_verify,
+--          (SELECT COUNT(*) FROM `<verify_db>`.book_external_reviews v
+--             LEFT JOIN `<db_name>`.book_external_reviews s ON s.id = v.id
+--            WHERE s.id IS NULL) AS extra_in_verify,
+--          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews s
+--             INNER JOIN `<verify_db>`.book_external_reviews v ON v.id = s.id
+--            WHERE NOT (
+--              s.book_id                  <=> v.book_id
+--              AND BINARY s.type          <=> BINARY v.type
+--              AND BINARY s.title         <=> BINARY v.title
+--              AND BINARY s.source_name   <=> BINARY v.source_name
+--              AND BINARY s.url           <=> BINARY v.url
+--              AND BINARY s.url_hash      <=> BINARY v.url_hash
+--              AND BINARY s.video_id      <=> BINARY v.video_id
+--              AND BINARY s.summary       <=> BINARY v.summary
+--              AND BINARY s.submitted_by  <=> BINARY v.submitted_by
+--              AND BINARY s.status        <=> BINARY v.status
+--              AND BINARY s.reviewed_by   <=> BINARY v.reviewed_by
+--              AND s.reviewed_at          <=> v.reviewed_at
+--              AND BINARY s.reject_reason <=> BINARY v.reject_reason
+--              AND s.created_at           <=> v.created_at
+--              AND s.approved_at          <=> v.approved_at
+--            )) AS diff_cols;
+--        -- END_ROLLBACK_COMPARE_SQL
+--      # 若任一差異 > 0 或雜湊不符，立刻停止，嚴禁執行步驟 4！
+--
+-- 4. 確認步驟 1～3 全部通過後，由熊叔叔以具 DROP 權限之帳號執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
+--      mariadb -u root -p <db_name> < database/migrations/2026-12-26_book_external_reviews_rollback.sql
+--    （注意：不可使用 sudo ccnda-db-run 執行本檔！ccnda-db-run 所用資料庫帳號未授予 DROP 權限，
+--      執行本檔第一句 DROP TABLE IF EXISTS 會失敗於 ERROR 1142 DROP command denied，資料表與 schema_migrations 皆不會清除。）
+--
+-- 5. 驗證回退後狀態：
+--      SHOW TABLES LIKE 'book_external_reviews';                                             -- 應為 0 筆
+--      SELECT * FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql'; -- 應為 0 筆
+--
+-- 【備份檔保存期限與安全清理】
+-- - 存取限制：僅存於 $HOME/.private_backups/book_external_reviews（0700 目錄、0600 檔案），禁止複製到 /tmp 或共用區。
+-- - 保存期限：最長保存 30 天（自回退日或確認恢復驗收完成日起算）；若確認永久下線或恢復穩定滿 30 天即刻清理。
+-- - 清理方式：優先以覆寫刪除移除備份與校驗檔並留存操作紀錄：
+--     shred -u "$BAK_FILE" "${BAK_FILE}.sha256"
+--   （若檔案系統不支援 shred 覆寫，改用 rm -f 並確認目錄無殘留檔：ls -la "$BACKUP_DIR"）。
+-- - 儲存媒體邊界註記：於 SSD、寫入時複製（CoW）檔案系統、VM 快照或異地備份媒體上，shred／rm 無法保證實體層完全消除，
+--   應依主機儲存環境之磁碟加密與快照保留／輪替規範一併管理到期清除。
+--
+-- 【恢復步驟（重新啟用 M3-1 並還原資料）】
+-- 1. 核對備份檔完整性與權限：
+--      sha256sum -c "${BAK_FILE}.sha256"
+-- 2. 重新執行建表與登記遷移（建表僅需 CREATE／INSERT 權限，維持使用 ccnda-db-run）：
+--      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
+-- 3. 由熊叔叔以具 DROP 權限之帳號匯入回退前備份檔（mysqldump 備份檔含 DROP TABLE IF EXISTS，不可用 ccnda-db-run），
+--    並再重跑一次遷移檔確保 schema_migrations 登記完整：
+--      mariadb -u root -p <db_name> < "$BAK_FILE"
+--      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
+-- 4. 驗證還原後逐筆全欄一致（同步驟 3：於隔離驗證庫還原備份並比對全 16 欄 HEX/NULL 規範檔雜湊，或由熊叔叔開暫存庫做全欄比對確認差異皆為 0）與遷移登記：
+--      SELECT version, applied_at FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql';
+-- 5. 確認無誤後，再重新部署／啟用 M3-2 與 M3-3 程式。
+
+DROP TABLE IF EXISTS book_external_reviews;
+
+DELETE FROM schema_migrations
+ WHERE version = '2026-12-26_book_external_reviews.sql';

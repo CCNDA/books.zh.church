@@ -69,6 +69,8 @@ jobs:
         run: python3 tools/test_no_name_en_write.py
       - name: 本月熱門 API 三段式查詢與短快取規則（不連資料庫）
         run: php tools/test_popular_books.php
+      - name: 各地讀書心得與影片核心（SQLite 單元與守衛反證）
+        run: php tools/test_external_reviews.php
       - name: API CORS 只開唯讀
         run: bash tools/test_api_cors.sh
       - name: 掃金鑰（gitleaks）
@@ -123,3 +125,69 @@ jobs:
           test "$RC_NO_FLAG" -ne 0
           test "$RC_DBNAME" -ne 0
           test "$RC_REMOTE" -ne 0
+
+  mariadb-external-reviews-tests:
+    name: 隔離 MariaDB 10.11 實跑（M3-1 遷移／退版備份比對／防誤連）
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_ephemeral_test_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, pdo_sqlite
+          coverage: none
+      - name: 安裝 MariaDB 客戶端（mariadb / mariadb-dump）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mariadb-client
+      - name: M3-1 隔離 MariaDB 10.11 實跑（含空實例守衛、innodb_trx、退版檔同段 SQL 16 欄 BINARY <=> 比對與雙向 NULL 反證）
+        env:
+          EXT_REVIEWS_TEST_MYSQL_REQUIRED: '1'
+          EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL: '1'
+          EXT_REVIEWS_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;charset=utf8mb4'
+          EXT_REVIEWS_TEST_MYSQL_USER: 'root'
+          EXT_REVIEWS_TEST_MYSQL_PASS: 'ci_ephemeral_test_only'
+        run: |
+          OUT=$(php tools/test_external_reviews.php)
+          printf '%s\n' "$OUT"
+          printf '%s\n' "$OUT" | grep -qF 'MARIADB_TESTS_EXECUTED=1'
+      - name: CLI 端對端防誤連與禁靜默略過反證（核對非零結束碼與指定錯誤訊息）
+        run: |
+          set +e
+          OUT_NO_FLAG=$(EXT_REVIEWS_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=3306;charset=utf8mb4' \
+            php tools/test_external_reviews.php 2>&1)
+          RC_NO_FLAG=$?
+          OUT_DBNAME=$(EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL='1' \
+            EXT_REVIEWS_TEST_MYSQL_DSN='mysql:host=127.0.0.1;port=3306;dbname=books;charset=utf8mb4' \
+            php tools/test_external_reviews.php 2>&1)
+          RC_DBNAME=$?
+          OUT_REMOTE=$(EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL='1' \
+            EXT_REVIEWS_TEST_MYSQL_DSN='mysql:host=10.0.0.5;port=3306;charset=utf8mb4' \
+            php tools/test_external_reviews.php 2>&1)
+          RC_REMOTE=$?
+          OUT_NO_DSN=$(EXT_REVIEWS_TEST_MYSQL_REQUIRED='1' \
+            php tools/test_external_reviews.php 2>&1)
+          RC_NO_DSN=$?
+          set -e
+          echo "RC_NO_FLAG=$RC_NO_FLAG RC_DBNAME=$RC_DBNAME RC_REMOTE=$RC_REMOTE RC_NO_DSN=$RC_NO_DSN"
+          test "$RC_NO_FLAG" -ne 0
+          printf '%s\n' "$OUT_NO_FLAG" | grep -qF '必須明確設定 EXT_REVIEWS_TEST_MYSQL_ALLOW_EPHEMERAL=1'
+          test "$RC_DBNAME" -ne 0
+          printf '%s\n' "$OUT_DBNAME" | grep -qF '不可指定既有 dbname'
+          test "$RC_REMOTE" -ne 0
+          printf '%s\n' "$OUT_REMOTE" | grep -qF '禁止連往 10.0.0.5'
+          test "$RC_NO_DSN" -ne 0
+          printf '%s\n' "$OUT_NO_DSN" | grep -qF '拒絕靜默略過'
+          echo "CLI_NEG_GUARDS_MSG_VERIFIED=OK"
