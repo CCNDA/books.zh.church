@@ -15,13 +15,13 @@ declare(strict_types=1);
  * 寫入
  *   - 先鎖住會動到的書和標籤，再算差別；全部在同一個交易，任何一筆不如預期就整批退回。
  *   - --backup 一定要給：每一本原本的、改完的分類、標籤（編號、權重）、上下架都存進去，存好才 COMMIT，存不成就整批退回。
- *   - --undo 用那份檔還原：先逐欄核對現在的資料還是套用後的樣子（連標籤編號），有一本被別人動過就整批停；還原後再逐欄核對一次。
+ *   - --undo 用那份檔還原：先逐欄核對現在的資料還是套用後的樣子（連標籤編號），有一本被別人動過、或後來有人定了分類，就整批停；還原後再逐欄核對一次。
  *
  * 用法（主機 CLI）
  *   php tools/apply_cciusa_categories.php --dry-run [--report=/tmp/x.tsv]
  *   php tools/apply_cciusa_categories.php --backup=/path/x.json [--report=/tmp/x.tsv]
  *   php tools/apply_cciusa_categories.php --undo=/path/x.json [--dry-run]
- * 可重跑：沒有差別的書不會寫。結束碼 0＝成功，1＝停下、沒有寫入。
+ * 可重跑：沒有差別的書不會寫。結束碼 0＝成功，1＝停下、沒有寫入，2＝COMMIT 時斷線、結果不明（先查資料庫）。
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -173,6 +173,19 @@ function verify(PDO $pdo, array $books, string $want, callable $same): array
     return $now;
 }
 
+/** COMMIT 送出去以後才斷線，資料庫可能已經存了、也可能沒有；這種不能說「沒有寫入」 */
+final class OutcomeUnknown extends RuntimeException {}
+
+function commit_or_unknown(PDO $pdo, string $file): void
+{
+    try {
+        $done = $pdo->commit();
+    } catch (Throwable $e) {
+        throw new OutcomeUnknown("{$file}（{$e->getMessage()}）", 0, $e);
+    }
+    if (!$done) throw new OutcomeUnknown($file);
+}
+
 $pdo = db();
 $pdo->exec('SET NAMES utf8mb4');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -198,13 +211,13 @@ try {
         foreach ($books as $bid => $b) {
             if (!isset($now[$bid])) $bad[] = "{$bid}（書不見了）";
             elseif (!identical($now[$bid], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（套用後又被改過）";
-            elseif (!empty($catLocked[$bid]) && ($b['before']['cat'] !== $b['after']['cat'] || weights($b['before']['tags']) !== weights($b['after']['tags']))) $bad[] = "{$bid} {$now[$bid]['title']}（後來有人定了分類）";
+            elseif (isset($catLocked[$bid]) && !identical($b['before'], $b['after'])) $bad[] = "{$bid} {$now[$bid]['title']}（後來有人定了分類）"; // 只差上下架也算
         }
         if ($bad) throw new RuntimeException("有 " . count($bad) . " 本跟套用後不一樣，整批不還原：\n  " . implode("\n  ", array_slice($bad, 0, 20)));
         $n = 0;
         foreach ($books as $bid => $b) $n += apply_change($pdo, (int) $bid, $now[$bid], $b['before']);
         verify($pdo, $books, 'before', 'identical');
-        $write ? $pdo->commit() : $pdo->rollBack();
+        $write ? commit_or_unknown($pdo, "還原用的備份檔：{$undo}") : $pdo->rollBack();
         echo ($write ? '還原完成' : '[dry-run 已退回，沒有寫入] 可以還原') . '：' . count($books) . " 本、{$n} 個改動\n";
         exit(0);
     }
@@ -335,10 +348,17 @@ try {
     foreach ($plan as $bid => $p) $n += apply_change($pdo, $bid, $state[$bid], $p['after']);
     foreach (verify($pdo, $plan, 'after', 'same_state') as $bid => $now) $plan[$bid]['after'] = ['cat' => $now['cat'], 'pub' => $now['pub'], 'tags' => $now['tags']];
     write_file($backup, json_encode(['tool' => TOOL, 'db' => $dbName, 'at' => date('c'), 'books' => $plan], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n", false);
-    $pdo->commit();
+    commit_or_unknown($pdo, "備份檔：{$backup}");
     echo "\n完成寫入：" . count($plan) . " 本、{$n} 個改動\n原本的資料：{$backup}\n還原：php tools/apply_cciusa_categories.php --undo={$backup}\n";
+} catch (OutcomeUnknown $e) {
+    fwrite(STDERR, '結果不明：送出 COMMIT 時出錯，可能已經寫入、也可能沒有。請先查資料庫再決定，不要直接重跑；檔案都留著。' . $e->getMessage() . "\n");
+    exit(2);
 } catch (Throwable $e) {
-    if ($pdo->inTransaction()) $pdo->rollBack();
+    try {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+    } catch (Throwable) {
+        // 連線已經斷了：還沒送 COMMIT，資料庫會自己退回
+    }
     fwrite(STDERR, '停下，沒有寫入：' . $e->getMessage() . "\n");
     exit(1);
 }

@@ -151,6 +151,18 @@ foreach (["UPDATE books SET category_id = {$C['文學']} WHERE book_id = 1" => "
           'INSERT INTO book_category_locks VALUES (1)' => 'DELETE FROM book_category_locks WHERE book_id = 1'] as $do => $back) {
     $p->exec($do); $stop("套用後被人改過（{$do}）", "--undo=$b1", '整批不還原'); $p->exec($back);
 }
+// 107966 本來就在「綜合其他」的話，套用只會下架它；這裡把備份檔改成那個樣子，看只差上下架的書被鎖定後會不會又被上架
+$j = json_decode(file_get_contents($b1), true);
+$j['books'] = [107966 => $j['books'][107966]];
+$j['books'][107966]['before']['cat'] = $j['books'][107966]['after']['cat'];
+$j['books'][107966]['before']['tags'] = $j['books'][107966]['after']['tags'];
+file_put_contents("$tmp/down.json", json_encode($j));
+$p->exec('INSERT INTO book_category_locks VALUES (107966)');
+$stop('只下架過的書，後來有人定了分類', "--undo=$tmp/down.json", '後來有人定了分類');
+t('　那本還是下架', $pub(107966) === 0);
+$p->exec('DELETE FROM book_category_locks WHERE book_id = 107966');
+[$rc, $o] = $run("--undo=$tmp/down.json --dry-run");
+t('　對照：沒有人定過就可以還原', $rc === 0 && str_contains($o, '可以還原：1 本、1 個改動'), $o);
 $row = $p->query("SELECT * FROM book_subjects WHERE book_id = 1 AND subject_id = " . $sid('cat', '見證'))->fetch();
 $p->exec("DELETE FROM book_subjects WHERE book_subject_id = {$row['book_subject_id']}");
 $p->exec("INSERT INTO book_subjects (book_id, subject_id, weight) VALUES ({$row['book_id']}, {$row['subject_id']}, {$row['weight']})");
@@ -201,6 +213,28 @@ $q->commit();
 $o = stream_get_contents($pipes[1]);
 $st = proc_close($h);
 t('別人正在定分類：工具會等，等到以後照最新的算、尊重他定的，正常結束', $wait && $st === 0 && $cat(1) === '文學', "wait=" . json_encode($wait) . ' ' . $cat(1) . " rc=$st $o");
+
+echo "送出 COMMIT 時斷線\n";
+// 另一條連線先擋住 COMMIT（BACKUP STAGE），等工具卡在 COMMIT 再砍它的連線。只擋這一下，擋住時別的庫的 COMMIT 也會等
+$cut = function (string $args, string $state) use ($conn, $env, $tool, $db): array {
+    $b = $conn(); $k = $conn();
+    foreach (['START', 'FLUSH', 'BLOCK_DDL', 'BLOCK_COMMIT'] as $x) $b->exec("BACKUP STAGE $x");
+    try {
+        $h = proc_open("$env php " . escapeshellarg($tool) . " $args 2>&1", [1 => ['pipe', 'w']], $pipes);
+        $id = 0;
+        for ($i = 0; $i < 100 && !$id; $i++) { usleep(50000); $id = (int) $k->query("SELECT id FROM information_schema.processlist WHERE db = '$db' AND info = '$state' AND id NOT IN (CONNECTION_ID())")->fetchColumn(); }
+        if ($id) $k->exec("KILL CONNECTION $id");
+    } finally { $b->exec('BACKUP STAGE END'); }
+    $o = stream_get_contents($pipes[1]);
+    return [proc_close($h), $o, $id];
+};
+$p->exec("UPDATE books SET category_id = {$C['福音']} WHERE book_id = 2");
+$f = $bk();
+[$rc, $o, $id] = $cut("--backup=$f", 'COMMIT');
+t('套用：說結果不明、結束碼 2、備份檔留著、不說沒有寫入', $id > 0 && $rc === 2 && str_contains($o, '結果不明') && str_contains($o, $f) && !str_contains($o, '沒有寫入') && is_array(json_decode((string) @file_get_contents($f), true)['books'] ?? null), "id=$id rc=$rc $o");
+$f = $bk(); $run("--backup=$f");
+[$rc, $o, $id] = $cut("--undo=$f", 'COMMIT');
+t('還原：一樣說結果不明、檔案留著', $id > 0 && $rc === 2 && str_contains($o, '結果不明') && !str_contains($o, '沒有寫入') && is_file($f), "id=$id rc=$rc $o");
 
 echo "\n通過 {$ok}、失敗 {$bad}\n";
 exit($bad ? 1 : 0);
