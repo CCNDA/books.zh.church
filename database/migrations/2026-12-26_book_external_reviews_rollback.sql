@@ -29,12 +29,16 @@
 --      sha256sum "$BAK_FILE" > "${BAK_FILE}.sha256"
 --      ls -ld "$BACKUP_DIR" "$BAK_FILE"   # 確認目錄為 drwx------ (0700)、備份檔為 -rw------- (0600) 且非空
 --
--- 3. 先將備份檔還原到隔離暫存庫，依主鍵逐筆比對全部 16 欄位一致（驗證通過才准刪表）：
---    （僅比筆數與非空數無法察覺欄位內容損壞；必須逐筆逐欄以 BINARY 與 NULL-safe <=> 比對）
+-- 3. 先將備份檔還原到隔離驗證庫，依主鍵逐筆比對全部 16 欄位一致（驗證通過才准刪表）：
+--    （僅比筆數與非空數無法察覺欄位內容損壞；必須逐筆逐欄以 BINARY 與 NULL-safe <=> 或全 16 欄 HEX/NULL 規範檔雜湊比對）
 --      sha256sum -c "${BAK_FILE}.sha256"
---      # 於同一隔離實例之暫存庫 tmp_ber_verify_<timestamp>（建最小 books 表滿足外鍵）匯入 "$BAK_FILE"，執行下列全欄比對查詢，
---      # 三項差異計數（missing_in_verify、extra_in_verify、diff_cols）皆必須為 0 且 src_cnt = verify_cnt
---      # （若驗證庫位於另一台獨立 MariaDB 實例而無法跨庫 JOIN，則對兩端各以主鍵排序匯出全 16 欄 HEX/NULL 規範檔並比對 sha256sum）：
+--      # 【主要做法（跨主機／免於正式主機建暫存庫）】
+--      #   於另一台獨立隔離之 MariaDB 實例建暫存庫（建最小 books 表滿足外鍵）匯入 "$BAK_FILE"，
+--      #   對正式庫與隔離驗證庫各以主鍵 ORDER BY id 匯出全部 16 欄之 HEX/NULL 規範檔並比對 sha256sum，確認兩端完全一致。
+--      # 【替代做法（同一台主機跨庫 JOIN）】
+--      #   若由熊叔叔於同一台 MariaDB 主機暫建隔離暫存庫 tmp_ber_verify_<timestamp>（同需具 CREATE/DROP 權限帳號並建最小 books 表）
+--      #   匯入 "$BAK_FILE"，則可執行下列全欄比對查詢，三項差異計數（missing_in_verify、extra_in_verify、diff_cols）
+--      #   皆必須為 0 且 src_cnt = verify_cnt（確認後由熊叔叔刪除該暫存庫）：
 --        -- BEGIN_ROLLBACK_COMPARE_SQL
 --        SELECT
 --          (SELECT COUNT(*) FROM `<db_name>`.book_external_reviews) AS src_cnt,
@@ -65,10 +69,12 @@
 --              AND s.approved_at          <=> v.approved_at
 --            )) AS diff_cols;
 --        -- END_ROLLBACK_COMPARE_SQL
---      # 若任一差異 > 0，立刻停止，嚴禁執行步驟 4！確認三項差異皆為 0 後再刪除隔離暫存庫。
+--      # 若任一差異 > 0 或雜湊不符，立刻停止，嚴禁執行步驟 4！
 --
--- 4. 確認步驟 1～3 全部通過後，才執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
---      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews_rollback.sql --commit
+-- 4. 確認步驟 1～3 全部通過後，由熊叔叔以具 DROP 權限之帳號執行本檔 SQL（可重跑；清除資料表與對應的 schema_migrations 登記）：
+--      mariadb -u root -p <db_name> < database/migrations/2026-12-26_book_external_reviews_rollback.sql
+--    （注意：不可使用 sudo ccnda-db-run 執行本檔！ccnda-db-run 所用資料庫帳號未授予 DROP 權限，
+--      執行本檔第一句 DROP TABLE IF EXISTS 會失敗於 ERROR 1142 DROP command denied，資料表與 schema_migrations 皆不會清除。）
 --
 -- 5. 驗證回退後狀態：
 --      SHOW TABLES LIKE 'book_external_reviews';                                             -- 應為 0 筆
@@ -86,12 +92,13 @@
 -- 【恢復步驟（重新啟用 M3-1 並還原資料）】
 -- 1. 核對備份檔完整性與權限：
 --      sha256sum -c "${BAK_FILE}.sha256"
--- 2. 重新執行建表與登記遷移：
+-- 2. 重新執行建表與登記遷移（建表僅需 CREATE／INSERT 權限，維持使用 ccnda-db-run）：
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
--- 3. 匯入回退前備份檔，並再重跑一次遷移檔確保 schema_migrations 登記完整：
---      mysql <db_name> < "$BAK_FILE"
+-- 3. 由熊叔叔以具 DROP 權限之帳號匯入回退前備份檔（mysqldump 備份檔含 DROP TABLE IF EXISTS，不可用 ccnda-db-run），
+--    並再重跑一次遷移檔確保 schema_migrations 登記完整：
+--      mariadb -u root -p <db_name> < "$BAK_FILE"
 --      sudo ccnda-db-run database/migrations/2026-12-26_book_external_reviews.sql --commit
--- 4. 驗證還原後逐筆全欄一致（將備份另匯入隔離暫存庫執行同步驟 3 全欄比對，確認三項差異皆為 0）與遷移登記：
+-- 4. 驗證還原後逐筆全欄一致（同步驟 3：於隔離驗證庫還原備份並比對全 16 欄 HEX/NULL 規範檔雜湊，或由熊叔叔開暫存庫做全欄比對確認差異皆為 0）與遷移登記：
 --      SELECT version, applied_at FROM schema_migrations WHERE version = '2026-12-26_book_external_reviews.sql';
 -- 5. 確認無誤後，再重新部署／啟用 M3-2 與 M3-3 程式。
 
